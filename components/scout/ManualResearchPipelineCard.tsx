@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { PressableFeedback } from 'heroui-native';
+import { FastPressable } from '@/components/scout/FastPressable';
 import {
   AlertCircle,
   AlertTriangle,
@@ -19,7 +19,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react-native';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   I18nManager,
@@ -59,7 +59,11 @@ import {
   verifyStage1Authorization,
   verifyStage4Authorization,
 } from '@/lib/scout/pipeline-guard';
-import { assessWorkspaceBrainState, buildTopicSemanticProfile } from '@/lib/scout/research-brain';
+import {
+  assessWorkspaceBrainState,
+  buildTopicSemanticProfile,
+  type WorkspaceBrainAssessment,
+} from '@/lib/scout/research-brain';
 import {
   buildExternalAiRepairPrompt,
   evaluateEpistemicHealth,
@@ -118,6 +122,7 @@ export interface ManualResearchPipelineCardProps {
   selectedCosyCodes: CosyVoiceInstructionCode[];
   creatorSeedReferences?: readonly CreatorSeedReference[];
   session: ExternalResearchSession | null;
+  brainAssessment?: WorkspaceBrainAssessment;
   onSaveSession: (session: ExternalResearchSession) => void;
   onApplySmartSettings?: (patch: Partial<ProjectStudioPrefs>) => void;
   onClearNotice?: () => void;
@@ -337,7 +342,7 @@ function unionStringArrays(prevArr?: string[], nextArr?: string[]): string[] {
   return Array.from(new Set([...(prevArr ?? []), ...(nextArr ?? [])]));
 }
 
-export function ManualResearchPipelineCard({
+export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCard({
   projectId,
   projectName,
   projectDescription,
@@ -347,6 +352,7 @@ export function ManualResearchPipelineCard({
   selectedCosyCodes,
   creatorSeedReferences,
   session,
+  brainAssessment: brainAssessmentProp,
   onSaveSession,
   onApplySmartSettings,
   onClearNotice,
@@ -357,19 +363,27 @@ export function ManualResearchPipelineCard({
 
   const topic = projectName.trim();
   const brief = projectDescription.trim();
-  const fingerprint = computeResearchIdentityFingerprintFromPrefs({
-    projectId,
-    topic,
-    brief,
-    prefs,
-  });
+  const fingerprint = useMemo(
+    () =>
+      computeResearchIdentityFingerprintFromPrefs({
+        projectId,
+        topic,
+        brief,
+        prefs,
+      }),
+    [projectId, topic, brief, prefs],
+  );
 
   const allSessions = useResearch((s) => s.researchSessionsByProject);
-  const crossEpisodeMemory = buildCrossEpisodeMemory({
-    currentProjectId: projectId,
-    currentTopic: topic,
-    allSessions,
-  });
+  const crossEpisodeMemory = useMemo(
+    () =>
+      buildCrossEpisodeMemory({
+        currentProjectId: projectId,
+        currentTopic: topic,
+        allSessions,
+      }),
+    [projectId, topic, allSessions],
+  );
   const claimMatrix = useMemo(() => buildClaimEvidenceMatrix(session), [session]);
   const hookCommentClusters = useMemo(
     () => clusterHookAndCommentGaps(session?.researchSnapshot),
@@ -456,42 +470,64 @@ export function ManualResearchPipelineCard({
   const lastPythonScout = useResearch((s) => s.lastPythonScout);
   const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
 
-  const stage1Auth = verifyStage1Authorization({ session, currentFingerprint: fingerprint });
-  const snapshotLink = verifySnapshotLinkage({
-    session,
-    snapshot: session?.researchSnapshot,
-    currentFingerprint: fingerprint,
-    stage1Auth,
-  });
-  const followupAuth = verifyFollowupRerunAuthorization({
-    session,
-    currentFingerprint: fingerprint,
-  });
-  const gate = session
-    ? evaluateLocalCompletenessGate({
-        snapshot: session.researchSnapshot,
+  const stage1Auth = useMemo(
+    () => verifyStage1Authorization({ session, currentFingerprint: fingerprint }),
+    [session, fingerprint],
+  );
+  const snapshotLink = useMemo(
+    () =>
+      verifySnapshotLinkage({
         session,
-        isAndroid,
-        hasYouTubeApiKey: hasYtKey,
-        quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
-        userOverride: session.completenessOverride,
+        snapshot: session?.researchSnapshot,
         currentFingerprint: fingerprint,
-      })
-    : null;
-  const stepper = derivePipelineStepperState({
-    session,
-    currentFingerprint: fingerprint,
-    gateSufficiencyMet: Boolean(gate?.sufficiencyMet),
-  });
-  const stage4Auth =
-    stepper.stage4Auth ??
-    verifyStage4Authorization({
-      session,
-      currentFingerprint: fingerprint,
-      stage1Auth,
-      snapshotLink,
-      hasStep3Done: stepper.hasStep3Done,
-    });
+        stage1Auth,
+      }),
+    [session, fingerprint, stage1Auth],
+  );
+  const followupAuth = useMemo(
+    () =>
+      verifyFollowupRerunAuthorization({
+        session,
+        currentFingerprint: fingerprint,
+      }),
+    [session, fingerprint],
+  );
+  const gate = useMemo(
+    () =>
+      session
+        ? evaluateLocalCompletenessGate({
+            snapshot: session.researchSnapshot,
+            session,
+            isAndroid,
+            hasYouTubeApiKey: hasYtKey,
+            quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
+            userOverride: session.completenessOverride,
+            currentFingerprint: fingerprint,
+          })
+        : null,
+    [session, isAndroid, hasYtKey, fingerprint],
+  );
+  const stepper = useMemo(
+    () =>
+      derivePipelineStepperState({
+        session,
+        currentFingerprint: fingerprint,
+        gateSufficiencyMet: Boolean(gate?.sufficiencyMet),
+      }),
+    [session, fingerprint, gate?.sufficiencyMet],
+  );
+  const stage4Auth = useMemo(
+    () =>
+      stepper.stage4Auth ??
+      verifyStage4Authorization({
+        session,
+        currentFingerprint: fingerprint,
+        stage1Auth,
+        snapshotLink,
+        hasStep3Done: stepper.hasStep3Done,
+      }),
+    [stepper.stage4Auth, stepper.hasStep3Done, session, fingerprint, stage1Auth, snapshotLink],
+  );
   const hasStep1Done = stepper.hasStep1Done;
   const hasStep2Done = stepper.hasStep2Done;
   const hasStep3Done = stepper.hasStep3Done;
@@ -500,28 +536,50 @@ export function ManualResearchPipelineCard({
   const autoStep: 1 | 2 | 3 | 4 = !hasStep1Done ? 1 : !hasStep2Done ? 2 : !hasStep3Done ? 3 : 4;
   const activeStep: 1 | 2 | 3 | 4 = manualStep ?? autoStep;
 
-  const brainAssessment = assessWorkspaceBrainState({
-    project: {
-      id: projectId,
-      name: projectName,
-      description: projectDescription,
-      storyIds: [],
-      videoIds: [],
-    },
-    prefs,
-    session,
-    currentFingerprint: fingerprint,
-    isAndroid,
-    hasYtKey,
-    tabCaches: {
+  const brainAssessment = useMemo(
+    () =>
+      brainAssessmentProp ??
+      assessWorkspaceBrainState({
+        project: {
+          id: projectId,
+          name: projectName,
+          description: projectDescription,
+          storyIds: [],
+          videoIds: [],
+        },
+        prefs,
+        session,
+        currentFingerprint: fingerprint,
+        isAndroid,
+        hasYtKey,
+        tabCaches: {
+          lastSearch,
+          lastRadar: lastRadarSearch,
+          lastPython: lastPythonScout,
+          lastChannel: lastChannelAnalysis,
+        },
+      }),
+    [
+      brainAssessmentProp,
+      projectId,
+      projectName,
+      projectDescription,
+      prefs,
+      session,
+      fingerprint,
+      isAndroid,
+      hasYtKey,
       lastSearch,
-      lastRadar: lastRadarSearch,
-      lastPython: lastPythonScout,
-      lastChannel: lastChannelAnalysis,
-    },
-  });
+      lastRadarSearch,
+      lastPythonScout,
+      lastChannelAnalysis,
+    ],
+  );
 
-  const activePlan = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
+  const activePlan = useMemo(
+    () => session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid),
+    [session?.plan, topic, prefs, isAndroid],
+  );
   const planSyncKey = `${projectId}|${fingerprint}|${activePlan.approvedRequestId ?? 'none'}|${activePlan.youtubeSearch.query}|${activePlan.opportunityRadar.query}|${activePlan.pythonScout.topic}|${String(activePlan.pythonScout.enabled)}|${activePlan.channelAnalyzerTargets.join(',')}`;
 
   const activeDraft = draftPlanEdit?.syncKey === planSyncKey ? draftPlanEdit : null;
@@ -1909,14 +1967,14 @@ export function ManualResearchPipelineCard({
                 ? 'وارد کردن پاسخ JSON مرحله ۲ (ممیزی و منابع وب)'
                 : 'وارد کردن پاسخ JSON پیگیری (Follow-up)'}
           </Text>
-          <PressableFeedback
+          <FastPressable
             accessibilityRole="button"
             accessibilityLabel="بستن کادر وارد کردن پاسخ"
             onPress={() => setActiveImportStage(null)}
             hitSlop={8}
           >
             <X size={16} color={palette.quiet} />
-          </PressableFeedback>
+          </FastPressable>
         </View>
         {/* Validation action stays at top above the scrollable JSON box; Paste & Upload live exclusively in the stage header bar above. */}
         <View style={styles.btnRow}>
@@ -1981,13 +2039,13 @@ export function ManualResearchPipelineCard({
             </Text>
             <View style={styles.btnRow}>
               {safCandidates.items.slice(0, 8).map((cand) => (
-                <PressableFeedback
+                <FastPressable
                   key={cand.uri}
                   onPress={() => void handleSelectSafCandidate(cand)}
                   style={styles.miniChip}
                 >
                   <Text style={[styles.miniChipText, styles.enLtr]}>{cand.name}</Text>
-                </PressableFeedback>
+                </FastPressable>
               ))}
             </View>
           </View>
@@ -2014,7 +2072,7 @@ export function ManualResearchPipelineCard({
           <Sparkles size={15} color={palette.accent} strokeWidth={2} />
           <Text style={[styles.cardTitle, styles.faRtl]}>تحقیق ۴ موتوره با هوش مصنوعی خارجی</Text>
         </View>
-        <PressableFeedback
+        <FastPressable
           accessibilityRole="button"
           onPress={() => setShowAllSteps((prev) => !prev)}
           style={styles.viewToggleChip}
@@ -2022,7 +2080,7 @@ export function ManualResearchPipelineCard({
           <Text style={[styles.miniLinkText, styles.faRtl]}>
             {showAllSteps ? 'نمای مرحله‌ای' : 'نمایش همه'}
           </Text>
-        </PressableFeedback>
+        </FastPressable>
       </View>
 
       <Text style={[styles.subtext, styles.faRtl]}>
@@ -2161,7 +2219,7 @@ export function ManualResearchPipelineCard({
                 <Text style={[styles.brainSmartHint, styles.faRtl]} numberOfLines={1}>
                   {displayFaText(smartRec.summaryFa)}
                 </Text>
-                <PressableFeedback
+                <FastPressable
                   accessibilityRole="button"
                   onPress={() => {
                     onApplySmartSettings(smartRec.applyPatch);
@@ -2172,11 +2230,11 @@ export function ManualResearchPipelineCard({
                   <Text style={[styles.miniChipText, styles.faRtl, { color: palette.accent }]}>
                     {displayFaText(`اعمال تنظیمات هوشمند (${smartRec.diffCount})`)}
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
               </View>
             )}
 
-            <PressableFeedback
+            <FastPressable
               accessibilityRole="button"
               accessibilityState={{ expanded: showDetails }}
               onPress={() => setBrainDetailsOpen((prev) => !prev)}
@@ -2194,7 +2252,7 @@ export function ManualResearchPipelineCard({
               ) : (
                 <ChevronDown size={13.5} color={palette.secondary} strokeWidth={2} />
               )}
-            </PressableFeedback>
+            </FastPressable>
 
             {showDetails && (
               <Animated.View entering={FadeIn.duration(160)} style={styles.brainDetailsBody}>
@@ -2286,7 +2344,7 @@ export function ManualResearchPipelineCard({
           ).map((item) => {
             const selected = activeStep === item.step;
             return (
-              <PressableFeedback
+              <FastPressable
                 key={item.step}
                 accessibilityRole="tab"
                 accessibilityState={{ selected }}
@@ -2319,7 +2377,7 @@ export function ManualResearchPipelineCard({
                     {item.label}
                   </Text>
                 </View>
-              </PressableFeedback>
+              </FastPressable>
             );
           })}
         </View>
@@ -2410,7 +2468,7 @@ export function ManualResearchPipelineCard({
               مرحله ۲ — اجرای چهار موتور داخلی روی دستگاه
             </Text>
             {stage1Auth.authorized && (
-              <PressableFeedback
+              <FastPressable
                 accessibilityRole="button"
                 onPress={() => setPlanOpen((v) => !v)}
                 style={styles.miniChip}
@@ -2418,7 +2476,7 @@ export function ManualResearchPipelineCard({
                 <Text style={[styles.miniChipText, styles.faRtl]}>
                   {planOpen ? 'بستن ویرایش کوئری' : 'ویرایش کوئری‌ها'}
                 </Text>
-              </PressableFeedback>
+              </FastPressable>
             )}
           </View>
 
@@ -2500,14 +2558,14 @@ export function ManualResearchPipelineCard({
                         <Text style={[styles.inputLabel, styles.faRtl]}>
                           موضوع Python Scout (Android)
                         </Text>
-                        <PressableFeedback
+                        <FastPressable
                           onPress={() => updateDraftPlan({ pythonEnabled: !draftPythonEnabled })}
                           style={[styles.miniChip, draftPythonEnabled && styles.miniChipActive]}
                         >
                           <Text style={[styles.miniChipText, styles.faRtl]}>
                             {draftPythonEnabled ? 'فعال' : 'خاموش'}
                           </Text>
-                        </PressableFeedback>
+                        </FastPressable>
                       </View>
                       <TextInput
                         value={draftPythonTopic}
@@ -2792,11 +2850,11 @@ export function ManualResearchPipelineCard({
                     {displayFaText(gate.summaryFa)}
                   </Text>
                 </View>
-                <PressableFeedback onPress={() => setAuditOpen((v) => !v)} style={styles.miniChip}>
+                <FastPressable onPress={() => setAuditOpen((v) => !v)} style={styles.miniChip}>
                   <Text style={[styles.miniChipText, styles.faRtl]}>
                     {auditOpen ? 'بستن گزارش' : 'گزارش ممیزی'}
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
               </View>
 
               {!gate.sufficiencyMet && (
@@ -2849,14 +2907,14 @@ export function ManualResearchPipelineCard({
                     </View>
                   </View>
                   <View style={styles.btnRow}>
-                    <PressableFeedback
+                    <FastPressable
                       onPress={() => setOverrideOpen((v) => !v)}
                       style={styles.miniChip}
                     >
                       <Text style={[styles.miniChipText, styles.faRtl]}>
                         {overrideOpen ? 'بستن عبور استثنایی' : 'تایید دستی (Override)'}
                       </Text>
-                    </PressableFeedback>
+                    </FastPressable>
                   </View>
                 </>
               )}
@@ -2868,12 +2926,9 @@ export function ManualResearchPipelineCard({
                   <Text style={[styles.warnLine, styles.faRtl, { flex: 1 }]}>
                     {displayFaText(`تایید استثنایی فعال: ${session.completenessOverride.reason}`)}
                   </Text>
-                  <PressableFeedback
-                    onPress={handleClearCompletenessOverride}
-                    style={styles.miniChip}
-                  >
+                  <FastPressable onPress={handleClearCompletenessOverride} style={styles.miniChip}>
                     <Text style={[styles.miniChipText, styles.faRtl]}>لغو تایید</Text>
-                  </PressableFeedback>
+                  </FastPressable>
                 </View>
               )}
 
@@ -2947,7 +3002,7 @@ export function ManualResearchPipelineCard({
       {!activeImportStage && !!errorMsg && <ErrorBanner>{errorMsg}</ErrorBanner>}
     </View>
   );
-}
+});
 
 const getStyles = createThemedStyles((palette: ScoutPalette) =>
   StyleSheet.create({

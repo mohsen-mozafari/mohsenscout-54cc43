@@ -526,9 +526,19 @@ function tokenizeNormalized(text: string): string[] {
     .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
 }
 
+const SEMANTIC_PROFILE_CACHE_MAX = 64;
+const semanticProfileCache = new Map<string, TopicSemanticProfile>();
+
 export function buildTopicSemanticProfile(topic: string, brief = ''): TopicSemanticProfile {
   const safeTopic = typeof topic === 'string' ? topic : '';
   const safeBrief = typeof brief === 'string' ? brief : '';
+  const cacheKey = `${safeTopic}\u0000${safeBrief}`;
+  const cached = semanticProfileCache.get(cacheKey);
+  if (cached) {
+    semanticProfileCache.delete(cacheKey);
+    semanticProfileCache.set(cacheKey, cached);
+    return cached;
+  }
   const combined = `${safeTopic} ${safeBrief}`.trim();
   const hasPersianInput = /[\u0600-\u06FF]/.test(combined);
   const mappedTokens: string[] = [];
@@ -584,7 +594,7 @@ export function buildTopicSemanticProfile(topic: string, brief = ''): TopicSeman
     `${safeTopic} ${safeBrief} ${mappedConcepts.join(' ')} ${disambiguation.canonicalDomainPhrase}`,
   );
 
-  return {
+  const result: TopicSemanticProfile = {
     rawTopic: safeTopic.trim(),
     rawBrief: safeBrief.trim(),
     englishTopicSeed,
@@ -603,6 +613,12 @@ export function buildTopicSemanticProfile(topic: string, brief = ''): TopicSeman
     })),
     disambiguation,
   };
+  if (semanticProfileCache.size >= SEMANTIC_PROFILE_CACHE_MAX) {
+    const oldestKey = semanticProfileCache.keys().next().value;
+    if (oldestKey !== undefined) semanticProfileCache.delete(oldestKey);
+  }
+  semanticProfileCache.set(cacheKey, result);
+  return result;
 }
 
 /**

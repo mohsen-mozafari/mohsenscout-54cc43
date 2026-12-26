@@ -49,6 +49,25 @@ import { downloadProjectOfflinePack } from '@/lib/scout/storage-manager';
 import { faFont } from '@/lib/scout/theme';
 import { createThemedStyles, useScoutPalette } from '@/lib/scout/use-theme';
 
+const projectBrainCache = new Map<
+  string,
+  {
+    name: string;
+    description: string | undefined;
+    storyCount: number;
+    videoCount: number;
+    prefs: unknown;
+    session: unknown;
+    hasYtKey: boolean;
+    isAndroid: boolean;
+    lastSearch: unknown;
+    lastRadar: unknown;
+    lastPython: unknown;
+    lastChannel: unknown;
+    value: ReturnType<typeof assessWorkspaceBrainState>;
+  }
+>();
+
 export default function ProjectsScreen() {
   const router = useRouter();
   const navigation = useNavigation();
@@ -267,9 +286,35 @@ export default function ProjectsScreen() {
 
   const projectBrains = useMemo(() => {
     const map: Record<string, ReturnType<typeof assessWorkspaceBrainState>> = {};
+    const tabCaches = {
+      lastSearch: lastSearchSession,
+      lastRadar: lastRadarSearch,
+      lastPython: lastPythonScout,
+      lastChannel: lastChannelAnalysis,
+    };
+    const isAndroid = Platform.OS === 'android';
     for (const p of projects) {
       const savedPrefs = projectStudioPrefsByProject[p.id];
       const savedSession = researchSessionsByProject[p.id];
+      const prevEntry = projectBrainCache.get(p.id);
+      if (
+        prevEntry &&
+        prevEntry.name === p.name &&
+        prevEntry.description === p.description &&
+        prevEntry.storyCount === p.storyIds.length &&
+        prevEntry.videoCount === p.videoIds.length &&
+        prevEntry.prefs === savedPrefs &&
+        prevEntry.session === savedSession &&
+        prevEntry.hasYtKey === configured &&
+        prevEntry.isAndroid === isAndroid &&
+        prevEntry.lastSearch === lastSearchSession &&
+        prevEntry.lastRadar === lastRadarSearch &&
+        prevEntry.lastPython === lastPythonScout &&
+        prevEntry.lastChannel === lastChannelAnalysis
+      ) {
+        map[p.id] = prevEntry.value;
+        continue;
+      }
       const { topic: topicForFp, brief: briefForFp } = resolveActiveProjectTopicAndBrief(
         p,
         savedPrefs,
@@ -300,20 +345,35 @@ export default function ProjectsScreen() {
           manualBrief: p.description ?? '',
         },
       });
-      map[p.id] = assessWorkspaceBrainState({
+      const value = assessWorkspaceBrainState({
         project: p,
         prefs: savedPrefs,
         session: savedSession,
         currentFingerprint: fp,
-        isAndroid: Platform.OS === 'android',
+        isAndroid,
         hasYtKey: configured,
-        tabCaches: {
-          lastSearch: lastSearchSession,
-          lastRadar: lastRadarSearch,
-          lastPython: lastPythonScout,
-          lastChannel: lastChannelAnalysis,
-        },
+        tabCaches,
       });
+      projectBrainCache.set(p.id, {
+        name: p.name,
+        description: p.description,
+        storyCount: p.storyIds.length,
+        videoCount: p.videoIds.length,
+        prefs: savedPrefs,
+        session: savedSession,
+        hasYtKey: configured,
+        isAndroid,
+        lastSearch: lastSearchSession,
+        lastRadar: lastRadarSearch,
+        lastPython: lastPythonScout,
+        lastChannel: lastChannelAnalysis,
+        value,
+      });
+      map[p.id] = value;
+    }
+    const activeIds = new Set(projects.map((p) => p.id));
+    for (const id of projectBrainCache.keys()) {
+      if (!activeIds.has(id)) projectBrainCache.delete(id);
     }
     return map;
   }, [

@@ -849,30 +849,62 @@ function trimSessionChannels(
  * Compacts oversized persisted research sessions safely while preserving
  * `topOutliers`, `factClaims`, `externalSources`, and `acceptedVideos/Channels`.
  */
+let lastCompactedSessionsRef: Record<string, ExternalResearchSession> | null = null;
+let lastCompactedSessionsMaxBytes = -1;
+let lastCompactedSessionsOutput: Record<string, ExternalResearchSession> | null = null;
+let lastSerializedSessionsRef: Record<string, ExternalResearchSession> | null = null;
+let lastSerializedSessionsJson = '{}';
+
 export function compactResearchSessionsForStorage(
   sessions: Record<string, ExternalResearchSession>,
   maxBytes = 1_400_000,
 ): Record<string, ExternalResearchSession> {
-  if (measureSessionsBytes(sessions) <= maxBytes) return sessions;
+  if (
+    sessions === lastCompactedSessionsRef &&
+    maxBytes === lastCompactedSessionsMaxBytes &&
+    lastCompactedSessionsOutput
+  ) {
+    return lastCompactedSessionsOutput;
+  }
+  const commit = (result: Record<string, ExternalResearchSession>) => {
+    lastCompactedSessionsRef = sessions;
+    lastCompactedSessionsMaxBytes = maxBytes;
+    lastCompactedSessionsOutput = result;
+    return result;
+  };
+  if (measureSessionsBytes(sessions) <= maxBytes) return commit(sessions);
 
   const entries = Object.entries(sessions);
   const tier1: Record<string, ExternalResearchSession> = {};
   for (const [key, sess] of entries) {
     tier1[key] = trimSessionChannels(sess, 60, 800);
   }
-  if (measureSessionsBytes(tier1) <= maxBytes) return tier1;
+  if (measureSessionsBytes(tier1) <= maxBytes) return commit(tier1);
 
   const tier2: Record<string, ExternalResearchSession> = {};
   for (const [key, sess] of entries) {
     tier2[key] = trimSessionChannels(sess, 15, 400);
   }
-  if (measureSessionsBytes(tier2) <= maxBytes) return tier2;
+  if (measureSessionsBytes(tier2) <= maxBytes) return commit(tier2);
 
   const tier3: Record<string, ExternalResearchSession> = {};
   for (const [key, sess] of entries) {
     tier3[key] = trimSessionChannels(sess, 0, 200);
   }
-  return tier3;
+  return commit(tier3);
+}
+
+function getSerializedCompactedSessionsJson(
+  sessions: Record<string, ExternalResearchSession>,
+): string {
+  if (sessions === lastSerializedSessionsRef) {
+    return lastSerializedSessionsJson;
+  }
+  const compacted = compactResearchSessionsForStorage(sessions);
+  const json = JSON.stringify(compacted);
+  lastSerializedSessionsRef = sessions;
+  lastSerializedSessionsJson = json;
+  return json;
 }
 
 function serializeSectionFromPersisted(state: Persisted, section: ResearchSectionKey): string {
@@ -884,8 +916,9 @@ function serializeSectionFromPersisted(state: Persisted, section: ResearchSectio
       });
     case 'watchlist':
       return JSON.stringify(state.watchlist);
-    case 'search':
-      return JSON.stringify({
+    case 'search': {
+      const sessionsJson = getSerializedCompactedSessionsJson(state.researchSessionsByProject);
+      const baseJson = JSON.stringify({
         searchHistory: state.searchHistory,
         savedSearches: state.savedSearches,
         lastSearch: state.lastSearch,
@@ -894,11 +927,10 @@ function serializeSectionFromPersisted(state: Persisted, section: ResearchSectio
         lastPythonScout: state.lastPythonScout,
         lastChannelAnalysis: state.lastChannelAnalysis,
         projectLiveCache: state.projectLiveCache,
-        researchSessionsByProject: compactResearchSessionsForStorage(
-          state.researchSessionsByProject,
-        ),
         projectStudioPrefsByProject: state.projectStudioPrefsByProject,
       });
+      return `${baseJson.slice(0, -1)},"researchSessionsByProject":${sessionsJson}}`;
+    }
     case 'saved_videos':
       return JSON.stringify(state.savedVideos);
     case 'annotations':
@@ -1998,6 +2030,23 @@ export const useResearch = create<ResearchStore>((set, get) => ({
     ) {
       return;
     }
+    const currentMap = get().projectStudioPrefsByProject;
+    const prev = Object.prototype.hasOwnProperty.call(currentMap, projectId)
+      ? currentMap[projectId]
+      : undefined;
+    if (prev) {
+      let changed = false;
+      for (const key of Object.keys(patch)) {
+        if (key === 'updatedAt') continue;
+        if (!Object.is(Reflect.get(prev, key), Reflect.get(patch, key))) {
+          changed = true;
+          break;
+        }
+      }
+      if (!changed) {
+        return;
+      }
+    }
     const updatedAt = Date.now();
     recordPreReadyMutation(get().ready, {
       section: 'search',
@@ -2006,10 +2055,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       patch,
       updatedAt,
     });
-    const nextMap = { ...get().projectStudioPrefsByProject };
-    const prev = Object.prototype.hasOwnProperty.call(nextMap, projectId)
-      ? nextMap[projectId]
-      : undefined;
+    const nextMap = { ...currentMap };
     nextMap[projectId] = {
       ...(prev ?? { updatedAt }),
       ...patch,

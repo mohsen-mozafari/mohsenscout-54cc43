@@ -1,5 +1,5 @@
 import * as Clipboard from 'expo-clipboard';
-import { PressableFeedback } from 'heroui-native';
+import { FastPressable } from '@/components/scout/FastPressable';
 import {
   AlertCircle,
   AlertTriangle,
@@ -28,7 +28,16 @@ import {
   Upload,
   Volume2,
 } from 'lucide-react-native';
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import {
+  startTransition,
+  useCallback,
+  useDeferredValue,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentRef,
+} from 'react';
 import {
   ActivityIndicator,
   I18nManager,
@@ -124,7 +133,7 @@ import {
 } from '@/lib/scout/research-brain';
 import { evaluateLocalCompletenessGate } from '@/lib/scout/research-coordinator';
 import { useResearch } from '@/lib/scout/research-store';
-import type { ProjectStudioPrefs } from '@/lib/scout/research-types';
+import type { ExternalResearchSession, ProjectStudioPrefs } from '@/lib/scout/research-types';
 import type {
   GlossaryEntry,
   ItemAnnotation,
@@ -260,10 +269,16 @@ export function ProjectPromptStudio({
     copiedState && copiedState.projectId === project.id ? copiedState.target : null;
   const copyError =
     copyErrorState && copyErrorState.projectId === project.id ? copyErrorState.message : '';
-  const setCopiedTarget = (target: CopyTarget, targetProjectId = project.id) =>
-    setCopiedState(target ? { projectId: targetProjectId, target } : null);
-  const setCopyError = (message: string, targetProjectId = project.id) =>
-    setCopyErrorState(message ? { projectId: targetProjectId, message } : null);
+  const setCopiedTarget = useCallback(
+    (target: CopyTarget, targetProjectId = project.id) =>
+      setCopiedState(target ? { projectId: targetProjectId, target } : null),
+    [project.id],
+  );
+  const setCopyError = useCallback(
+    (message: string, targetProjectId = project.id) =>
+      setCopyErrorState(message ? { projectId: targetProjectId, message } : null),
+    [project.id],
+  );
 
   const allResearchSessions = useResearch((s) => s.researchSessionsByProject);
   const storedResearchSession = allResearchSessions[project.id] ?? null;
@@ -294,9 +309,12 @@ export function ProjectPromptStudio({
   const lastPythonScout = useResearch((s) => s.lastPythonScout);
   const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
 
-  const persistPrefs = (patch: Partial<ProjectStudioPrefs>, targetProjectId = project.id) => {
-    setProjectStudioPrefs(targetProjectId, patch);
-  };
+  const persistPrefs = useCallback(
+    (patch: Partial<ProjectStudioPrefs>, targetProjectId = project.id) => {
+      setProjectStudioPrefs(targetProjectId, patch);
+    },
+    [setProjectStudioPrefs, project.id],
+  );
 
   const promptSourceMode: PromptSourceMode = storedPrefs?.promptSourceMode ?? initialSourceMode;
   const workflow: PromptWorkflow = storedPrefs?.workflow ?? 'single';
@@ -580,29 +598,49 @@ export function ProjectPromptStudio({
       manualBrief,
     ],
   );
+  const brainProjectCopy = useMemo(
+    () => resolveActiveProjectTopicAndBrief(project, storedPrefs ?? identityPrefsForFingerprint),
+    [project, storedPrefs, identityPrefsForFingerprint],
+  );
   const resolvedProjectCopy = useMemo(
     () => resolveActiveProjectTopicAndBrief(project, effectivePrefs),
     [project, effectivePrefs],
   );
-  const effectiveSmartRec = useMemo(
-    () =>
-      recommendSmartStudioSettings({
-        topic: resolvedProjectCopy.topic,
-        brief: resolvedProjectCopy.brief,
-        prefs: effectivePrefs,
-        channelIdentity: brainState.channelIdentity,
-        synthesis: brainState.synthesis,
-        semanticAxes: brainState.semanticAxes,
-      }),
-    [
-      resolvedProjectCopy.topic,
-      resolvedProjectCopy.brief,
-      effectivePrefs,
-      brainState.channelIdentity,
-      brainState.synthesis,
-      brainState.semanticAxes,
-    ],
-  );
+  const effectiveSmartRec = useMemo(() => {
+    const unchangedFromBrain =
+      resolvedProjectCopy.topic === brainProjectCopy.topic &&
+      resolvedProjectCopy.brief === brainProjectCopy.brief &&
+      storedPrefs?.tone === effectivePrefs.tone &&
+      storedPrefs?.audienceDepth === effectivePrefs.audienceDepth &&
+      storedPrefs?.longLength === effectivePrefs.longLength &&
+      storedPrefs?.shortLength === effectivePrefs.shortLength &&
+      storedPrefs?.requireWebVerification === effectivePrefs.requireWebVerification &&
+      storedPrefs?.includeChannelIdentity === effectivePrefs.includeChannelIdentity &&
+      storedPrefs?.includeCosyVoicePlan === effectivePrefs.includeCosyVoicePlan &&
+      storedPrefs?.productionLevel === effectivePrefs.productionLevel;
+    if (unchangedFromBrain) {
+      return brainState.recommendedSettings;
+    }
+    return recommendSmartStudioSettings({
+      topic: resolvedProjectCopy.topic,
+      brief: resolvedProjectCopy.brief,
+      prefs: effectivePrefs,
+      channelIdentity: brainState.channelIdentity,
+      synthesis: brainState.synthesis,
+      semanticAxes: brainState.semanticAxes,
+    });
+  }, [
+    resolvedProjectCopy.topic,
+    resolvedProjectCopy.brief,
+    brainProjectCopy.topic,
+    brainProjectCopy.brief,
+    brainState.recommendedSettings,
+    brainState.channelIdentity,
+    brainState.synthesis,
+    brainState.semanticAxes,
+    storedPrefs,
+    effectivePrefs,
+  ]);
 
   const isFullProductionWorkflow =
     !isManualMode &&
@@ -771,87 +809,203 @@ export function ProjectPromptStudio({
 
   const activeTargetLength = mode === 'short' ? shortLength : longLength;
 
-  const built = useMemo(
-    () =>
-      buildProjectPrompt({
-        project,
-        stories,
-        videos,
-        annotations,
-        timestampNotes,
-        glossary,
-        cachedArticles: activeCachedArticles,
-        videoTranscripts,
-        liveResearchSummary: null,
-        researchSession: isManualMode ? null : researchSession,
-        offlineIntel: null,
-        includeOfflineNewsIntel: false,
-        includeRadarIntel: false,
-        includeChannelIntel: false,
-        includeChannelIdentity: effectiveIncludeChannelIdentity,
-        includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
-        pillar,
-        narrativeMode,
-        productionLevel: resolvedProductionLevel,
-        mode,
-        tone,
-        audienceDepth,
-        targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
-        requireWebVerification,
-        customFocus,
-        workflow,
-        selectedAngle,
-        selectedThumbnailText,
-        selectedThumbnailVisual,
-        selectedOpeningHook,
-        selectedOpeningCode,
-        voiceCard,
-        persianStyle,
-        promptSourceMode,
-        manualTopic,
-        manualBrief,
-        includeProjectLinksInManual,
-        previousEpisodeTitles,
-        currentFingerprint: researchFingerprint,
-      }),
-    [
-      activeCachedArticles,
-      activeTargetLength,
-      annotations,
-      audienceDepth,
-      customFocus,
-      effectiveIncludeChannelIdentity,
-      effectiveIncludeCosyVoicePlan,
-      researchFingerprint,
-      researchSession,
-      glossary,
-      includeProjectLinksInManual,
-      isManualMode,
-      manualBrief,
-      manualTopic,
-      mode,
-      narrativeMode,
-      persianStyle,
-      pillar,
-      previousEpisodeTitles,
-      resolvedProductionLevel,
+  const [isPromptHydrated, setIsPromptHydrated] = useState(isWideDesktop);
+  useEffect(() => {
+    if (isPromptHydrated) return undefined;
+    const rafId = requestAnimationFrame(() => {
+      startTransition(() => {
+        setIsPromptHydrated(true);
+      });
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [isPromptHydrated]);
+
+  const deferredTone = useDeferredValue(tone);
+  const deferredAudienceDepth = useDeferredValue(audienceDepth);
+  const deferredActiveTargetLength = useDeferredValue(activeTargetLength);
+  const deferredRequireWebVerification = useDeferredValue(requireWebVerification);
+  const deferredCustomFocus = useDeferredValue(customFocus);
+  const deferredWorkflow = useDeferredValue(workflow);
+  const deferredMode = useDeferredValue(mode);
+  const deferredPillar = useDeferredValue(pillar);
+  const deferredNarrativeMode = useDeferredValue(narrativeMode);
+  const deferredProductionLevel = useDeferredValue(resolvedProductionLevel);
+  const deferredPersianStyle = useDeferredValue(persianStyle);
+  const deferredPromptSourceMode = useDeferredValue(promptSourceMode);
+  const deferredManualTopic = useDeferredValue(manualTopic);
+  const deferredManualBrief = useDeferredValue(manualBrief);
+  const deferredIncludeProjectLinksInManual = useDeferredValue(includeProjectLinksInManual);
+  const deferredSelectedAngle = useDeferredValue(selectedAngle);
+  const deferredSelectedThumbnailText = useDeferredValue(selectedThumbnailText);
+  const deferredSelectedThumbnailVisual = useDeferredValue(selectedThumbnailVisual);
+  const deferredSelectedOpeningHook = useDeferredValue(selectedOpeningHook);
+  const deferredSelectedOpeningCode = useDeferredValue(selectedOpeningCode);
+
+  const shouldBuildPrompt =
+    isPromptHydrated || isWideDesktop || visitedSteps.settings || visitedSteps.workspace;
+
+  const built = useMemo(() => {
+    if (!shouldBuildPrompt) {
+      const ch = brainState.channelIdentity;
+      const pillarMeta =
+        CHANNEL_PILLARS.find((p) => p.id === ch.resolvedPillarId) ?? CHANNEL_PILLARS[0];
+      const modeMeta =
+        NARRATIVE_MODES.find((m) => m.id === ch.resolvedNarrativeMode) ?? NARRATIVE_MODES[0];
+      const prodMeta =
+        PRODUCTION_LEVELS.find((p) => p.id === resolvedProductionLevel) ?? PRODUCTION_LEVELS[0];
+      return {
+        prompt: '',
+        persianAuditPrompt: '',
+        sourceMode: promptSourceMode,
+        wordCount: 0,
+        charCount: 0,
+        storyCount: stories.length,
+        videoCount: videos.length,
+        noteCount: 0,
+        quoteCount: 0,
+        timestampCount: 0,
+        glossaryCount: 0,
+        cachedArticleCount: 0,
+        transcriptVideoCount: 0,
+        offlineIntelSummary: {
+          matchedSpaceCount: 0,
+          liveMatchCount: 0,
+          gapCount: 0,
+          youtubeUpdateCount: 0,
+          radarVideoCount: 0,
+          pythonRowCount: 0,
+          channelVideoCount: 0,
+          searchVideoCount: 0,
+        },
+        resolvedPillar: {
+          id: ch.resolvedPillarId,
+          labelFa: ch.pillarLabelFa || pillarMeta.labelFa,
+          enLabel: pillarMeta.enLabel,
+          autoDetected: pillar === 'auto',
+          confidence: ch.pillarConfidence,
+          matchedTerms: [],
+          tied: false,
+        },
+        resolvedNarrativeMode: {
+          id: ch.resolvedNarrativeMode,
+          labelFa: ch.narrativeModeLabelFa || modeMeta.labelFa,
+          enLabel: modeMeta.enLabel,
+          autoDetected: narrativeMode === 'auto',
+        },
+        resolvedProductionLevel: {
+          id: resolvedProductionLevel,
+          labelFa: prodMeta.labelFa,
+          enLabel: prodMeta.enLabel,
+        },
+        embeddedCosyVoiceCodes: ch.recommendedCosyCodes,
+        isEmpty: stories.length === 0 && videos.length === 0,
+        isLarge: false,
+        audit: {
+          readinessScore: 0,
+          readinessLevel: 'weak' as const,
+          readinessLabelFa: 'در حال آماده‌سازی…',
+          officialStoryCount: 0,
+          articlesWithFullTextCount: 0,
+          videosWithDateCount: 0,
+          videosWithDescriptionCount: 0,
+          videosWithCaptionsFlagCount: 0,
+          videosWithTranscriptsCount: 0,
+          videosWithChaptersCount: 0,
+          needsCheckCount: 0,
+          verifiedUrlCount: 0,
+          uniqueStorySourceCount: 0,
+          uniqueVideoChannelCount: 0,
+          gaps: [],
+          capturedAtIso: '',
+        },
+      };
+    }
+    return buildProjectPrompt({
       project,
-      promptSourceMode,
-      requireWebVerification,
-      selectedAngle,
-      selectedOpeningCode,
-      selectedOpeningHook,
-      selectedThumbnailText,
-      selectedThumbnailVisual,
       stories,
-      timestampNotes,
-      tone,
-      videoTranscripts,
       videos,
+      annotations,
+      timestampNotes,
+      glossary,
+      cachedArticles: activeCachedArticles,
+      videoTranscripts,
+      liveResearchSummary: null,
+      researchSession: deferredPromptSourceMode === 'manual' ? null : researchSession,
+      offlineIntel: null,
+      includeOfflineNewsIntel: false,
+      includeRadarIntel: false,
+      includeChannelIntel: false,
+      includeChannelIdentity: effectiveIncludeChannelIdentity,
+      includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
+      pillar: deferredPillar,
+      narrativeMode: deferredNarrativeMode,
+      productionLevel: deferredProductionLevel,
+      mode: deferredMode,
+      tone: deferredTone,
+      audienceDepth: deferredAudienceDepth,
+      targetLength:
+        deferredMode === 'long' || deferredMode === 'short'
+          ? deferredActiveTargetLength
+          : undefined,
+      requireWebVerification: deferredRequireWebVerification,
+      customFocus: deferredCustomFocus,
+      workflow: deferredWorkflow,
+      selectedAngle: deferredSelectedAngle,
+      selectedThumbnailText: deferredSelectedThumbnailText,
+      selectedThumbnailVisual: deferredSelectedThumbnailVisual,
+      selectedOpeningHook: deferredSelectedOpeningHook,
+      selectedOpeningCode: deferredSelectedOpeningCode,
       voiceCard,
-      workflow,
-    ],
-  );
+      persianStyle: deferredPersianStyle,
+      promptSourceMode: deferredPromptSourceMode,
+      manualTopic: deferredManualTopic,
+      manualBrief: deferredManualBrief,
+      includeProjectLinksInManual: deferredIncludeProjectLinksInManual,
+      previousEpisodeTitles,
+      currentFingerprint: researchFingerprint,
+    });
+  }, [
+    shouldBuildPrompt,
+    brainState.channelIdentity,
+    activeCachedArticles,
+    deferredActiveTargetLength,
+    annotations,
+    deferredAudienceDepth,
+    deferredCustomFocus,
+    effectiveIncludeChannelIdentity,
+    effectiveIncludeCosyVoicePlan,
+    researchFingerprint,
+    researchSession,
+    glossary,
+    deferredIncludeProjectLinksInManual,
+    deferredManualBrief,
+    deferredManualTopic,
+    deferredMode,
+    deferredNarrativeMode,
+    deferredPersianStyle,
+    deferredPillar,
+    previousEpisodeTitles,
+    deferredProductionLevel,
+    project,
+    promptSourceMode,
+    deferredPromptSourceMode,
+    pillar,
+    narrativeMode,
+    resolvedProductionLevel,
+    deferredRequireWebVerification,
+    deferredSelectedAngle,
+    deferredSelectedOpeningCode,
+    deferredSelectedOpeningHook,
+    deferredSelectedThumbnailText,
+    deferredSelectedThumbnailVisual,
+    stories,
+    timestampNotes,
+    deferredTone,
+    videoTranscripts,
+    videos,
+    voiceCard,
+    deferredWorkflow,
+  ]);
 
   const activeToneMeta = PROMPT_TONES.find((entry) => entry.id === tone) ?? PROMPT_TONES[0];
 
@@ -860,9 +1014,14 @@ export function ProjectPromptStudio({
 
   const activePreviewText = previewTab === 'main' ? resolvedMainPrompt : resolvedPersianPrompt;
   const activePreviewChars = activePreviewText.length;
-  const activePreviewWords = activePreviewText.trim()
-    ? activePreviewText.trim().split(/\s+/).length
-    : 0;
+  const shouldComputePreviewWords =
+    (studioStep === 'workspace' || isWideDesktop) && previewTab !== 'check';
+  const activePreviewWords = useMemo(() => {
+    if (!shouldComputePreviewWords) return 0;
+    if (previewTab === 'main' && built.wordCount > 0) return built.wordCount;
+    const trimmed = activePreviewText.trim();
+    return trimmed ? trimmed.split(/\s+/).length : 0;
+  }, [shouldComputePreviewWords, previewTab, built.wordCount, activePreviewText]);
 
   const cleanExtraction = useMemo(
     () =>
@@ -880,14 +1039,74 @@ export function ProjectPromptStudio({
     [previewTab, scriptCheckInput],
   );
 
-  const resetFeedback = () => {
+  const resetFeedback = useCallback(() => {
     setCopiedTarget(null);
     setCopyError('');
     if (copiedTimerRef.current) {
       clearTimeout(copiedTimerRef.current);
       copiedTimerRef.current = null;
     }
-  };
+  }, [setCopiedTarget, setCopyError]);
+
+  const handleSaveResearchSession = useCallback(
+    (nextSession: ExternalResearchSession) => {
+      setProjectResearchSession(project.id, nextSession);
+    },
+    [setProjectResearchSession, project.id],
+  );
+
+  const handleApplySmartSettings = useCallback(
+    (patch: Partial<ProjectStudioPrefs>) => {
+      persistPrefs(patch);
+      resetFeedback();
+    },
+    [persistPrefs, resetFeedback],
+  );
+
+  const resolveActiveBuiltForExport = () =>
+    shouldBuildPrompt
+      ? built
+      : buildProjectPrompt({
+          project,
+          stories,
+          videos,
+          annotations,
+          timestampNotes,
+          glossary,
+          cachedArticles: activeCachedArticles,
+          videoTranscripts,
+          liveResearchSummary: null,
+          researchSession: promptSourceMode === 'manual' ? null : researchSession,
+          offlineIntel: null,
+          includeOfflineNewsIntel: false,
+          includeRadarIntel: false,
+          includeChannelIntel: false,
+          includeChannelIdentity: effectiveIncludeChannelIdentity,
+          includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
+          pillar,
+          narrativeMode,
+          productionLevel: resolvedProductionLevel,
+          mode,
+          tone,
+          audienceDepth,
+          targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
+          requireWebVerification,
+          customFocus,
+          workflow,
+          selectedAngle,
+          selectedThumbnailText,
+          selectedThumbnailVisual,
+          selectedOpeningHook,
+          selectedOpeningCode,
+          voiceCard,
+          persianStyle,
+          promptSourceMode,
+          manualTopic,
+          manualBrief,
+          includeProjectLinksInManual,
+          previousEpisodeTitles,
+          currentFingerprint: researchFingerprint,
+        });
 
   const handleCopyText = async (target: 'main' | 'persian' | 'fix' | 'clean' | 'cosyTimed') => {
     const targetProjectId = project.id;
@@ -896,11 +1115,13 @@ export function ProjectPromptStudio({
       setCopyError(promptAuth.reasonFa, targetProjectId);
       return;
     }
+    const activeBuilt =
+      target === 'main' || target === 'persian' ? resolveActiveBuiltForExport() : built;
     const text =
       target === 'main'
-        ? resolvedMainPrompt
+        ? activeBuilt.prompt
         : target === 'persian'
-          ? resolvedPersianPrompt
+          ? activeBuilt.persianAuditPrompt
           : target === 'clean'
             ? cleanExtraction?.cleanText || scriptCheckInput.trim()
             : target === 'cosyTimed'
@@ -949,24 +1170,28 @@ export function ProjectPromptStudio({
       setCopyError(promptAuth.reasonFa, targetProjectId);
       return;
     }
+    const activeBuilt =
+      kind === 'prompt' || kind === 'persian' || kind === 'identity' || kind === 'cosyvoice'
+        ? resolveActiveBuiltForExport()
+        : built;
     const content =
       kind === 'identity'
         ? buildChannelIdentityExportText({
-            pillar: built.resolvedPillar.id,
-            narrativeMode: built.resolvedNarrativeMode.id,
-            productionLevel: built.resolvedProductionLevel.id,
+            pillar: activeBuilt.resolvedPillar.id,
+            narrativeMode: activeBuilt.resolvedNarrativeMode.id,
+            productionLevel: activeBuilt.resolvedProductionLevel.id,
           })
         : kind === 'cosyvoice'
-          ? buildCosyVoiceExportText(built.embeddedCosyVoiceCodes)
+          ? buildCosyVoiceExportText(activeBuilt.embeddedCosyVoiceCodes)
           : kind === 'cosyTimed'
             ? (cosyTimedExtraction?.text ?? '')
             : kind === 'clean'
               ? cleanExtraction?.cleanText || scriptCheckInput.trim()
               : kind === 'persian'
-                ? resolvedPersianPrompt
+                ? activeBuilt.persianAuditPrompt
                 : kind === 'fix'
                   ? filteredExternalFixPrompt
-                  : resolvedMainPrompt;
+                  : activeBuilt.prompt;
     if (!content) return;
     const slug =
       project.name
@@ -1428,7 +1653,9 @@ export function ProjectPromptStudio({
 
   const switchStudioStep = useCallback((next: StudioStepTab) => {
     setStudioStep(next);
-    setVisitedSteps((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
+    startTransition(() => {
+      setVisitedSteps((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
+    });
   }, []);
 
   // Single contextual primary action for the current workspace view — zero duplicate buttons
@@ -1518,12 +1745,11 @@ export function ProjectPromptStudio({
             </Text>
           </View>
           <View style={styles.segmentTrack}>
-            <PressableFeedback
+            <FastPressable
               accessibilityRole="button"
               accessibilityState={{ selected: !isManualMode }}
               onPress={() => {
                 setPromptSourceMode('research');
-                persistPrefs({ promptSourceMode: 'research' });
                 resetFeedback();
               }}
               style={[styles.segmentOption, !isManualMode && styles.segmentOptionActive]}
@@ -1538,13 +1764,12 @@ export function ProjectPromptStudio({
               >
                 تحقیق کامل برنامه
               </Text>
-            </PressableFeedback>
-            <PressableFeedback
+            </FastPressable>
+            <FastPressable
               accessibilityRole="button"
               accessibilityState={{ selected: isManualMode }}
               onPress={() => {
                 setPromptSourceMode('manual');
-                persistPrefs({ promptSourceMode: 'manual' });
                 resetFeedback();
               }}
               style={[styles.segmentOption, isManualMode && styles.segmentOptionLive]}
@@ -1559,7 +1784,7 @@ export function ProjectPromptStudio({
               >
                 موضوع دستی (بدون تحقیق)
               </Text>
-            </PressableFeedback>
+            </FastPressable>
           </View>
         </View>
       </View>
@@ -1623,7 +1848,7 @@ export function ProjectPromptStudio({
           </View>
           {manualHasPersian && (
             <View style={styles.optionsRow}>
-              <PressableFeedback
+              <FastPressable
                 accessibilityRole="button"
                 accessibilityLabel="ترجمه خودکار موضوع به انگلیسی"
                 isDisabled={translatingManual}
@@ -1640,14 +1865,14 @@ export function ProjectPromptStudio({
                     ? 'در حال ترجمه به انگلیسی…'
                     : 'ترجمه خودکار به انگلیسی (موتور داخلی)'}
                 </Text>
-              </PressableFeedback>
+              </FastPressable>
             </View>
           )}
           {!!manualTranslateNote && (
             <Text style={[styles.toneHint, styles.faRtl]}>{manualTranslateNote}</Text>
           )}
           {(stories.length > 0 || videos.length > 0) && (
-            <PressableFeedback
+            <FastPressable
               accessibilityRole="switch"
               accessibilityState={{ checked: includeProjectLinksInManual }}
               onPress={() => {
@@ -1672,7 +1897,7 @@ export function ProjectPromptStudio({
               >
                 {`افزودن لینک‌های ذخیره‌شده همین پروژه (${stories.length} خبر · ${videos.length} ویدئو)`}
               </Text>
-            </PressableFeedback>
+            </FastPressable>
           )}
         </View>
       ) : (
@@ -1681,18 +1906,14 @@ export function ProjectPromptStudio({
           projectName={project.name}
           projectDescription={project.description ?? ''}
           prefs={effectivePrefs}
-          resolvedPillar={built.resolvedPillar.id}
-          resolvedNarrativeMode={built.resolvedNarrativeMode.id}
-          selectedCosyCodes={built.embeddedCosyVoiceCodes}
+          resolvedPillar={brainState.channelIdentity.resolvedPillarId}
+          resolvedNarrativeMode={brainState.channelIdentity.resolvedNarrativeMode}
+          selectedCosyCodes={brainState.channelIdentity.recommendedCosyCodes}
           creatorSeedReferences={creatorSeedReferences}
           session={researchSession}
-          onSaveSession={(nextSession) => {
-            setProjectResearchSession(project.id, nextSession);
-          }}
-          onApplySmartSettings={(patch) => {
-            persistPrefs(patch);
-            resetFeedback();
-          }}
+          brainAssessment={brainState}
+          onSaveSession={handleSaveResearchSession}
+          onApplySmartSettings={handleApplySmartSettings}
           onClearNotice={resetFeedback}
         />
       )}
@@ -1712,33 +1933,32 @@ export function ProjectPromptStudio({
             </Text>
           </View>
           <View style={styles.lockStripActions}>
-            <PressableFeedback
+            <FastPressable
               accessibilityRole="button"
               onPress={() => switchStudioStep('research')}
               style={styles.lockStripBtnPrimary}
             >
               <Search size={12} color={palette.black} strokeWidth={2.2} />
               <Text style={[styles.lockStripBtnPrimaryText, styles.faRtl]}>تکمیل تحقیق</Text>
-            </PressableFeedback>
-            <PressableFeedback
+            </FastPressable>
+            <FastPressable
               accessibilityRole="button"
               onPress={() => {
                 setPromptSourceMode('manual');
-                persistPrefs({ promptSourceMode: 'manual' });
                 resetFeedback();
               }}
               style={styles.lockStripBtnGhost}
             >
               <PenLine size={12} color={palette.secondary} strokeWidth={2} />
               <Text style={[styles.lockStripBtnGhostText, styles.faRtl]}>موضوع دستی</Text>
-            </PressableFeedback>
+            </FastPressable>
           </View>
         </View>
       )}
       {/* Smart Auto-Settings Sync Row (Internal Brain) */}
       <View style={styles.glassCard}>
         <View style={styles.optionsRow}>
-          <PressableFeedback
+          <FastPressable
             accessibilityRole="switch"
             accessibilityState={{ checked: autoSettingsEnabled }}
             onPress={() => {
@@ -1762,9 +1982,9 @@ export function ProjectPromptStudio({
             >
               تنظیم خودکار هوشمند (مغز داخلی)
             </Text>
-          </PressableFeedback>
+          </FastPressable>
           {effectiveSmartRec.diffCount > 0 && (
-            <PressableFeedback
+            <FastPressable
               accessibilityRole="button"
               onPress={() => {
                 persistPrefs(effectiveSmartRec.applyPatch);
@@ -1776,7 +1996,7 @@ export function ProjectPromptStudio({
               <Text style={[styles.lockStripBtnPrimaryText, styles.faRtl]}>
                 {displayFaText(`همگام‌سازی خودکار (${effectiveSmartRec.diffCount})`)}
               </Text>
-            </PressableFeedback>
+            </FastPressable>
           )}
         </View>
         <Text style={[styles.toneHint, styles.faRtl]}>
@@ -1806,7 +2026,7 @@ export function ProjectPromptStudio({
             ).map((entry) => {
               const selected = workflow === entry.id;
               return (
-                <PressableFeedback
+                <FastPressable
                   key={entry.id}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
@@ -1827,7 +2047,7 @@ export function ProjectPromptStudio({
                   >
                     {entry.label}
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
               );
             })}
           </View>
@@ -1937,7 +2157,7 @@ export function ProjectPromptStudio({
                       </Text>
                       <View style={styles.chipRow}>
                         {phase1SafCandidates.slice(0, 8).map((cand) => (
-                          <PressableFeedback
+                          <FastPressable
                             key={cand.uri}
                             accessibilityRole="button"
                             onPress={() => {
@@ -1960,7 +2180,7 @@ export function ProjectPromptStudio({
                             style={styles.lenChip}
                           >
                             <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
-                          </PressableFeedback>
+                          </FastPressable>
                         ))}
                       </View>
                     </View>
@@ -1981,7 +2201,7 @@ export function ProjectPromptStudio({
                   {phase1ParsedOptions.length > 1 && (
                     <View style={styles.chipRow}>
                       {phase1ParsedOptions.map((opt) => (
-                        <PressableFeedback
+                        <FastPressable
                           key={`${opt.label}-${opt.title}`}
                           accessibilityRole="button"
                           onPress={() => {
@@ -2010,7 +2230,7 @@ export function ProjectPromptStudio({
                           >
                             {`${opt.label}${opt.title ? `: ${opt.title.slice(0, 32)}` : ''}`}
                           </Text>
-                        </PressableFeedback>
+                        </FastPressable>
                       ))}
                     </View>
                   )}
@@ -2026,7 +2246,7 @@ export function ProjectPromptStudio({
                       {researchSession?.audit.episodeBrief?.recommendedTitles.map((titleSeed) => {
                         const chosen = selectedAngle.trim() === titleSeed.trim();
                         return (
-                          <PressableFeedback
+                          <FastPressable
                             key={titleSeed}
                             accessibilityRole="button"
                             accessibilityState={{ selected: chosen }}
@@ -2045,7 +2265,7 @@ export function ProjectPromptStudio({
                             >
                               {titleSeed}
                             </Text>
-                          </PressableFeedback>
+                          </FastPressable>
                         );
                       })}
                     </View>
@@ -2118,7 +2338,7 @@ export function ProjectPromptStudio({
             {PROMPT_MODES.map((entry) => {
               const selected = mode === entry.id;
               return (
-                <PressableFeedback
+                <FastPressable
                   key={entry.id}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
@@ -2142,7 +2362,7 @@ export function ProjectPromptStudio({
                   <Text numberOfLines={2} style={[styles.modeTileHint, styles.faRtl]}>
                     {entry.hint}
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
               );
             })}
           </View>
@@ -2158,7 +2378,7 @@ export function ProjectPromptStudio({
                   ? SHORT_LENGTH_OPTIONS.map((opt) => {
                       const selected = shortLength === opt.id;
                       return (
-                        <PressableFeedback
+                        <FastPressable
                           key={opt.id}
                           accessibilityRole="button"
                           accessibilityState={{ selected }}
@@ -2179,13 +2399,13 @@ export function ProjectPromptStudio({
                           >
                             {opt.label}
                           </Text>
-                        </PressableFeedback>
+                        </FastPressable>
                       );
                     })
                   : LONG_LENGTH_OPTIONS.map((opt) => {
                       const selected = longLength === opt.id;
                       return (
-                        <PressableFeedback
+                        <FastPressable
                           key={opt.id}
                           accessibilityRole="button"
                           accessibilityState={{ selected }}
@@ -2206,7 +2426,7 @@ export function ProjectPromptStudio({
                           >
                             {opt.label}
                           </Text>
-                        </PressableFeedback>
+                        </FastPressable>
                       );
                     })}
               </View>
@@ -2225,7 +2445,7 @@ export function ProjectPromptStudio({
             {PROMPT_TONES.map((entry) => {
               const selected = tone === entry.id;
               return (
-                <PressableFeedback
+                <FastPressable
                   key={entry.id}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
@@ -2242,7 +2462,7 @@ export function ProjectPromptStudio({
                   >
                     {entry.label}
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
               );
             })}
           </View>
@@ -2257,7 +2477,7 @@ export function ProjectPromptStudio({
             {AUDIENCE_DEPTH_OPTIONS.map((opt) => {
               const selected = audienceDepth === opt.id;
               return (
-                <PressableFeedback
+                <FastPressable
                   key={opt.id}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
@@ -2278,7 +2498,7 @@ export function ProjectPromptStudio({
                   >
                     {opt.label}
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
               );
             })}
           </View>
@@ -2307,7 +2527,7 @@ export function ProjectPromptStudio({
       <View style={styles.glassCard}>
         {/* 1. Channel Identity V2.1 & Strategy Accordion */}
         <View style={styles.voiceBox}>
-          <PressableFeedback
+          <FastPressable
             accessibilityRole="button"
             accessibilityState={{ expanded: identityExpanded }}
             onPress={() => setIdentityExpanded((prev) => !prev)}
@@ -2329,11 +2549,11 @@ export function ProjectPromptStudio({
             ) : (
               <ChevronDown size={16} color={palette.secondary} strokeWidth={2} />
             )}
-          </PressableFeedback>
+          </FastPressable>
           {identityExpanded && (
             <View style={styles.voiceFields}>
               <View style={styles.optionsRow}>
-                <PressableFeedback
+                <FastPressable
                   accessibilityRole="switch"
                   accessibilityState={{
                     checked: effectiveIncludeChannelIdentity,
@@ -2365,9 +2585,9 @@ export function ProjectPromptStudio({
                   >
                     تزریق هوشمند هویت کانال{isFullProductionWorkflow ? ' (قفل اجباری)' : ''}
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
 
-                <PressableFeedback
+                <FastPressable
                   accessibilityRole="switch"
                   accessibilityState={{
                     checked: effectiveIncludeCosyVoicePlan,
@@ -2400,7 +2620,7 @@ export function ProjectPromptStudio({
                     پروفایل CosyVoice 3 ({built.embeddedCosyVoiceCodes.join('·')})
                     {isFullProductionWorkflow ? ' (قفل اجباری)' : ''}
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
               </View>
               {isFullProductionWorkflow && (
                 <Text style={[styles.toneHint, styles.faRtl]}>
@@ -2418,7 +2638,7 @@ export function ProjectPromptStudio({
                   </Text>
                 </View>
                 <View style={styles.chipRow}>
-                  <PressableFeedback
+                  <FastPressable
                     accessibilityRole="button"
                     accessibilityState={{ selected: pillar === 'auto' }}
                     onPress={() => {
@@ -2437,11 +2657,11 @@ export function ProjectPromptStudio({
                     >
                       خودکار
                     </Text>
-                  </PressableFeedback>
+                  </FastPressable>
                   {CHANNEL_PILLARS.map((p) => {
                     const selected = pillar === p.id;
                     return (
-                      <PressableFeedback
+                      <FastPressable
                         key={p.id}
                         accessibilityRole="button"
                         accessibilityState={{ selected }}
@@ -2457,7 +2677,7 @@ export function ProjectPromptStudio({
                         >
                           {p.labelFa}
                         </Text>
-                      </PressableFeedback>
+                      </FastPressable>
                     );
                   })}
                 </View>
@@ -2491,7 +2711,7 @@ export function ProjectPromptStudio({
                   </Text>
                 </View>
                 <View style={styles.segmentTrack}>
-                  <PressableFeedback
+                  <FastPressable
                     accessibilityRole="button"
                     accessibilityState={{ selected: narrativeMode === 'auto' }}
                     onPress={() => {
@@ -2514,11 +2734,11 @@ export function ProjectPromptStudio({
                     >
                       خودکار
                     </Text>
-                  </PressableFeedback>
+                  </FastPressable>
                   {NARRATIVE_MODES.map((nm) => {
                     const selected = narrativeMode === nm.id;
                     return (
-                      <PressableFeedback
+                      <FastPressable
                         key={nm.id}
                         accessibilityRole="button"
                         accessibilityState={{ selected }}
@@ -2539,7 +2759,7 @@ export function ProjectPromptStudio({
                         >
                           {nm.id === 'investigation' ? 'تحقیقی' : 'مکانیزم/مقیاس'}
                         </Text>
-                      </PressableFeedback>
+                      </FastPressable>
                     );
                   })}
                 </View>
@@ -2548,7 +2768,7 @@ export function ProjectPromptStudio({
               <View style={styles.group}>
                 <Text style={[styles.groupLabel, styles.faRtl]}>سطح پیچیدگی تولید (۲D)</Text>
                 <View style={styles.segmentTrack}>
-                  <PressableFeedback
+                  <FastPressable
                     accessibilityRole="button"
                     accessibilityState={{ selected: productionLevelChoice === 'auto' }}
                     onPress={() => {
@@ -2571,11 +2791,11 @@ export function ProjectPromptStudio({
                     >
                       خودکار
                     </Text>
-                  </PressableFeedback>
+                  </FastPressable>
                   {PRODUCTION_LEVELS.map((lv) => {
                     const selected = productionLevelChoice === lv.id;
                     return (
-                      <PressableFeedback
+                      <FastPressable
                         key={lv.id}
                         accessibilityRole="button"
                         accessibilityState={{ selected }}
@@ -2600,14 +2820,14 @@ export function ProjectPromptStudio({
                               ? 'Signature'
                               : 'Update'}
                         </Text>
-                      </PressableFeedback>
+                      </FastPressable>
                     );
                   })}
                 </View>
               </View>
 
               <View style={styles.optionsRow}>
-                <PressableFeedback
+                <FastPressable
                   accessibilityRole="switch"
                   accessibilityState={{ checked: requireWebVerification }}
                   onPress={() => {
@@ -2632,9 +2852,9 @@ export function ProjectPromptStudio({
                   >
                     جست‌وجوی وب + تحقیق مستقل و فکت‌چک
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
 
-                <PressableFeedback
+                <FastPressable
                   accessibilityRole="button"
                   accessibilityState={{ selected: persianStyle === 'natural' }}
                   onPress={() => {
@@ -2650,7 +2870,7 @@ export function ProjectPromptStudio({
                   <Text style={[styles.langBadgeText, styles.faRtl]}>
                     {persianStyle === 'natural' ? 'سبک فارسی: گوش‌پسند' : 'سبک فارسی: ترجمه وفادار'}
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
               </View>
             </View>
           )}
@@ -2660,7 +2880,7 @@ export function ProjectPromptStudio({
 
         {/* 2. Creator Voice Card */}
         <View style={styles.voiceBox}>
-          <PressableFeedback
+          <FastPressable
             accessibilityRole="button"
             accessibilityState={{ expanded: voiceExpanded }}
             onPress={() => setVoiceExpanded((prev) => !prev)}
@@ -2688,7 +2908,7 @@ export function ProjectPromptStudio({
             ) : (
               <ChevronDown size={16} color={palette.secondary} strokeWidth={2} />
             )}
-          </PressableFeedback>
+          </FastPressable>
           {voiceExpanded && (
             <View style={styles.voiceFields}>
               <Text style={[styles.toneHint, styles.faRtl]}>
@@ -2699,7 +2919,7 @@ export function ProjectPromptStudio({
                 {VOICE_CARD_PRESETS.map((preset) => {
                   const isActive = voiceCard.sampleHook.trim() === preset.card.sampleHook.trim();
                   return (
-                    <PressableFeedback
+                    <FastPressable
                       key={preset.id}
                       accessibilityRole="button"
                       accessibilityState={{ selected: isActive }}
@@ -2714,7 +2934,7 @@ export function ProjectPromptStudio({
                       >
                         {preset.labelFa}
                       </Text>
-                    </PressableFeedback>
+                    </FastPressable>
                   );
                 })}
               </View>
@@ -2762,7 +2982,7 @@ export function ProjectPromptStudio({
                   فقط روی دستگاه ذخیره می‌شود (بدون AI API).
                 </Text>
                 {hasVoiceCardContent(voiceCard) && (
-                  <PressableFeedback
+                  <FastPressable
                     accessibilityRole="button"
                     onPress={() => {
                       setCopyError('');
@@ -2773,9 +2993,9 @@ export function ProjectPromptStudio({
                     style={styles.lenChip}
                   >
                     <Text style={[styles.lenText, styles.faRtl]}>پاک کردن</Text>
-                  </PressableFeedback>
+                  </FastPressable>
                 )}
-                <PressableFeedback
+                <FastPressable
                   accessibilityRole="button"
                   onPress={() => {
                     setCopyError('');
@@ -2799,7 +3019,7 @@ export function ProjectPromptStudio({
                   >
                     {voiceSavedFlash ? 'ذخیره شد' : 'ذخیره'}
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
               </View>
             </View>
           )}
@@ -2809,7 +3029,7 @@ export function ProjectPromptStudio({
 
         {/* 3. CosyVoice 3 v4.0 Quick-Copy Instructions & Section 9 Fixes */}
         <View style={styles.voiceBox}>
-          <PressableFeedback
+          <FastPressable
             accessibilityRole="button"
             accessibilityState={{ expanded: cosyExpanded }}
             onPress={() => setCosyExpanded((prev) => !prev)}
@@ -2831,7 +3051,7 @@ export function ProjectPromptStudio({
             ) : (
               <ChevronDown size={16} color={palette.secondary} strokeWidth={2} />
             )}
-          </PressableFeedback>
+          </FastPressable>
           {cosyExpanded && (
             <View style={styles.voiceFields}>
               <Text style={[styles.toneHint, styles.enLtr]}>
@@ -2846,7 +3066,7 @@ export function ProjectPromptStudio({
                 نقطه‌گذاری یا [breath] کم‌تعداد استفاده کن.
               </Text>
               <View style={styles.chipRow}>
-                <PressableFeedback
+                <FastPressable
                   accessibilityRole="button"
                   onPress={() =>
                     void handleCopyCosySnippet(
@@ -2869,15 +3089,15 @@ export function ProjectPromptStudio({
                   >
                     {copiedCosyId === 'identity-v21' ? 'مرجع هویت کپی شد ✓' : 'کپی مرجع هویت V2.1'}
                   </Text>
-                </PressableFeedback>
-                <PressableFeedback
+                </FastPressable>
+                <FastPressable
                   accessibilityRole="button"
                   onPress={() => void handleDownloadTxt('identity')}
                   style={styles.lenChip}
                 >
                   <Text style={[styles.lenText, styles.faRtl]}>دریافت مرجع هویت V2.1</Text>
-                </PressableFeedback>
-                <PressableFeedback
+                </FastPressable>
+                <FastPressable
                   accessibilityRole="button"
                   onPress={() =>
                     void handleCopyCosySnippet(
@@ -2898,14 +3118,14 @@ export function ProjectPromptStudio({
                       ? 'راهنمای صدا کپی شد ✓'
                       : 'کپی راهنمای صدای v4'}
                   </Text>
-                </PressableFeedback>
-                <PressableFeedback
+                </FastPressable>
+                <FastPressable
                   accessibilityRole="button"
                   onPress={() => void handleDownloadTxt('cosyvoice')}
                   style={styles.lenChip}
                 >
                   <Text style={[styles.lenText, styles.faRtl]}>دریافت راهنمای صدای v4</Text>
-                </PressableFeedback>
+                </FastPressable>
               </View>
               {(showAllCosy
                 ? COSYVOICE_INSTRUCTIONS
@@ -2922,7 +3142,7 @@ export function ProjectPromptStudio({
                       </Text>
                       <Text style={[styles.cosySub, styles.faRtl]}>{entry.useForFa}</Text>
                     </View>
-                    <PressableFeedback
+                    <FastPressable
                       accessibilityRole="button"
                       onPress={() =>
                         void handleCopyCosySnippet(`ins-${entry.code}`, entry.enInstruction)
@@ -2934,11 +3154,11 @@ export function ProjectPromptStudio({
                       >
                         {isCopied ? 'کپی شد' : 'کپی دستور'}
                       </Text>
-                    </PressableFeedback>
+                    </FastPressable>
                   </View>
                 );
               })}
-              <PressableFeedback
+              <FastPressable
                 accessibilityRole="button"
                 onPress={() => setShowAllCosy((prev) => !prev)}
                 style={styles.lenChip}
@@ -2946,7 +3166,7 @@ export function ProjectPromptStudio({
                 <Text style={[styles.lenText, styles.faRtl]}>
                   {showAllCosy ? 'فقط کدهای پیشنهادی همین پرامپت' : 'نمایش همه ۱۷ کد (A تا Q)'}
                 </Text>
-              </PressableFeedback>
+              </FastPressable>
               <Text style={[styles.groupLabel, styles.faRtl]}>
                 اصلاح یک‌خطی بخش ۹ (فقط اگر ایراد صوتی شنیدی):
               </Text>
@@ -2954,7 +3174,7 @@ export function ProjectPromptStudio({
                 {COSYVOICE_FIX_SNIPPETS.map((fix) => {
                   const isCopied = copiedCosyId === `fix-${fix.id}`;
                   return (
-                    <PressableFeedback
+                    <FastPressable
                       key={fix.id}
                       accessibilityRole="button"
                       onPress={() => void handleCopyCosySnippet(`fix-${fix.id}`, fix.enSnippet)}
@@ -2965,7 +3185,7 @@ export function ProjectPromptStudio({
                       >
                         {isCopied ? 'کپی شد ✓' : fix.issueFa}
                       </Text>
-                    </PressableFeedback>
+                    </FastPressable>
                   );
                 })}
               </View>
@@ -3053,7 +3273,7 @@ export function ProjectPromptStudio({
         <View style={[styles.previewCard, isWideDesktop && styles.previewCardDesktop]}>
           <View style={styles.previewHead}>
             <View style={styles.previewTabs}>
-              <PressableFeedback
+              <FastPressable
                 accessibilityRole="tab"
                 accessibilityState={{ selected: previewTab === 'main' }}
                 onPress={() => setPreviewTab('main')}
@@ -3073,8 +3293,8 @@ export function ProjectPromptStudio({
                 >
                   {isWideDesktop ? 'پرامپت اصلی (انگلیسی)' : 'پرامپت اصلی'}
                 </Text>
-              </PressableFeedback>
-              <PressableFeedback
+              </FastPressable>
+              <FastPressable
                 accessibilityRole="tab"
                 accessibilityState={{ selected: previewTab === 'persian' }}
                 onPress={() => setPreviewTab('persian')}
@@ -3094,8 +3314,8 @@ export function ProjectPromptStudio({
                 >
                   {isWideDesktop ? 'ترجمه و چک فارسی' : 'چک فارسی'}
                 </Text>
-              </PressableFeedback>
-              <PressableFeedback
+              </FastPressable>
+              <FastPressable
                 accessibilityRole="tab"
                 accessibilityState={{ selected: previewTab === 'check' }}
                 onPress={() => setPreviewTab('check')}
@@ -3115,7 +3335,7 @@ export function ProjectPromptStudio({
                 >
                   {isWideDesktop ? 'تست خروجی AI' : 'تست AI'}
                 </Text>
-              </PressableFeedback>
+              </FastPressable>
             </View>
 
             <View style={styles.previewMetaActions}>
@@ -3182,7 +3402,7 @@ export function ProjectPromptStudio({
                   حلقه پرامپت اصلاح تا رسیدن به امتیاز ۱۰۰/۱۰۰ جلو بروید:
                 </Text>
                 <View style={styles.checkerActionsRow}>
-                  <PressableFeedback
+                  <FastPressable
                     accessibilityRole="button"
                     onPress={() => void handlePasteScriptFromClipboard()}
                     style={styles.lenChip}
@@ -3190,17 +3410,17 @@ export function ProjectPromptStudio({
                     <Text style={[styles.lenText, styles.faRtl]}>
                       {scriptCheckInput.trim().length > 0 ? 'چسباندن (جایگزینی)' : 'چسباندن'}
                     </Text>
-                  </PressableFeedback>
-                  <PressableFeedback
+                  </FastPressable>
+                  <FastPressable
                     accessibilityRole="button"
                     onPress={() => void handleUploadScriptToTarget('primary')}
                     style={styles.lenChip}
                   >
                     <Text style={[styles.lenText, styles.faRtl]}>آپلود</Text>
-                  </PressableFeedback>
+                  </FastPressable>
                   {scriptCheckInput.trim().length > 0 && (
                     <>
-                      <PressableFeedback
+                      <FastPressable
                         accessibilityRole="button"
                         onPress={() => {
                           setScriptCheckInput('');
@@ -3210,8 +3430,8 @@ export function ProjectPromptStudio({
                         style={styles.lenChip}
                       >
                         <Text style={[styles.lenText, styles.faRtl]}>پاک کردن متن</Text>
-                      </PressableFeedback>
-                      <PressableFeedback
+                      </FastPressable>
+                      <FastPressable
                         accessibilityRole="button"
                         onPress={() => void handleExportScriptAuditPackage(true)}
                         style={styles.lenChip}
@@ -3221,8 +3441,8 @@ export function ProjectPromptStudio({
                             ? 'کپی بسته ممیزی AI (۲ فایل)'
                             : 'کپی بسته ممیزی AI'}
                         </Text>
-                      </PressableFeedback>
-                      <PressableFeedback
+                      </FastPressable>
+                      <FastPressable
                         accessibilityRole="button"
                         onPress={() => void handleExportScriptAuditPackage(false)}
                         style={[styles.lenChip, styles.lenChipActive]}
@@ -3232,17 +3452,17 @@ export function ProjectPromptStudio({
                             ? 'دریافت بسته ممیزی AI (۲ فایل)'
                             : 'دریافت بسته ممیزی AI'}
                         </Text>
-                      </PressableFeedback>
-                      <PressableFeedback
+                      </FastPressable>
+                      <FastPressable
                         accessibilityRole="button"
                         onPress={() => setScriptAuditImportOpen((v) => !v)}
                         style={styles.lenChip}
                       >
                         <Text style={[styles.lenText, styles.faRtl]}>Import پاسخ ممیزی</Text>
-                      </PressableFeedback>
+                      </FastPressable>
                       {cleanExtraction?.extracted && (
                         <>
-                          <PressableFeedback
+                          <FastPressable
                             accessibilityRole="button"
                             onPress={() => void handleCopyText('clean')}
                             style={[
@@ -3259,8 +3479,8 @@ export function ProjectPromptStudio({
                             >
                               {copiedTarget === 'clean' ? 'متن خالص کپی شد' : 'کپی متن خالص TTS'}
                             </Text>
-                          </PressableFeedback>
-                          <PressableFeedback
+                          </FastPressable>
+                          <FastPressable
                             accessibilityRole="button"
                             onPress={() => void handleDownloadTxt('clean')}
                             style={styles.lenChip}
@@ -3268,12 +3488,12 @@ export function ProjectPromptStudio({
                             <Text style={[styles.lenText, styles.faRtl]}>
                               {cosyTimedExtraction?.extracted ? 'دریافت Clean .txt' : 'دریافت .txt'}
                             </Text>
-                          </PressableFeedback>
+                          </FastPressable>
                         </>
                       )}
                       {cosyTimedExtraction?.extracted && (
                         <>
-                          <PressableFeedback
+                          <FastPressable
                             accessibilityRole="button"
                             onPress={() => void handleCopyText('cosyTimed')}
                             style={[
@@ -3292,8 +3512,8 @@ export function ProjectPromptStudio({
                                 ? 'فایل CosyVoice کپی شد'
                                 : 'کپی فایل CosyVoice'}
                             </Text>
-                          </PressableFeedback>
-                          <PressableFeedback
+                          </FastPressable>
+                          <FastPressable
                             accessibilityRole="button"
                             onPress={() => void handleDownloadTxt('cosyTimed')}
                             style={styles.lenChip}
@@ -3301,7 +3521,7 @@ export function ProjectPromptStudio({
                             <Text style={[styles.lenText, styles.faRtl]}>
                               دریافت CosyVoice .txt
                             </Text>
-                          </PressableFeedback>
+                          </FastPressable>
                         </>
                       )}
                     </>
@@ -3315,7 +3535,7 @@ export function ProjectPromptStudio({
                       </Text>
                       <View style={styles.checkerActionsRow}>
                         {scriptCheckSafCandidates.candidates.slice(0, 8).map((cand) => (
-                          <PressableFeedback
+                          <FastPressable
                             key={cand.uri}
                             accessibilityRole="button"
                             onPress={() => {
@@ -3342,7 +3562,7 @@ export function ProjectPromptStudio({
                             style={styles.lenChip}
                           >
                             <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
-                          </PressableFeedback>
+                          </FastPressable>
                         ))}
                       </View>
                     </View>
@@ -3366,7 +3586,7 @@ export function ProjectPromptStudio({
                 {effectiveIncludeCosyVoicePlan && (
                   <View style={{ gap: 6 }}>
                     <View style={styles.checkerActionsRow}>
-                      <PressableFeedback
+                      <FastPressable
                         accessibilityRole="button"
                         accessibilityState={{ expanded: showCosyPairInput }}
                         onPress={() => setShowCosyPairInput((prev) => !prev)}
@@ -3388,33 +3608,33 @@ export function ProjectPromptStudio({
                             ? 'بستن کادر فایل جفت (CosyVoice / Clean)'
                             : 'چک هم‌ترازی دو فایل (جفت CosyVoice + Clean TTS)'}
                         </Text>
-                      </PressableFeedback>
+                      </FastPressable>
                       {(showCosyPairInput || cosyPairInput.trim().length > 0) && (
                         <>
-                          <PressableFeedback
+                          <FastPressable
                             accessibilityRole="button"
                             onPress={() => void handlePastePairFromClipboard()}
                             style={styles.lenChip}
                           >
                             <Text style={[styles.lenText, styles.faRtl]}>چسباندن</Text>
-                          </PressableFeedback>
-                          <PressableFeedback
+                          </FastPressable>
+                          <FastPressable
                             accessibilityRole="button"
                             onPress={() => void handleUploadScriptToTarget('pair')}
                             style={styles.lenChip}
                           >
                             <Text style={[styles.lenText, styles.faRtl]}>آپلود</Text>
-                          </PressableFeedback>
+                          </FastPressable>
                         </>
                       )}
                       {cosyPairInput.trim().length > 0 && (
-                        <PressableFeedback
+                        <FastPressable
                           accessibilityRole="button"
                           onPress={() => setCosyPairInput('')}
                           style={styles.lenChip}
                         >
                           <Text style={[styles.lenText, styles.faRtl]}>پاک کردن فایل جفت</Text>
-                        </PressableFeedback>
+                        </FastPressable>
                       )}
                     </View>
                     {scriptCheckSafCandidates?.target === 'pair' &&
@@ -3425,7 +3645,7 @@ export function ProjectPromptStudio({
                           </Text>
                           <View style={styles.checkerActionsRow}>
                             {scriptCheckSafCandidates.candidates.slice(0, 8).map((cand) => (
-                              <PressableFeedback
+                              <FastPressable
                                 key={cand.uri}
                                 accessibilityRole="button"
                                 onPress={() => {
@@ -3453,7 +3673,7 @@ export function ProjectPromptStudio({
                                 style={styles.lenChip}
                               >
                                 <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
-                              </PressableFeedback>
+                              </FastPressable>
                             ))}
                           </View>
                         </View>
@@ -3480,7 +3700,7 @@ export function ProjectPromptStudio({
                       Import پاسخ JSON ممیزی اسکریپت (بدون API)
                     </Text>
                     <View style={styles.checkerActionsRow}>
-                      <PressableFeedback
+                      <FastPressable
                         accessibilityRole="button"
                         onPress={() => {
                           const targetProjectId = project.id;
@@ -3512,8 +3732,8 @@ export function ProjectPromptStudio({
                         style={styles.lenChip}
                       >
                         <Text style={[styles.lenText, styles.faRtl]}>چسباندن</Text>
-                      </PressableFeedback>
-                      <PressableFeedback
+                      </FastPressable>
+                      <FastPressable
                         accessibilityRole="button"
                         onPress={() => {
                           const targetProjectId = project.id;
@@ -3545,8 +3765,8 @@ export function ProjectPromptStudio({
                         style={styles.lenChip}
                       >
                         <Text style={[styles.lenText, styles.faRtl]}>آپلود</Text>
-                      </PressableFeedback>
-                      <PressableFeedback
+                      </FastPressable>
+                      <FastPressable
                         accessibilityRole="button"
                         onPress={() => void handleImportScriptAuditResponse()}
                         style={[styles.lenChip, styles.lenChipActive]}
@@ -3554,7 +3774,7 @@ export function ProjectPromptStudio({
                         <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
                           اعتبارسنجی و ثبت پاسخ
                         </Text>
-                      </PressableFeedback>
+                      </FastPressable>
                     </View>
                     {scriptAuditSafCandidates && scriptAuditSafCandidates.length > 0 && (
                       <View style={{ gap: 6 }}>
@@ -3563,7 +3783,7 @@ export function ProjectPromptStudio({
                         </Text>
                         <View style={styles.checkerActionsRow}>
                           {scriptAuditSafCandidates.slice(0, 8).map((cand) => (
-                            <PressableFeedback
+                            <FastPressable
                               key={cand.uri}
                               accessibilityRole="button"
                               onPress={() => {
@@ -3589,7 +3809,7 @@ export function ProjectPromptStudio({
                               style={styles.lenChip}
                             >
                               <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
-                            </PressableFeedback>
+                            </FastPressable>
                           ))}
                         </View>
                       </View>
@@ -3762,7 +3982,7 @@ export function ProjectPromptStudio({
                           </Text>
                         ) : null}
                         <View style={styles.checkerActionsRow}>
-                          <PressableFeedback
+                          <FastPressable
                             accessibilityRole="button"
                             onPress={() => handleToggleAuditIssueStatus(issue.id, 'accepted')}
                             style={[
@@ -3779,8 +3999,8 @@ export function ProjectPromptStudio({
                             >
                               {issue.decision === 'accepted' ? 'پذیرفته شد' : 'پذیرش'}
                             </Text>
-                          </PressableFeedback>
-                          <PressableFeedback
+                          </FastPressable>
+                          <FastPressable
                             accessibilityRole="button"
                             onPress={() => handleToggleAuditIssueStatus(issue.id, 'rejected')}
                             style={styles.lenChip}
@@ -3788,9 +4008,9 @@ export function ProjectPromptStudio({
                             <Text style={[styles.lenText, styles.faRtl]}>
                               {issue.decision === 'rejected' ? 'رد شد' : 'رد'}
                             </Text>
-                          </PressableFeedback>
+                          </FastPressable>
                           {issue.suggestedFix ? (
-                            <PressableFeedback
+                            <FastPressable
                               accessibilityRole="button"
                               onPress={() =>
                                 void Clipboard.setStringAsync(issue.suggestedFix ?? '')
@@ -3798,7 +4018,7 @@ export function ProjectPromptStudio({
                               style={styles.lenChip}
                             >
                               <Text style={[styles.lenText, styles.faRtl]}>کپی اصلاح</Text>
-                            </PressableFeedback>
+                            </FastPressable>
                           ) : null}
                         </View>
                       </View>
@@ -3860,7 +4080,6 @@ export function ProjectPromptStudio({
                       title="سوییچ به موضوع دستی"
                       onPress={() => {
                         setPromptSourceMode('manual');
-                        persistPrefs({ promptSourceMode: 'manual' });
                         resetFeedback();
                       }}
                       icon={<PenLine size={13} color={palette.secondary} strokeWidth={2} />}
@@ -3893,7 +4112,7 @@ export function ProjectPromptStudio({
   const renderTopChrome = () => (
     <View style={[styles.topHeaderBlock, isWideDesktop && styles.studioFrameWide]}>
       <View style={styles.topBar}>
-        <PressableFeedback
+        <FastPressable
           accessibilityRole="button"
           accessibilityLabel="بازگشت به پروژه‌ها"
           onPress={handleBackNavigation}
@@ -3903,11 +4122,11 @@ export function ProjectPromptStudio({
           <Text numberOfLines={1} style={[styles.backLinkText, styles.faRtl]}>
             پروژه‌ها
           </Text>
-        </PressableFeedback>
+        </FastPressable>
 
         <View style={styles.topBarRightGroup}>
           {projects.length > 1 && (
-            <PressableFeedback
+            <FastPressable
               accessibilityRole="button"
               accessibilityState={{ expanded: projectMenuOpen }}
               accessibilityLabel="تغییر پروژه فعال"
@@ -3923,11 +4142,11 @@ export function ProjectPromptStudio({
               ) : (
                 <ChevronDown size={13} color={palette.quiet} strokeWidth={2} />
               )}
-            </PressableFeedback>
+            </FastPressable>
           )}
 
           {/* Unboxed clean readiness status button */}
-          <PressableFeedback
+          <FastPressable
             accessibilityRole="button"
             accessibilityState={{ expanded: auditExpanded }}
             accessibilityLabel="بررسی چک‌لیست آمادگی داده‌های پروژه"
@@ -3941,6 +4160,13 @@ export function ProjectPromptStudio({
                 style={[styles.readinessLabel, styles.faRtl, { color: auditToneColor }]}
               >
                 موضوع دستی
+              </Text>
+            ) : !shouldBuildPrompt ? (
+              <Text
+                numberOfLines={1}
+                style={[styles.readinessLabel, styles.faRtl, { color: palette.quiet }]}
+              >
+                در حال آماده‌سازی…
               </Text>
             ) : (
               <Text numberOfLines={1} style={[styles.readinessScore, { color: auditToneColor }]}>
@@ -3957,7 +4183,7 @@ export function ProjectPromptStudio({
             ) : (
               <ChevronDown size={13} color={auditToneColor} strokeWidth={2} />
             )}
-          </PressableFeedback>
+          </FastPressable>
           <SettingsGearButton accessibilityLabel="تنظیمات و ابزارها" />
         </View>
       </View>
@@ -3972,7 +4198,7 @@ export function ProjectPromptStudio({
               const selected = candidate.id === project.id;
               const candidateFa = hasPersianScript(candidate.name);
               return (
-                <PressableFeedback
+                <FastPressable
                   key={candidate.id}
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
@@ -3996,7 +4222,7 @@ export function ProjectPromptStudio({
                   >
                     {candidateFa ? displayFaText(candidate.name) : candidate.name}
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
               );
             })}
           </View>
@@ -4061,7 +4287,7 @@ export function ProjectPromptStudio({
               style={[styles.mobileSegmentPill, { width: stepPillWidth }, stepIndicatorStyle]}
             />
           )}
-          <PressableFeedback
+          <FastPressable
             accessibilityRole="tab"
             accessibilityState={{ selected: studioStep === 'research' }}
             onPress={() => switchStudioStep('research')}
@@ -4089,8 +4315,8 @@ export function ProjectPromptStudio({
             >
               ۱. تحقیق
             </Text>
-          </PressableFeedback>
-          <PressableFeedback
+          </FastPressable>
+          <FastPressable
             accessibilityRole="tab"
             accessibilityState={{ selected: studioStep === 'settings' }}
             onPress={() => switchStudioStep('settings')}
@@ -4114,8 +4340,8 @@ export function ProjectPromptStudio({
             >
               ۲. تنظیمات
             </Text>
-          </PressableFeedback>
-          <PressableFeedback
+          </FastPressable>
+          <FastPressable
             accessibilityRole="tab"
             accessibilityState={{ selected: studioStep === 'workspace' }}
             onPress={() => switchStudioStep('workspace')}
@@ -4143,7 +4369,7 @@ export function ProjectPromptStudio({
             >
               ۳. خروجی
             </Text>
-          </PressableFeedback>
+          </FastPressable>
         </View>
       )}
     </View>
@@ -4159,7 +4385,7 @@ export function ProjectPromptStudio({
           >
             <View style={styles.desktopControlsColumn}>
               <View style={styles.desktopControlsTabs}>
-                <PressableFeedback
+                <FastPressable
                   accessibilityRole="tab"
                   accessibilityState={{ selected: activeDesktopTab === 'research' }}
                   onPress={() => switchStudioStep('research')}
@@ -4183,8 +4409,8 @@ export function ProjectPromptStudio({
                   >
                     ۱. تحقیق و موضوع
                   </Text>
-                </PressableFeedback>
-                <PressableFeedback
+                </FastPressable>
+                <FastPressable
                   accessibilityRole="tab"
                   accessibilityState={{ selected: activeDesktopTab === 'settings' }}
                   onPress={() => switchStudioStep('settings')}
@@ -4208,7 +4434,7 @@ export function ProjectPromptStudio({
                   >
                     ۲. تنظیمات سناریو و صدا
                   </Text>
-                </PressableFeedback>
+                </FastPressable>
               </View>
               <ScrollView
                 style={styles.desktopControlsScroll}
