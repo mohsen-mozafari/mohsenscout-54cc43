@@ -96,7 +96,11 @@ export interface ResolvedTwoFileAuditPair {
   cleanScriptText: string;
   cosyVoiceScriptText: string;
   hasBothFiles: boolean;
-  pairIssueKind?: 'both_cosy' | 'identical_duplicate' | 'missing_cosy_headers_in_box2';
+  pairIssueKind?:
+    | 'both_cosy'
+    | 'identical_duplicate'
+    | 'missing_cosy_headers_in_box2'
+    | 'primary_already_combined';
   pairErrorFa?: string;
 }
 
@@ -116,6 +120,20 @@ export function resolveTwoFileAuditPair(
   const cosyPrimary = extractCosyVoiceTimedScriptFromAiOutput(primaryTrim);
 
   if (pairTrim && primaryTrim) {
+    if (
+      cosyPrimary.extracted &&
+      cleanPrimary.extractionMode === 'delimiter' &&
+      cleanPrimary.cleanText.trim()
+    ) {
+      return {
+        cleanScriptText: cleanPrimary.cleanText,
+        cosyVoiceScriptText: cosyPrimary.text,
+        hasBothFiles: true,
+        pairIssueKind: 'primary_already_combined',
+        pairErrorFa:
+          'کادر اول هم‌اکنون هر دو فایل جداشده (Clean TTS و CosyVoice) را دارد و کادر دوم هم پر است! لطفاً کادر دوم را خالی کنید تا دو نسخه مختلف با هم قاطی نشوند.',
+      };
+    }
     const primaryIsCosy = isLikelyCosyVoiceProductionScript(primaryTrim);
     const pairIsCosy = isLikelyCosyVoiceProductionScript(pairTrim);
     const normalizedPrimary = primaryTrim.replace(/\s+/g, ' ');
@@ -200,9 +218,11 @@ export function resolveTwoFileAuditPair(
 export function buildFilteredExternalFixPrompt(
   audit: ExternalScriptAuditResult | null | undefined,
   scripts?: { cleanScriptText?: string; cosyVoiceScriptText?: string },
+  options?: { isStale?: boolean },
 ): string {
   const basePrompt = audit?.fixPromptEn?.trim() ?? '';
   if (!audit || !basePrompt) return '';
+  const isStale = Boolean(options?.isStale);
   const hasDecisions = audit.issues.some(
     (iss) => iss.decision === 'accepted' || iss.decision === 'rejected',
   );
@@ -243,18 +263,26 @@ export function buildFilteredExternalFixPrompt(
       ]
     : [basePrompt];
 
-  const cleanText = scripts?.cleanScriptText?.trim() ?? '';
-  const cosyText = scripts?.cosyVoiceScriptText?.trim() ?? '';
-  if (cleanText || cosyText) {
-    headerParts.push('');
-    headerParts.push('--- ATTACHED ACTIVE SCRIPT FILES TO REWRITE ---');
-    if (cleanText) {
-      headerParts.push('=== CLEAN TTS SCRIPT (`clean_tts_script.txt`) ===');
-      headerParts.push(cleanText);
-    }
-    if (cosyText) {
-      headerParts.push('=== COSYVOICE PRODUCTION SCRIPT (`cosyvoice_production_script.txt`) ===');
-      headerParts.push(cosyText);
+  if (isStale) {
+    headerParts.unshift(
+      '!!! STALE AUDIT MISMATCH WARNING !!!',
+      'The active script draft has changed since this external audit was generated. Active draft files are NOT attached to prevent mixing mismatched edits. Re-export and re-import Stage D on the current script before applying automated fixes.',
+      '',
+    );
+  } else {
+    const cleanText = scripts?.cleanScriptText?.trim() ?? '';
+    const cosyText = scripts?.cosyVoiceScriptText?.trim() ?? '';
+    if (cleanText || cosyText) {
+      headerParts.push('');
+      headerParts.push('--- ATTACHED ACTIVE SCRIPT FILES TO REWRITE ---');
+      if (cleanText) {
+        headerParts.push('=== CLEAN TTS SCRIPT (`clean_tts_script.txt`) ===');
+        headerParts.push(cleanText);
+      }
+      if (cosyText) {
+        headerParts.push('=== COSYVOICE PRODUCTION SCRIPT (`cosyvoice_production_script.txt`) ===');
+        headerParts.push(cosyText);
+      }
     }
   }
 

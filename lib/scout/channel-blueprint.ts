@@ -393,6 +393,9 @@ export const PRODUCTION_LEVELS: readonly ProductionLevelMeta[] = [
   },
 ];
 
+export const TIMELY_DISCOVERY_RE =
+  /\b(202[4-9]|breaking|just announced|just discovered|new discovery|preprint|arxiv|this week|latest jwst|latest observation)\b|کشف\s*تازه|خبر\s*جدید|پری[\s‌]*پرینت/i;
+
 export interface PillarDetectionResult {
   id: ResolvedChannelPillarId;
   confidence: 'high' | 'medium' | 'low';

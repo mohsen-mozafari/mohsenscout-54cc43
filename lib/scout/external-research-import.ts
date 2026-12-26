@@ -2351,9 +2351,28 @@ export function validateAndImportScriptAuditResponse(params: {
   const warnings = [...envCheck.warnings, ...(parsed.data.warnings ?? [])];
   const consistencyErrors: string[] = [];
   const criticalIssuesCount = parsed.data.issues.filter((i) => i.severity === 'critical').length;
-  const effectivePolicyScore = parsed.data.policyRiskScore ?? parsed.data.policySafetyScore;
+  const warningIssuesCount = parsed.data.issues.filter((i) => i.severity === 'warning').length;
+  const effectivePolicyScore = parsed.data.policySafetyScore ?? parsed.data.policyRiskScore;
   const effectiveDetectionScore =
-    parsed.data.detectionRiskScore ?? parsed.data.humanAuthenticityScore;
+    parsed.data.humanAuthenticityScore ?? parsed.data.detectionRiskScore;
+  if (
+    typeof parsed.data.policySafetyScore === 'number' &&
+    typeof parsed.data.policyRiskScore === 'number' &&
+    Math.abs(parsed.data.policySafetyScore - parsed.data.policyRiskScore) >= 50
+  ) {
+    warnings.push(
+      `تناقض بین policySafetyScore (${parsed.data.policySafetyScore}) و policyRiskScore (${parsed.data.policyRiskScore}) — مقدار policySafetyScore ترجیح داده شد.`,
+    );
+  }
+  if (
+    typeof parsed.data.humanAuthenticityScore === 'number' &&
+    typeof parsed.data.detectionRiskScore === 'number' &&
+    Math.abs(parsed.data.humanAuthenticityScore - parsed.data.detectionRiskScore) >= 50
+  ) {
+    warnings.push(
+      `تناقض بین humanAuthenticityScore (${parsed.data.humanAuthenticityScore}) و detectionRiskScore (${parsed.data.detectionRiskScore}) — مقدار humanAuthenticityScore ترجیح داده شد.`,
+    );
+  }
   const subscoreAvg =
     (parsed.data.humanScore +
       parsed.data.rhythmScore +
@@ -2362,7 +2381,7 @@ export function validateAndImportScriptAuditResponse(params: {
     4;
   if (
     typeof effectivePolicyScore === 'number' &&
-    parsed.data.overallScore >= 90 &&
+    parsed.data.overallScore >= 80 &&
     effectivePolicyScore < 50
   ) {
     if (criticalIssuesCount > 0) {
@@ -2370,8 +2389,10 @@ export function validateAndImportScriptAuditResponse(params: {
         `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با امتیاز ایمنی پالیسی پایین (${effectivePolicyScore}) و وجود خطای بحرانی هم‌خوانی ندارد.`,
       );
     } else {
+      const policyFieldName =
+        typeof parsed.data.policySafetyScore === 'number' ? 'policySafetyScore' : 'policyRiskScore';
       warnings.push(
-        `هشدار مقیاس امتیاز پالیسی: امتیاز کل ${parsed.data.overallScore} است ولی policyRiskScore=${effectivePolicyScore} گزارش شده (اگر AI به اشتباه مقیاس «ریسک کمتر = عدد کمتر» را نوشته، ایمنی پالیسی بالاست؛ طبق قرارداد ۱۰۰ یعنی کاملاً ایمن).`,
+        `هشدار مقیاس امتیاز پالیسی: امتیاز کل ${parsed.data.overallScore} است ولی ${policyFieldName}=${effectivePolicyScore} گزارش شده (اگر AI به اشتباه مقیاس «ریسک کمتر = عدد کمتر» را نوشته، ایمنی پالیسی بالاست؛ طبق قرارداد ۱۰۰ یعنی کاملاً ایمن).`,
       );
     }
   }
@@ -2383,24 +2404,36 @@ export function validateAndImportScriptAuditResponse(params: {
   if (consistencyErrors.length > 0) {
     return { ok: false, errors: consistencyErrors, warnings };
   }
-  if (Math.abs(parsed.data.overallScore - subscoreAvg) > 25) {
+  if (
+    criticalIssuesCount === 0 &&
+    warningIssuesCount > 0 &&
+    parsed.data.overallScore < 95 &&
+    !(parsed.data.fixPromptEn ?? '').trim()
+  ) {
+    warnings.push(
+      `${warningIssuesCount} هشدار اصلاح‌شدنی گزارش شده (امتیاز ${parsed.data.overallScore}) اما fixPromptEn خالی است؛ برای حلقه ۱۰۰/۱۰۰ از AI پرامپت اصلاح بخواهید.`,
+    );
+  }
+  if (Math.abs(parsed.data.overallScore - subscoreAvg) > 20) {
     warnings.push(
       `اختلاف زیاد بین امتیاز کل (${parsed.data.overallScore}) و میانگین زیرمعیارها (${Math.round(subscoreAvg)}).`,
     );
   }
-  if (criticalIssuesCount > 0 && parsed.data.overallScore >= 92) {
+  if (criticalIssuesCount > 0 && parsed.data.overallScore >= 80) {
     warnings.push(
       `هشدار: با وجود ${criticalIssuesCount} خطای بحرانی، امتیاز کل (${parsed.data.overallScore}) بسیار بالا گزارش شده است.`,
     );
   }
-  if (
-    parsed.data.overallScore >= 90 &&
-    ((typeof effectiveDetectionScore === 'number' && effectiveDetectionScore < 50) ||
-      (typeof parsed.data.parityScore === 'number' && parsed.data.parityScore < 80) ||
-      parsed.data.humanScore < 60)
-  ) {
+  const hasLowCriticalSubscore =
+    (typeof effectiveDetectionScore === 'number' && effectiveDetectionScore < 50) ||
+    (typeof parsed.data.parityScore === 'number' && parsed.data.parityScore < 75) ||
+    parsed.data.humanScore < 50 ||
+    parsed.data.rhythmScore < 50 ||
+    parsed.data.epistemicScore < 50 ||
+    parsed.data.ttsScore < 50;
+  if (parsed.data.overallScore >= 75 && hasLowCriticalSubscore) {
     warnings.push(
-      `عدم توازن زیرمعیارها: امتیاز کل ${parsed.data.overallScore} بالاست اما یکی از شاخص‌های انسانی/تشخیص/هم‌ترازی پایین گزارش شده است.`,
+      `عدم توازن زیرمعیارها: امتیاز کل ${parsed.data.overallScore} بالاست اما یکی از شاخص‌های اصلی (انسانی/ریتم/علمی/CosyVoice/ضدتشخیص/هم‌ترازی) پایین گزارش شده است.`,
     );
   }
 
@@ -2429,21 +2462,33 @@ export function validateAndImportScriptAuditResponse(params: {
         `${missingDims.length} بُعد از روبریک ۱۲گانه در خروجی AI ناقص بود: ${missingDims.slice(0, 4).join(', ')}`,
       );
     }
+    if (parsed.data.overallScore >= 85) {
+      const lowDims = Object.entries(parsed.data.dimensionScores).filter(
+        ([, val]) => typeof val === 'number' && val < 40,
+      );
+      if (lowDims.length > 0) {
+        warnings.push(
+          `عدم توازن ۱۲بُعدی: امتیاز کل ${parsed.data.overallScore} بالاست اما ابعاد زیر زیر ۴۰ هستند: ${lowDims.map(([k, v]) => `${k}=${Math.round(v)}`).join(', ')}`,
+        );
+      }
+    }
   }
 
   const issues: ExternalScriptAuditIssue[] = parsed.data.issues.map((issue, idx) => {
+    const cleanTitle = issue.title?.trim() || '';
+    const cleanTitleFa = issue.titleFa?.trim() || '';
+    const cleanDetail = issue.detail?.trim() || '';
+    const cleanDetailFa = issue.detailFa?.trim() || '';
     const rawTitleEn =
-      issue.title?.trim() && !/[\u0600-\u06FF]/.test(issue.title) ? issue.title.trim() : undefined;
+      cleanTitle && !/[\u0600-\u06FF]/.test(cleanTitle) ? cleanTitle : undefined;
     const rawDetailEn =
-      issue.detail?.trim() && !/[\u0600-\u06FF]/.test(issue.detail)
-        ? issue.detail.trim()
-        : undefined;
+      cleanDetail && !/[\u0600-\u06FF]/.test(cleanDetail) ? cleanDetail : undefined;
     return {
       id: issue.id?.trim() || `issue_${idx + 1}`,
       severity: issue.severity,
       category: issue.category,
-      titleFa: issue.title ?? issue.titleFa ?? `Issue ${idx + 1}`,
-      detailFa: issue.detail ?? issue.detailFa ?? '',
+      titleFa: cleanTitle || cleanTitleFa || `Issue ${idx + 1}`,
+      detailFa: cleanDetail || cleanDetailFa || '',
       ...(rawTitleEn ? { titleEn: rawTitleEn } : {}),
       ...(rawDetailEn ? { detailEn: rawDetailEn } : {}),
       lineOrSegment: issue.lineOrSegment,

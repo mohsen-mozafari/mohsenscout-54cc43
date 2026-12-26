@@ -275,6 +275,7 @@ export interface BuildProjectPromptInput {
   includeProjectLinksInManual?: boolean;
   previousEpisodeTitles?: readonly string[];
   currentFingerprint?: string;
+  hasYouTubeApiKey?: boolean;
   capturedAt?: number;
 }
 
@@ -382,7 +383,7 @@ export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1Packa
   if (!normalized) return [];
 
   const optionHeaderRe =
-    /(?:^|\n)\s*(?:#{1,4}\s*|\*\*\s*)?(?:Option|Triangle|Pick)\s+([A-C1-3])(?:\s*[:.)\-–—]|\s+\(|\s*\*\*|\s*$)/gim;
+    /(?:^|\n)\s*(?:#{1,4}\s*|\*\*\s*)?(?:Option|Triangle|Pick|Concept|Idea|Package)\s+([A-C1-3])(?:\s*[:.)\-–—]|\s+\(|\s*\*\*|\s*$)/gim;
   const matches: Array<{ label: string; index: number }> = [];
   let match: RegExpExecArray | null;
   while ((match = optionHeaderRe.exec(normalized)) !== null) {
@@ -436,9 +437,20 @@ export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1Packa
       'CosyVoice Code',
       'Voice Code',
     ]);
-    const codeLetterMatch = rawOpeningCode.match(/\[?COSYVOICE\s+([A-Q])\]?|\b([A-Q])\b/i);
-    const openingCode = codeLetterMatch
-      ? `[COSYVOICE ${(codeLetterMatch[1] ?? codeLetterMatch[2] ?? '').toUpperCase()}]`
+    const explicitCosyMatch = rawOpeningCode.match(/\[?\s*COSYVOICE\s+([A-Q])\s*\]?/i);
+    const cueOrSoleCodeMatch =
+      explicitCosyMatch ??
+      rawOpeningCode.match(
+        /^\s*(?:\[\s*|\(\s*)?([A-Q])(?:\s*\]|\s*\))?\s*$|^\s*([A-Q])\s*[:—–-]\s|(?:\b(?:code|instruction)\b\s*[:-]?\s*|\[\s*)([A-Q])(?=$|[\s)\].,;—–:-])/i,
+      );
+    const matchedCode = cueOrSoleCodeMatch
+      ? (cueOrSoleCodeMatch[1] ?? cueOrSoleCodeMatch[2] ?? cueOrSoleCodeMatch[3] ?? '')
+      : '';
+    const isUppercaseValid =
+      Boolean(explicitCosyMatch) ||
+      Boolean(matchedCode && matchedCode === matchedCode.toUpperCase());
+    const openingCode = isUppercaseValid
+      ? `[COSYVOICE ${matchedCode.toUpperCase()}]`
       : rawOpeningCode;
 
     if (title || thumbnailText || thumbnailVisual || openingHook || openingCode) {
@@ -3478,13 +3490,20 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
         skippedReasonText,
       ),
     );
-    const inferredHasYtKey = Boolean(
-      snapForGate &&
-      (snapForGate.youtubeSearch.records.length > 0 ||
-        snapForGate.opportunityRadar.records.length > 0 ||
-        snapForGate.channelAnalyzer.channels.length > 0 ||
-        snapForGate.youtubeSearch.status !== 'skipped'),
-    );
+    const ytErrIndicatesMissingKey =
+      snapForGate?.youtubeSearch.status === 'failed' &&
+      /api\s*key|missing\s+key|no\s+key|کلید\s+api/i.test(snapForGate.youtubeSearch.error ?? '');
+    const inferredHasYtKey =
+      typeof input.hasYouTubeApiKey === 'boolean'
+        ? input.hasYouTubeApiKey
+        : !ytErrIndicatesMissingKey &&
+          Boolean(
+            snapForGate &&
+            (snapForGate.youtubeSearch.records.length > 0 ||
+              snapForGate.opportunityRadar.records.length > 0 ||
+              snapForGate.channelAnalyzer.channels.length > 0 ||
+              snapForGate.youtubeSearch.status !== 'skipped'),
+          );
     const liveGate = evaluateLocalCompletenessGate({
       snapshot: snapForGate,
       session: effectiveSession,
@@ -3559,15 +3578,24 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     ...(channelAndVoice.text ? [channelAndVoice.text] : []),
     ...(() => {
       const cleanPrior = (previousEpisodeTitles ?? [])
-        .map((t) =>
-          t
+        .map((raw) => {
+          const trimmedRaw = raw.replace(/\s+/g, ' ').trim();
+          if (!trimmedRaw) return '';
+          const latinCleaned = trimmedRaw
             .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
             .replace(/[^\p{L}\p{N}\s:,\-/'().]+/gu, ' ')
             .replace(/\s+/g, ' ')
             .trim()
-            .slice(0, 72),
-        )
-        .filter((t) => /[A-Za-z0-9]{2,}/.test(t))
+            .slice(0, 72);
+          if (/[A-Za-z0-9]{2,}/.test(latinCleaned)) {
+            return latinCleaned;
+          }
+          if (/[\u0600-\u06FF]/.test(trimmedRaw)) {
+            return `${trimmedRaw.slice(0, 72)} (non-English prior episode title)`;
+          }
+          return '';
+        })
+        .filter(Boolean)
         .slice(0, 5);
       if (cleanPrior.length === 0) return [];
       return [

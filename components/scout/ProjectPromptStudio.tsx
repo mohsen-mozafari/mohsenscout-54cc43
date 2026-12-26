@@ -607,17 +607,22 @@ export function ProjectPromptStudio({
     [project, effectivePrefs],
   );
   const effectiveSmartRec = useMemo(() => {
+    const recPrefs = brainState.recommendedSettings.recommendedPrefs;
     const unchangedFromBrain =
       resolvedProjectCopy.topic === brainProjectCopy.topic &&
       resolvedProjectCopy.brief === brainProjectCopy.brief &&
-      storedPrefs?.tone === effectivePrefs.tone &&
-      storedPrefs?.audienceDepth === effectivePrefs.audienceDepth &&
-      storedPrefs?.longLength === effectivePrefs.longLength &&
-      storedPrefs?.shortLength === effectivePrefs.shortLength &&
-      storedPrefs?.requireWebVerification === effectivePrefs.requireWebVerification &&
-      storedPrefs?.includeChannelIdentity === effectivePrefs.includeChannelIdentity &&
-      storedPrefs?.includeCosyVoicePlan === effectivePrefs.includeCosyVoicePlan &&
-      storedPrefs?.productionLevel === effectivePrefs.productionLevel;
+      (recPrefs?.tone ?? storedPrefs?.tone) === effectivePrefs.tone &&
+      (recPrefs?.audienceDepth ?? storedPrefs?.audienceDepth) === effectivePrefs.audienceDepth &&
+      (recPrefs?.longLength ?? storedPrefs?.longLength) === effectivePrefs.longLength &&
+      (recPrefs?.shortLength ?? storedPrefs?.shortLength) === effectivePrefs.shortLength &&
+      (recPrefs?.requireWebVerification ?? storedPrefs?.requireWebVerification) ===
+        effectivePrefs.requireWebVerification &&
+      (recPrefs?.includeChannelIdentity ?? storedPrefs?.includeChannelIdentity) ===
+        effectivePrefs.includeChannelIdentity &&
+      (recPrefs?.includeCosyVoicePlan ?? storedPrefs?.includeCosyVoicePlan) ===
+        effectivePrefs.includeCosyVoicePlan &&
+      (recPrefs?.productionLevel ?? storedPrefs?.productionLevel) ===
+        effectivePrefs.productionLevel;
     if (unchangedFromBrain) {
       return brainState.recommendedSettings;
     }
@@ -658,7 +663,7 @@ export function ProjectPromptStudio({
     const pair = resolveTwoFileAuditPair(trimmedMain, effectivePairText);
     return computeScriptContentHash(
       pair.hasBothFiles ? pair.cleanScriptText : trimmedMain,
-      pair.hasBothFiles ? pair.cosyVoiceScriptText : pair.cosyVoiceScriptText,
+      pair.hasBothFiles ? pair.cosyVoiceScriptText : '',
     );
   }, [scriptCheckInput, effectivePairText]);
 
@@ -681,8 +686,9 @@ export function ProjectPromptStudio({
             cosyVoiceScriptText: resolved.cosyVoiceScriptText || undefined,
           }
         : undefined,
+      { isStale: isExternalScriptAuditStale },
     );
-  }, [activeExternalScriptAudit, scriptCheckInput, effectivePairText]);
+  }, [activeExternalScriptAudit, scriptCheckInput, effectivePairText, isExternalScriptAuditStale]);
 
   const storiesToHydrate = useMemo(() => {
     const seen = new Set<string>();
@@ -963,6 +969,7 @@ export function ProjectPromptStudio({
       includeProjectLinksInManual: deferredIncludeProjectLinksInManual,
       previousEpisodeTitles,
       currentFingerprint: researchFingerprint,
+      hasYouTubeApiKey: hasYtKey,
     });
   }, [
     shouldBuildPrompt,
@@ -1005,6 +1012,7 @@ export function ProjectPromptStudio({
     videos,
     voiceCard,
     deferredWorkflow,
+    hasYtKey,
   ]);
 
   const activeToneMeta = PROMPT_TONES.find((entry) => entry.id === tone) ?? PROMPT_TONES[0];
@@ -1063,8 +1071,29 @@ export function ProjectPromptStudio({
     [persistPrefs, resetFeedback],
   );
 
-  const resolveActiveBuiltForExport = () =>
-    shouldBuildPrompt
+  const resolveActiveBuiltForExport = () => {
+    const isPromptDeferredStale =
+      deferredTone !== tone ||
+      deferredAudienceDepth !== audienceDepth ||
+      deferredActiveTargetLength !== activeTargetLength ||
+      deferredRequireWebVerification !== requireWebVerification ||
+      deferredCustomFocus !== customFocus ||
+      deferredWorkflow !== workflow ||
+      deferredMode !== mode ||
+      deferredPillar !== pillar ||
+      deferredNarrativeMode !== narrativeMode ||
+      deferredProductionLevel !== resolvedProductionLevel ||
+      deferredPersianStyle !== persianStyle ||
+      deferredPromptSourceMode !== promptSourceMode ||
+      deferredManualTopic !== manualTopic ||
+      deferredManualBrief !== manualBrief ||
+      deferredIncludeProjectLinksInManual !== includeProjectLinksInManual ||
+      deferredSelectedAngle !== selectedAngle ||
+      deferredSelectedThumbnailText !== selectedThumbnailText ||
+      deferredSelectedThumbnailVisual !== selectedThumbnailVisual ||
+      deferredSelectedOpeningHook !== selectedOpeningHook ||
+      deferredSelectedOpeningCode !== selectedOpeningCode;
+    return shouldBuildPrompt && !isPromptDeferredStale
       ? built
       : buildProjectPrompt({
           project,
@@ -1106,7 +1135,9 @@ export function ProjectPromptStudio({
           includeProjectLinksInManual,
           previousEpisodeTitles,
           currentFingerprint: researchFingerprint,
+          hasYouTubeApiKey: hasYtKey,
         });
+  };
 
   const handleCopyText = async (target: 'main' | 'persian' | 'fix' | 'clean' | 'cosyTimed') => {
     const targetProjectId = project.id;
@@ -1331,7 +1362,7 @@ export function ProjectPromptStudio({
     const { cleanScriptText, cosyVoiceScriptText, hasBothFiles } = resolvedPair;
     const contentHash = computeScriptContentHash(
       hasBothFiles ? cleanScriptText : text,
-      hasBothFiles ? cosyVoiceScriptText : cosyVoiceScriptText,
+      hasBothFiles ? cosyVoiceScriptText : '',
     );
     const auditPayloadText = hasBothFiles
       ? `${cleanScriptText}\n\n=== COSYVOICE PRODUCTION SCRIPT ===\n${cosyVoiceScriptText}`
@@ -1364,6 +1395,7 @@ export function ProjectPromptStudio({
           ? 'cosyvoice_timed'
           : 'clean_tts',
       prefs: effectivePrefs,
+      resolvedProductionLevel,
       useResearchIdentityFingerprint: true,
       requestId: reuseId,
       factClaims:
@@ -1402,17 +1434,47 @@ export function ProjectPromptStudio({
       const acceptedRequestIds = priorIds.includes(pkg.metadata.requestId)
         ? priorIds
         : [...priorIds, pkg.metadata.requestId];
+      const priorHashes =
+        existing && existing.fingerprint === pkgFp ? (existing.requestHashes ?? {}) : {};
+      const savedHash = pkg.metadata.scriptContentHash ?? contentHash;
       return {
         requestId: pkg.metadata.requestId,
         acceptedRequestIds,
         fileName: pkg.fileName,
         fingerprint: pkgFp,
-        scriptContentHash: pkg.metadata.scriptContentHash ?? contentHash,
+        scriptContentHash: savedHash,
+        requestHashes: {
+          ...priorHashes,
+          [pkg.metadata.requestId]: savedHash,
+        },
       };
     });
-    const bundleDesc = hasBothFiles
-      ? 'هر ۲ فایل خام (Clean TTS + CosyVoice) + ممیزی ۱۲بعدی با جستجوی زنده AI خارجی (بدون بررسی آفلاین)'
-      : 'اسکریپت خام + ممیزی ۱۲بعدی با جستجوی زنده AI خارجی (بدون بررسی آفلاین)';
+    const hasPersianSourcesInAudit =
+      !isManualMode &&
+      Boolean(
+        researchSession &&
+        (researchSession.audit.factClaims?.some(
+          (fc) => hasPersianScript(fc.claim) || (fc.caveats ? hasPersianScript(fc.caveats) : false),
+        ) ||
+          researchSession.audit.webFindings.some((w) => hasPersianScript(w.keyFact)) ||
+          (researchSession.audit.episodeBrief?.unfairAdvantageAngle
+            ? hasPersianScript(researchSession.audit.episodeBrief.unfairAdvantageAngle)
+            : false) ||
+          researchSession.audit.episodeBrief?.keyPhysicalMechanisms?.some((m) =>
+            hasPersianScript(m),
+          ) ||
+          researchSession.audit.episodeBrief?.commonMisconceptions?.some((m) =>
+            hasPersianScript(m),
+          )),
+      );
+    const persianSourceNotice = hasPersianSourcesInAudit
+      ? ' · توجه: بخشی از منابع/ادعاها فارسی بود و با برچسب مرجع غیرانگلیسی ارسال شد'
+      : '';
+    const bundleDesc =
+      (hasBothFiles
+        ? 'هر ۲ فایل خام (Clean TTS + CosyVoice) + ممیزی ۱۲بعدی با جستجوی زنده AI خارجی (بدون بررسی آفلاین)'
+        : 'اسکریپت خام + ممیزی ۱۲بعدی با جستجوی زنده AI خارجی (بدون بررسی آفلاین)') +
+      persianSourceNotice;
     patchStudioRuntime(targetProjectId, { scriptAuditImportOpen: true });
     if (copyOnly) {
       await Clipboard.setStringAsync(pkg.content);
@@ -1495,14 +1557,22 @@ export function ProjectPromptStudio({
       }));
       return;
     }
+    const matchedId = res.matchedRequestId ?? pkgMeta.requestId;
+    const isOlderRequest = matchedId !== pkgMeta.requestId;
+    const stampedHash =
+      pkgMeta.requestHashes?.[matchedId] ??
+      (matchedId === pkgMeta.requestId ? pkgMeta.scriptContentHash : undefined);
     const importedResult = {
       ...res.result,
-      ...(pkgMeta.scriptContentHash ? { auditedContentHash: pkgMeta.scriptContentHash } : {}),
+      ...(stampedHash ? { auditedContentHash: stampedHash } : {}),
     };
+    const staleImportWarning = isOlderRequest
+      ? ' · توجه: این پاسخ مربوط به بسته requestId قدیمی‌تر است و ممکن است منقضی (Stale) باشد'
+      : '';
     setProjectExternalAuditState(targetProjectId, () => ({
       result: importedResult,
       error: '',
-      notice: `پاسخ ممیزی Import شد (${importedResult.issues.length} مورد بررسی‌شدنی${res.warnings.length > 0 ? ` · ${res.warnings.length} هشدار` : ''}).`,
+      notice: `پاسخ ممیزی Import شد (${importedResult.issues.length} مورد بررسی‌شدنی${res.warnings.length > 0 ? ` · ${res.warnings.length} هشدار` : ''}${staleImportWarning}).`,
     }));
     patchStudioRuntime(targetProjectId, {
       scriptAuditImportDraft: '',
@@ -1537,21 +1607,49 @@ export function ProjectPromptStudio({
     setCopyError('', targetProjectId);
     setTranslatingManual(true);
     try {
+      let topicUpdated = false;
+      let briefUpdated = false;
+      let topicUnchangedOrPersian = false;
+      let briefUnchangedOrPersian = false;
       if (hasPersianScript(topicToTranslate)) {
-        const enTopic = await translateToEnglishOnline(topicToTranslate);
-        if (enTopic.trim()) {
-          persistPrefs({ manualTopic: enTopic.trim() }, targetProjectId);
+        const enTopic = (await translateToEnglishOnline(topicToTranslate)).trim();
+        const latestPrefs = useResearch.getState().projectStudioPrefsByProject[targetProjectId];
+        if (enTopic && enTopic !== topicToTranslate.trim() && !hasPersianScript(enTopic)) {
+          persistPrefs(
+            { ...(latestPrefs ? { manualBrief: latestPrefs.manualBrief } : {}), manualTopic: enTopic },
+            targetProjectId,
+          );
+          topicUpdated = true;
+        } else {
+          topicUnchangedOrPersian = true;
         }
       }
       if (hasPersianScript(briefToTranslate)) {
-        const enBrief = await translateToEnglishOnline(briefToTranslate);
-        if (enBrief.trim()) {
-          persistPrefs({ manualBrief: enBrief.trim() }, targetProjectId);
+        const enBrief = (await translateToEnglishOnline(briefToTranslate)).trim();
+        const latestPrefs = useResearch.getState().projectStudioPrefsByProject[targetProjectId];
+        if (enBrief && enBrief !== briefToTranslate.trim() && !hasPersianScript(enBrief)) {
+          persistPrefs(
+            { ...(latestPrefs ? { manualTopic: latestPrefs.manualTopic } : {}), manualBrief: enBrief },
+            targetProjectId,
+          );
+          briefUpdated = true;
+        } else {
+          briefUnchangedOrPersian = true;
         }
       }
       if (isSameActiveProject(targetProjectId)) {
-        setManualTranslateNote('موضوع/توضیحات با موتور داخلی به انگلیسی ترجمه شد.');
-        resetFeedback();
+        if ((topicUpdated || briefUpdated) && !topicUnchangedOrPersian && !briefUnchangedOrPersian) {
+          setManualTranslateNote('موضوع/توضیحات با موتور داخلی به انگلیسی ترجمه شد.');
+          resetFeedback();
+        } else if (topicUpdated || briefUpdated) {
+          setManualTranslateNote(
+            'بخشی از متن به انگلیسی ترجمه شد، اما بخش دیگر هنوز شامل فارسی یا بدون تغییر است.',
+          );
+        } else {
+          setManualTranslateNote(
+            'ترجمه انگلیسی کامل برگردانده نشد؛ لطفاً متن را مستقیم به انگلیسی بازنویسی کنید.',
+          );
+        }
       }
     } catch {
       if (isSameActiveProject(targetProjectId)) {
@@ -1685,17 +1783,22 @@ export function ProjectPromptStudio({
         return (
           <Action
             title={
-              copiedTarget === 'fix'
-                ? 'دستور اصلاح کپی شد'
-                : effectiveIncludeCosyVoicePlan
-                  ? 'کپی اصلاح (۲ فایل .txt)'
-                  : 'کپی اصلاح (۱ فایل .txt)'
+              isExternalScriptAuditStale
+                ? 'ممیزی منقضی است (بازتولید)'
+                : copiedTarget === 'fix'
+                  ? 'دستور اصلاح کپی شد'
+                  : effectiveIncludeCosyVoicePlan
+                    ? 'کپی اصلاح (۲ فایل .txt)'
+                    : 'کپی اصلاح (۱ فایل .txt)'
             }
-            primary={copiedTarget !== 'fix'}
+            primary={!isExternalScriptAuditStale && copiedTarget !== 'fix'}
             tone={copiedTarget === 'fix' ? 'live' : 'default'}
+            disabled={isExternalScriptAuditStale}
             onPress={() => void handleCopyText('fix')}
             icon={
-              copiedTarget === 'fix' ? (
+              isExternalScriptAuditStale ? (
+                <Lock size={14} color={palette.quiet} strokeWidth={2} />
+              ) : copiedTarget === 'fix' ? (
                 <Check size={14} color={palette.live} strokeWidth={2.2} />
               ) : (
                 <Copy size={14} color={palette.black} strokeWidth={2} />
@@ -3359,8 +3462,15 @@ export function ProjectPromptStudio({
                 ) : filteredExternalFixPrompt ? (
                   <Action
                     title="دریافت"
+                    disabled={isExternalScriptAuditStale}
                     onPress={() => void handleDownloadTxt('fix')}
-                    icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
+                    icon={
+                      <Download
+                        size={14}
+                        color={isExternalScriptAuditStale ? palette.quiet : palette.secondary}
+                        strokeWidth={1.9}
+                      />
+                    }
                   />
                 ) : (
                   <Action
@@ -3854,13 +3964,13 @@ export function ProjectPromptStudio({
                           {displayFaText(
                             `انسانی: ${activeExternalScriptAudit.humanScore} · ریتم: ${activeExternalScriptAudit.rhythmScore} · صداقت علمی: ${activeExternalScriptAudit.epistemicScore} · CosyVoice: ${activeExternalScriptAudit.ttsScore}` +
                               (typeof activeExternalScriptAudit.policyRiskScore === 'number'
-                                ? ` · سیاست یوتیوب: ${activeExternalScriptAudit.policyRiskScore}`
+                                ? ` · سیاست یوتیوب: ${activeExternalScriptAudit.policyRiskScore}/100 (۱۰۰=امن)`
                                 : '') +
                               (typeof activeExternalScriptAudit.detectionRiskScore === 'number'
-                                ? ` · ضدتشخیص AI: ${activeExternalScriptAudit.detectionRiskScore}`
+                                ? ` · ضدتشخیص AI: ${activeExternalScriptAudit.detectionRiskScore}/100 (۱۰۰=انسانی)`
                                 : '') +
                               (typeof activeExternalScriptAudit.parityScore === 'number'
-                                ? ` · هم‌ترازی: ${activeExternalScriptAudit.parityScore}`
+                                ? ` · هم‌ترازی: ${activeExternalScriptAudit.parityScore}/100`
                                 : ''),
                           )}
                         </Text>
@@ -4026,14 +4136,28 @@ export function ProjectPromptStudio({
                     {filteredExternalFixPrompt ? (
                       <View style={styles.checkerActionsRow}>
                         <Action
-                          title={copiedTarget === 'fix' ? 'کپی شد' : 'کپی'}
+                          title={
+                            isExternalScriptAuditStale
+                              ? 'منقضی است'
+                              : copiedTarget === 'fix'
+                                ? 'کپی شد'
+                                : 'کپی'
+                          }
+                          disabled={isExternalScriptAuditStale}
                           tone={copiedTarget === 'fix' ? 'live' : 'nebula'}
                           onPress={() => void handleCopyText('fix')}
                         />
                         <Action
                           title="دریافت"
+                          disabled={isExternalScriptAuditStale}
                           onPress={() => void handleDownloadTxt('fix')}
-                          icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
+                          icon={
+                            <Download
+                              size={14}
+                              color={isExternalScriptAuditStale ? palette.quiet : palette.secondary}
+                              strokeWidth={1.9}
+                            />
+                          }
                         />
                       </View>
                     ) : activeExternalScriptAudit.issues.length > 0 &&

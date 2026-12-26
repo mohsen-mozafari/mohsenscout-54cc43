@@ -7,6 +7,7 @@ import {
   getChannelPillarMeta,
   getNarrativeModeMeta,
   getProductionLevelMeta,
+  TIMELY_DISCOVERY_RE,
   type ChannelPillarId,
   type NarrativeModeId,
   type ProductionLevelChoice,
@@ -223,7 +224,11 @@ export function computeNextFollowupRoundIndex(roundsCompleted?: number | null): 
   return Math.max(2, completed + 1);
 }
 
-function buildSafeSettingsObject(prefs: ProjectStudioPrefs | undefined, fallbackTopic: string) {
+function buildSafeSettingsObject(
+  prefs: ProjectStudioPrefs | undefined,
+  fallbackTopic: string,
+  resolvedProductionLevel?: ProductionLevelId,
+) {
   return {
     topic: fallbackTopic,
     mode: prefs?.mode ?? 'long',
@@ -234,7 +239,7 @@ function buildSafeSettingsObject(prefs: ProjectStudioPrefs | undefined, fallback
       prefs?.mode === 'short' ? (prefs?.shortLength ?? '45-60s') : (prefs?.longLength ?? '12-15m'),
     pillar: prefs?.pillar ?? 'auto',
     narrativeMode: prefs?.narrativeMode ?? 'auto',
-    productionLevel: prefs?.productionLevel ?? 'standard',
+    productionLevel: resolvedProductionLevel ?? prefs?.productionLevel ?? 'standard',
     requireWebVerification: prefs?.requireWebVerification !== false,
     includeChannelIdentity: prefs?.includeChannelIdentity !== false,
     includeCosyVoicePlan: prefs?.includeCosyVoicePlan !== false,
@@ -250,11 +255,11 @@ function resolveIdentityContext(params: {
   brief?: string;
   resolvedPillar?: ResolvedChannelPillarId;
   resolvedNarrativeMode?: ResolvedNarrativeModeId;
+  resolvedProductionLevel?: ProductionLevelId;
 }) {
   const pillarSetting: ChannelPillarId = params.prefs?.pillar ?? 'auto';
   const narrativeSetting: NarrativeModeId = params.prefs?.narrativeMode ?? 'auto';
   const rawProd: ProductionLevelChoice = params.prefs?.productionLevel ?? 'standard';
-  const productionLevel: ProductionLevelId = rawProd === 'auto' ? 'standard' : rawProd;
   const corpus = [
     params.topic ?? '',
     params.brief ?? '',
@@ -263,6 +268,13 @@ function resolveIdentityContext(params: {
   ]
     .filter(Boolean)
     .join(' ');
+  const productionLevel: ProductionLevelId =
+    params.resolvedProductionLevel ??
+    (rawProd === 'auto'
+      ? TIMELY_DISCOVERY_RE.test(corpus)
+        ? 'discovery_update'
+        : 'standard'
+      : rawProd);
   const detection = detectChannelPillarDetailed(corpus);
   const resolvedPillar: ResolvedChannelPillarId =
     params.resolvedPillar ?? (pillarSetting === 'auto' ? detection.id : pillarSetting);
@@ -286,6 +298,7 @@ function buildFullIdentitySection(params: {
   brief?: string;
   resolvedPillar?: ResolvedChannelPillarId;
   resolvedNarrativeMode?: ResolvedNarrativeModeId;
+  resolvedProductionLevel?: ProductionLevelId;
 }): string {
   const resolved = resolveIdentityContext(params);
   const autoNote =
@@ -455,7 +468,16 @@ export function buildDiscoveryRequestPackage(params: {
         brief: params.brief,
         prefs: params.prefs,
       });
-  const settings = buildSafeSettingsObject(params.prefs, params.topic);
+  const resolvedIdentity = resolveIdentityContext({
+    prefs: params.prefs,
+    topic: params.topic,
+    brief: params.brief,
+  });
+  const settings = buildSafeSettingsObject(
+    params.prefs,
+    params.topic,
+    resolvedIdentity.productionLevel,
+  );
   const envelope = buildHeaderEnvelope({
     requestId,
     projectFingerprint,
@@ -675,7 +697,16 @@ export function buildCurationRequestPackage(params: {
         brief: params.brief,
         prefs: params.prefs,
       });
-  const settings = buildSafeSettingsObject(params.prefs, params.topic);
+  const resolvedIdentity = resolveIdentityContext({
+    prefs: params.prefs,
+    topic: params.topic,
+    brief: params.brief,
+  });
+  const settings = buildSafeSettingsObject(
+    params.prefs,
+    params.topic,
+    resolvedIdentity.productionLevel,
+  );
   const envelope = buildHeaderEnvelope({
     requestId,
     projectFingerprint,
@@ -886,7 +917,18 @@ export function buildFollowupRequestPackage(params: {
         brief: params.brief,
         prefs: params.prefs,
       });
-  const settings = buildSafeSettingsObject(params.prefs, params.topic);
+  const resolvedIdentity = resolveIdentityContext({
+    prefs: params.prefs,
+    topic: params.topic,
+    brief: params.brief,
+    resolvedPillar: params.session.resolvedPillar,
+    resolvedNarrativeMode: params.session.resolvedNarrativeMode,
+  });
+  const settings = buildSafeSettingsObject(
+    params.prefs,
+    params.topic,
+    resolvedIdentity.productionLevel,
+  );
   const envelope = buildHeaderEnvelope({
     requestId,
     projectFingerprint,
@@ -1168,11 +1210,42 @@ export function buildFollowupRequestPackage(params: {
   };
 }
 
-function stripPersianForEnglishLine(text: string): string {
-  return text
-    .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+const SENSITIVE_TRAGEDY_AUDIT_RE =
+  /\b(apollo 1|challenger|columbia|disaster|tragedy|fatal|crew lost|lost their lives|loss of life|lose their lives|perish|victims|memorial|mourning|death toll|died|extinction)\b|فاجعه|مرگ|کشته‌شد|انقراض/i;
+
+const ESA_WEBB_AUDIT_RE = /\b(esa|esa\/webb|esawebb|euclid|juice|ariel|gaia)\b|esawebb\.org|esa\.int/i;
+
+function formatSourceLineForAudit(text: string): string {
+  const trimmed = text.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return '';
+  if (PERSIAN_SCRIPT_RE.test(trimmed)) {
+    return `${trimmed} [Non-English source text — interpret for verification; reply in English only]`;
+  }
+  return trimmed;
+}
+
+function resolveTargetWordCountHint(prefs?: ProjectStudioPrefs): {
+  modeLabel: string;
+  targetLength: string;
+  wordBudget: string;
+} {
+  const mode = prefs?.mode ?? 'long';
+  if (mode === 'short') {
+    const targetLength = prefs?.shortLength ?? '45-60s';
+    const wordBudget =
+      targetLength === '30-45s'
+        ? '~75–115 spoken words (~155 wpm)'
+        : '~115–155 spoken words (~155 wpm)';
+    return { modeLabel: 'YouTube Short', targetLength, wordBudget };
+  }
+  const targetLength = prefs?.longLength ?? '12-15m';
+  const wordBudget =
+    targetLength === '8-10m'
+      ? '~1,200–1,550 spoken words'
+      : targetLength === '18-25m'
+        ? '~2,700–3,800 spoken words'
+        : '~1,800–2,300 spoken words';
+  return { modeLabel: 'Long-Form YouTube Video', targetLength, wordBudget };
 }
 
 /**
@@ -1190,6 +1263,7 @@ export function buildScriptAuditRequestPackage(params: {
   /** @deprecated Offline audit is intentionally ignored — external AI performs the full audit independently. */
   localAudit?: ScriptAuditReport;
   prefs?: ProjectStudioPrefs;
+  resolvedProductionLevel?: ProductionLevelId;
   keyFacts?: readonly string[];
   factClaims?: readonly {
     claim: string;
@@ -1226,7 +1300,17 @@ export function buildScriptAuditRequestPackage(params: {
         brief: params.brief,
         prefs: params.prefs,
       });
-  const settings = buildSafeSettingsObject(params.prefs, params.topic);
+  const resolvedIdentity = resolveIdentityContext({
+    prefs: params.prefs,
+    topic: params.topic,
+    brief: params.brief,
+    resolvedProductionLevel: params.resolvedProductionLevel,
+  });
+  const settings = buildSafeSettingsObject(
+    params.prefs,
+    params.topic,
+    resolvedIdentity.productionLevel,
+  );
   const envelope = buildHeaderEnvelope({
     requestId,
     projectFingerprint,
@@ -1243,7 +1327,7 @@ export function buildScriptAuditRequestPackage(params: {
   const hasBothFiles = cleanTrimmed.length > 0 && cosyTrimmed.length > 0;
   const scriptContentHash = computeScriptContentHash(
     hasBothFiles ? cleanTrimmed : params.scriptText,
-    hasBothFiles ? cosyTrimmed : cosyTrimmed,
+    hasBothFiles ? cosyTrimmed : '',
   );
   const envelopeWithHash = { ...envelope, scriptContentHash };
 
@@ -1321,17 +1405,41 @@ export function buildScriptAuditRequestPackage(params: {
 
   const factClaimLines = (params.factClaims ?? [])
     .map((fc) => {
-      const cleanedClaim = stripPersianForEnglishLine(fc.claim).trim();
-      if (!cleanedClaim) return '';
-      const cleanedCaveats = fc.caveats ? stripPersianForEnglishLine(fc.caveats).trim() : '';
-      const caveats = cleanedCaveats ? ` | Caveat: ${cleanedCaveats}` : '';
+      const formattedClaim = formatSourceLineForAudit(fc.claim);
+      if (!formattedClaim) return '';
+      const formattedCaveats = fc.caveats ? formatSourceLineForAudit(fc.caveats) : '';
+      const caveats = formattedCaveats ? ` | Caveat: ${formattedCaveats}` : '';
       const unresolved =
         fc.unresolvedEvidenceRefs && fc.unresolvedEvidenceRefs.length > 0
           ? ` | UNRESOLVED REFS: ${fc.unresolvedEvidenceRefs.join(', ')}`
           : '';
-      return `- **[${fc.epistemicStatus.toUpperCase()}]** ${cleanedClaim}${caveats}${unresolved}`;
+      return `- **[${fc.epistemicStatus.toUpperCase()}]** ${formattedClaim}${caveats}${unresolved}`;
     })
     .filter(Boolean);
+
+  const auditCorpus = [
+    params.topic,
+    params.brief ?? '',
+    params.scriptText,
+    ...combinedRefUrls,
+  ].join(' ');
+  const isSensitiveTragedy = SENSITIVE_TRAGEDY_AUDIT_RE.test(auditCorpus);
+  const needsEsaWebbCredit = ESA_WEBB_AUDIT_RE.test(auditCorpus);
+  const wordCountHint = resolveTargetWordCountHint(params.prefs);
+  const activeGuardrailLines: string[] = [
+    `- **Target Format**: ${wordCountHint.modeLabel} | **Target Length**: ${wordCountHint.targetLength} | **Expected Spoken Word Budget**: ${wordCountHint.wordBudget} (flag scripts that fall severely short or bloat well past the pacing budget).`,
+    `- **Active Production Level**: \`${resolvedIdentity.productionLevel}\` (${getProductionLevelMeta(resolvedIdentity.productionLevel).enLabel})`,
+    ...(isSensitiveTragedy
+      ? [
+          '- **SENSITIVE / TRAGIC TOPIC GUARDRAIL (ACTIVE)**: Enforce ZERO dry wit, jokes, sarcastic asides, or `[laughter]` / `<laughter>` cues anywhere in tragic/fatal passages per Channel Identity V2.1.',
+        ]
+      : []),
+    ...(needsEsaWebbCredit
+      ? [
+          '- **ESA / ESA-WEBB LICENSING GUARDRAIL (ACTIVE)**: Verify the production notes/credits include mandatory **CC BY 4.0 on-screen or end-credit attribution** for any ESA/Webb imagery (video description alone is NOT sufficient).',
+        ]
+      : []),
+  ];
 
   const scriptSections: string[] = hasBothFiles
     ? [
@@ -1408,7 +1516,7 @@ export function buildScriptAuditRequestPackage(params: {
     '> **SILENT AUDIT ONLY — ZERO CONVERSATIONAL COMMENTARY.**',
     '> **INDEPENDENT FROM-SCRATCH AUDIT — NO OFFLINE CHECKS OR SCORES WERE RUN OR INJECTED.**',
     '> Audit the raw submitted script(s) directly for **100% human authenticity, 2025/2026 AI-detection resistance, YouTube Inauthentic Content monetization safety, epistemic honesty, viral retention rhythm, and CosyVoice 3 acoustic/parity perfection**. Run live web searches first when available, then return **ONLY** valid JSON matching the contract below.',
-    '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only**. Do NOT include Persian text.',
+    '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only**. Source notes tagged `[Non-English source text — interpret for verification; reply in English only]` are creator/project source text preserved for accuracy — translate/interpret them internally and still output English-only JSON.',
     '> Deliver your complete audit response as **ONE downloadable UTF-8 file** named `stage_d_script_audit_response.json` (ZERO Markdown-escaped brackets like `\\[` / `\\]`).',
     '',
     buildJsonDeliverableInstructions('stage_d_script_audit_response.json'),
@@ -1422,9 +1530,13 @@ export function buildScriptAuditRequestPackage(params: {
       prefs: params.prefs,
       topic: params.topic,
       brief: params.brief,
+      resolvedProductionLevel: resolvedIdentity.productionLevel,
     }),
     '',
     buildOptimizedCosyVoiceMasterText(),
+    '',
+    '## Target Format, Duration Word-Count Budget & Active V2.1 Guardrails',
+    ...activeGuardrailLines,
     '',
     '## Submitted Script Variant',
     variantGuide,
@@ -1437,16 +1549,16 @@ export function buildScriptAuditRequestPackage(params: {
       ? [
           '## Creative & Packaging Lock (Verify Script Delivers This Exact Promise)',
           params.prefs.selectedAngle
-            ? `- **Locked Title/Angle**: ${params.prefs.selectedAngle}`
+            ? `- **Locked Title/Angle**: ${formatSourceLineForAudit(params.prefs.selectedAngle)}`
             : '',
           params.prefs.selectedThumbnailText
-            ? `- **Locked Thumbnail Text**: ${params.prefs.selectedThumbnailText}`
+            ? `- **Locked Thumbnail Text**: ${formatSourceLineForAudit(params.prefs.selectedThumbnailText)}`
             : '',
           params.prefs.selectedThumbnailVisual
-            ? `- **Locked Thumbnail Visual**: ${params.prefs.selectedThumbnailVisual}`
+            ? `- **Locked Thumbnail Visual**: ${formatSourceLineForAudit(params.prefs.selectedThumbnailVisual)}`
             : '',
           params.prefs.selectedOpeningHook
-            ? `- **Locked Opening Hook (0–5s)**: ${params.prefs.selectedOpeningHook}`
+            ? `- **Locked Opening Hook (0–5s)**: ${formatSourceLineForAudit(params.prefs.selectedOpeningHook)}`
             : '',
           params.prefs.selectedOpeningCode
             ? `- **Locked Opening CosyVoice Code**: ${params.prefs.selectedOpeningCode}`
@@ -1462,15 +1574,15 @@ export function buildScriptAuditRequestPackage(params: {
       ? [
           '## Episode Research Brief (Check Conceptual Accuracy & Depth)',
           params.episodeBrief.unfairAdvantageAngle
-            ? `- **Unfair Advantage Angle**: ${params.episodeBrief.unfairAdvantageAngle}`
+            ? `- **Unfair Advantage Angle**: ${formatSourceLineForAudit(params.episodeBrief.unfairAdvantageAngle)}`
             : '',
           params.episodeBrief.keyPhysicalMechanisms &&
           params.episodeBrief.keyPhysicalMechanisms.length > 0
-            ? `- **Key Physical Mechanisms**: ${params.episodeBrief.keyPhysicalMechanisms.join(' ; ')}`
+            ? `- **Key Physical Mechanisms**: ${params.episodeBrief.keyPhysicalMechanisms.map((m) => formatSourceLineForAudit(m)).filter(Boolean).join(' ; ')}`
             : '',
           params.episodeBrief.commonMisconceptions &&
           params.episodeBrief.commonMisconceptions.length > 0
-            ? `- **Common Misconceptions to Avoid/Correct**: ${params.episodeBrief.commonMisconceptions.join(' ; ')}`
+            ? `- **Common Misconceptions to Avoid/Correct**: ${params.episodeBrief.commonMisconceptions.map((m) => formatSourceLineForAudit(m)).filter(Boolean).join(' ; ')}`
             : '',
         ]
           .filter(Boolean)
@@ -1480,7 +1592,7 @@ export function buildScriptAuditRequestPackage(params: {
       ? `## Structured Claim–Evidence Ledger (Check Caveats & Unresolved Refs)\n${factClaimLines.join('\n')}`
       : '',
     params.keyFacts && params.keyFacts.length > 0
-      ? `## Reference Facts (From Project Research Session)\n${params.keyFacts.map((f) => `- ${f}`).join('\n')}`
+      ? `## Reference Facts (From Project Research Session)\n${params.keyFacts.map((f) => `- ${formatSourceLineForAudit(f)}`).filter((l) => l !== '- ').join('\n')}`
       : '',
     combinedRefUrls.length > 0
       ? `## Reference URLs (Unverified AI/Local References — Do NOT Treat as Independently Confirmed)\n${combinedRefUrls.map((u) => `- ${u}`).join('\n')}`

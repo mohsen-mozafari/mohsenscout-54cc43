@@ -31,6 +31,7 @@ export interface ScriptAuditPackageMeta {
   fileName: string;
   fingerprint: string;
   scriptContentHash?: string;
+  requestHashes?: Record<string, string>;
 }
 
 export interface ExternalScriptAuditState {

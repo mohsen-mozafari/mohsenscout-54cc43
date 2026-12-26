@@ -211,7 +211,8 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
   };
 
   let prevLineBlank = true;
-  for (const line of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
     const trimmed = line.trim();
     const synthMatch = trimmed.match(/^Text(?:\s+to\s+synthesize)?\s*:\s*(.*)$/i);
     if (synthMatch) {
@@ -222,8 +223,24 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
       prevLineBlank = false;
       continue;
     }
+    let nextNonEmptyLine = '';
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const candidate = lines[j]?.trim() ?? '';
+      if (candidate) {
+        nextNonEmptyLine = candidate;
+        break;
+      }
+    }
+    const tsLooksLikeHeader =
+      /^\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(trimmed) &&
+      (!inTextBlock ||
+        COSY_INLINE_CODE_RE.test(trimmed) ||
+        /\|\s*(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed) ||
+        /^(?:Instruction|Section|Code|Speaker|Speed|Text(?:\s+to\s+synthesize)?)\s*:/i.test(
+          nextNonEmptyLine,
+        ));
     const isHardHeader =
-      /^\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(trimmed) ||
+      tsLooksLikeHeader ||
       /^Instruction\s*:/i.test(trimmed) ||
       ((prevLineBlank || !inTextBlock) && /^(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed));
     if (isHardHeader || isCosyStopFooterLine(trimmed, prevLineBlank)) {
@@ -525,6 +542,10 @@ function truncateQuote(sentence: string, maxLen = 110): string {
   return `${clean.slice(0, maxLen - 3).trim()}...`;
 }
 
+/**
+ * Legacy offline heuristic audit for English scripts (not used by the Stage D
+ * zero-bias external AI deep audit package, which sends raw scripts directly).
+ */
 export function auditEnglishScriptForHumanAndTts(
   rawScript: string,
   options: AuditScriptOptions = {},
@@ -1131,7 +1152,7 @@ export function auditEnglishScriptForHumanAndTts(
   let laughterMatch: RegExpExecArray | null;
   const seriousLaughterSnippets: string[] = [];
   const SERIOUS_TONE_RE =
-    /\b(?:died?|death|dead|kill(?:ed|s|ing)?|didn['’]t\s+survive|never\s+survived|fatal(?:ly)?|tragic|tragedy|disaster|casualt(?:y|ies)|funeral|crash(?:ed)?|extinct(?:ion)?|suffer(?:ed|ing)?|suffocat(?:e|ed|ing)|radiation\s+sickness|catastrophic\s+loss)\b/i;
+    /\b(?:died?|death|dead|kill(?:ed|s|ing)?|didn['’]t\s+survive|never\s+survived|fatal(?:ly)?|tragic|tragedy|disaster|casualt(?:y|ies)|funeral|crash(?:ed)?|extinct(?:ion)?|suffer(?:ed|ing)?|suffocat(?:e|ed|ing)|radiation\s+sickness|catastrophic\s+loss|lost\s+their\s+lives|loss\s+of\s+life|lose\s+their\s+lives|crew\s+lost|perish(?:ed|ing|es)?|victims?|memorial|mourning|challenger|columbia|apollo\s+1)\b/i;
   while ((laughterMatch = laughterRe.exec(scriptToAudit)) !== null) {
     const prevBreak = scriptToAudit.lastIndexOf('\n\n', laughterMatch.index);
     const nextBreak = scriptToAudit.indexOf('\n\n', laughterMatch.index);
@@ -1715,15 +1736,26 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
   };
 
   let prevLineBlank = true;
-  for (const rawLine of lines) {
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i];
     const trimmed = rawLine.trim();
 
+    let nextNonEmptyLine = '';
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const candidate = lines[j]?.trim() ?? '';
+      if (candidate) {
+        nextNonEmptyLine = candidate;
+        break;
+      }
+    }
     const isExplicitSectionHeader =
       COSY_SECTION_HEADER_RE.test(trimmed) &&
       (mode !== 'text' ||
-        prevLineBlank ||
         COSY_INLINE_CODE_RE.test(trimmed) ||
-        /\|\s*Section\s*:/i.test(trimmed));
+        /\|\s*(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed) ||
+        /^(?:Instruction|Section|Code|Speaker|Speed|Text(?:\s+to\s+synthesize)?)\s*:/i.test(
+          nextNonEmptyLine,
+        ));
 
     if (isExplicitSectionHeader || (/^\s*Section\s*:/i.test(trimmed) && mode !== 'text')) {
       flushCurrent();

@@ -20,6 +20,7 @@ import {
   getNarrativeModeMeta,
   getProductionLevelMeta,
   selectContextCosyVoiceCodes,
+  TIMELY_DISCOVERY_RE,
   type CosyVoiceInstructionCode,
   type ProductionLevelId,
   type ResolvedChannelPillarId,
@@ -532,7 +533,7 @@ const semanticProfileCache = new Map<string, TopicSemanticProfile>();
 export function buildTopicSemanticProfile(topic: string, brief = ''): TopicSemanticProfile {
   const safeTopic = typeof topic === 'string' ? topic : '';
   const safeBrief = typeof brief === 'string' ? brief : '';
-  const cacheKey = `${safeTopic}\u0000${safeBrief}`;
+  const cacheKey = JSON.stringify([safeTopic, safeBrief]);
   const cached = semanticProfileCache.get(cacheKey);
   if (cached) {
     semanticProfileCache.delete(cacheKey);
@@ -1475,8 +1476,6 @@ export interface WorkspaceBrainAssessment {
 
 const STALE_CACHE_HOURS = 48;
 
-const TIMELY_DISCOVERY_RE =
-  /\b(202[4-9]|breaking|just announced|just discovered|new discovery|preprint|arxiv|this week|latest jwst|latest observation)\b|کشف\s*تازه|خبر\s*جدید|پری[\s‌]*پرینت/i;
 const SENSITIVE_TRAGEDY_RE =
   /\b(apollo 1|challenger|columbia|disaster|tragedy|fatal|crew lost|death toll|died|extinction)\b|فاجعه|مرگ|کشته‌شد|انقراض/i;
 const SPECULATIVE_LIFE_UAP_RE =

@@ -1185,8 +1185,8 @@ void test('BUG-18..22: buildProjectPrompt compacts snapshot, marks overlays non-
   assert.ok(
     built.prompt.includes('https://webbtelescope.org/contents/news-releases/2023/news-2023-139'),
   );
-  // BUG-22: Persian previous episode title filtered out of continuity block
-  assert.equal(built.prompt.includes('راز کیهان فارسی'), false);
+  // BUG-22 (superseded by V3 #12): Non-English previous episode titles preserved with annotation
+  assert.match(built.prompt, /راز کیهان فارسی \(non-English prior episode title\)/);
   assert.ok(built.prompt.includes('Why JWST Saw Methane on K2-18b'));
 });
 

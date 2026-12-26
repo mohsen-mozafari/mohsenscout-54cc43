@@ -94,6 +94,7 @@ import type {
 } from '@/lib/scout/research-types';
 import {
   canonicalizeWebUrl,
+  mergeGapProgress,
   resolveTargetYouTubeDuration,
 } from '@/lib/scout/research-quality-helpers';
 import {
@@ -1186,10 +1187,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
               res.audit.missingRequirements,
             ),
             candidateAngles: mergedAnglesOnRecuration,
-            gapProgress:
-              res.audit.gapProgress && res.audit.gapProgress.length > 0
-                ? res.audit.gapProgress
-                : targetSession.audit.gapProgress,
+            gapProgress: mergeGapProgress(targetSession.audit.gapProgress, res.audit.gapProgress),
             episodeBrief: res.audit.episodeBrief ?? targetSession.audit.episodeBrief,
           }
         : res.audit;
@@ -1469,7 +1467,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       factClaims: [...(prevSession.audit.factClaims ?? []), ...addedFactClaims],
       rejectedItems: [...prevSession.audit.rejectedItems, ...addedRejectedItems],
       ...(mergedEpisodeBrief ? { episodeBrief: mergedEpisodeBrief } : {}),
-      gapProgress: [...(prevSession.audit.gapProgress ?? []), ...(res.data.gapProgress ?? [])],
+      gapProgress: mergeGapProgress(prevSession.audit.gapProgress, res.data.gapProgress),
       unresolvedClaimRefsCount:
         (prevSession.audit.unresolvedClaimRefsCount ?? 0) + (res.unresolvedClaimRefsCount ?? 0),
       completenessNoteFa:
@@ -1795,7 +1793,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
             audit: latestAudit,
           },
           isAndroid,
-          hasYouTubeApiKey: true,
+          hasYouTubeApiKey: hasYtKey,
           quotaLimited: isSnapshotQuotaLimited(res.snapshot),
           userOverride: latestOverride,
           currentFingerprint: fingerprint,

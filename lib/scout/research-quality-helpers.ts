@@ -1124,3 +1124,28 @@ export function mergeProjectResearchSessions(
     },
   };
 }
+
+/**
+ * Merges gapProgress entries by case-insensitive gapId, letting newer entries
+ * update status/summary while preserving prior entries for unrelated gaps.
+ */
+export function mergeGapProgress(
+  prev: ExternalResearchSession['audit']['gapProgress'],
+  next: ExternalResearchSession['audit']['gapProgress'],
+): NonNullable<ExternalResearchSession['audit']['gapProgress']> {
+  const map = new Map<
+    string,
+    NonNullable<ExternalResearchSession['audit']['gapProgress']>[number]
+  >();
+  for (const item of prev ?? []) {
+    const key = item.gapId.trim().toLowerCase();
+    if (!key) continue;
+    map.set(key, item);
+  }
+  for (const item of next ?? []) {
+    const key = item.gapId.trim().toLowerCase();
+    if (!key) continue;
+    map.set(key, item);
+  }
+  return [...map.values()];
+}
