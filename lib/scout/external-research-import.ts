@@ -2074,9 +2074,10 @@ export function validateAndImportFollowupResponse(params: {
   if (Array.isArray(sanitizedFollowupData.gapProgress)) {
     const filteredGapProgress = sanitizedFollowupData.gapProgress.filter((item: unknown) => {
       if (typeof item !== 'object' || item === null || Array.isArray(item)) return true;
-      const entry = item as Record<string, unknown>;
-      const status = typeof entry.status === 'string' ? entry.status.trim() : '';
-      const summary = typeof entry.summary === 'string' ? entry.summary.trim() : '';
+      const rawStatus: unknown = 'status' in item ? item.status : undefined;
+      const rawSummary: unknown = 'summary' in item ? item.summary : undefined;
+      const status = typeof rawStatus === 'string' ? rawStatus.trim() : '';
+      const summary = typeof rawSummary === 'string' ? rawSummary.trim() : '';
       if (!status && !summary) {
         droppedBlankGapTemplates += 1;
         return false;
