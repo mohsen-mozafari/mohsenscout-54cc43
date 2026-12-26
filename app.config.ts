@@ -102,8 +102,12 @@ export default ({ config }: ConfigContext): ExpoConfig => {
         'expo-build-properties',
         {
           android: {
-            // react-native-maps pins WorkManager 2.9.1, whose Room 2.5 database constructor R8 strips; Android release builds then crash at launch.
-            extraProguardRules: '-keep class * extends androidx.room.RoomDatabase { <init>(); }',
+            // react-native-maps pins WorkManager 2.9.1, whose Room 2.5 database constructor R8 strips; Chaquopy uses JNI/reflection for the embedded Python runtime.
+            extraProguardRules: [
+              '-keep class * extends androidx.room.RoomDatabase { <init>(); }',
+              '-keep class com.chaquo.python.** { *; }',
+              '-dontwarn com.chaquo.python.**',
+            ].join('\n'),
           },
         },
       ],

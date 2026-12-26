@@ -140,7 +140,7 @@ jobs:
         run: |
           set -euo pipefail
           if command -v sdkmanager >/dev/null 2>&1; then
-            yes | sdkmanager --channel=3 --licenses >/dev/null 2>&1 || true
+            { yes || true; } | sdkmanager --channel=3 --licenses >/dev/null 2>&1 || true
           fi
           if command -v android >/dev/null 2>&1; then
             package_list="$RUNNER_TEMP/android-sdk-packages.txt"
@@ -149,7 +149,7 @@ jobs:
               echo "::error::Exact Android SDK Platform 37.0 package is not available in the configured SDK channels."
               exit 1
             }
-            printf 'y\ny\ny\ny\ny\ny\ny\ny\ny\ny\n' | android sdk install --canary \
+            { yes || true; } | android sdk install --canary \
               platforms/android-37.0 \
               build-tools/37.0.0 \
               ndk/27.1.12297006 \
@@ -161,7 +161,7 @@ jobs:
               echo "::error::Exact Android SDK Platform 37.0 package is not available in sdkmanager."
               exit 1
             }
-            printf 'y\ny\ny\ny\ny\ny\ny\ny\ny\ny\n' | sdkmanager --channel=3 \
+            { yes || true; } | sdkmanager --channel=3 \
               "platforms;android-37.0" \
               "build-tools;37.0.0" \
               "ndk;27.1.12297006" \
