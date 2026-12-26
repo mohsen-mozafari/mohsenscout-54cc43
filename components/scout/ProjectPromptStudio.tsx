@@ -49,12 +49,6 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import Animated, {
-  FadeIn,
-  useAnimatedStyle,
-  useSharedValue,
-  withSpring,
-} from 'react-native-reanimated';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Action, displayFaText, ErrorBanner, hasPersianScript } from '@/components/scout/DeskUI';
 import { ManualResearchPipelineCard } from '@/components/scout/ManualResearchPipelineCard';
@@ -225,7 +219,6 @@ export function ProjectPromptStudio({
     settings: false,
     workspace: false,
   });
-  const [stepBarWidth, setStepBarWidth] = useState(0);
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [translatingManual, setTranslatingManual] = useState(false);
   const [manualTranslateNote, setManualTranslateNote] = useState('');
@@ -280,26 +273,28 @@ export function ProjectPromptStudio({
     [project.id],
   );
 
-  const allResearchSessions = useResearch((s) => s.researchSessionsByProject);
-  const storedResearchSession = allResearchSessions[project.id] ?? null;
+  const storedResearchSession = useResearch((s) => s.researchSessionsByProject[project.id] ?? null);
+  const otherEpisodeTitlesSignature = useResearch((s) =>
+    Object.entries(s.researchSessionsByProject)
+      .filter(([pid, sess]) => pid !== project.id && Boolean(sess))
+      .map(([, sess]) => {
+        const candidates = [
+          sess?.audit?.episodeBrief?.recommendedTitles?.[0]?.trim(),
+          sess?.topic?.trim(),
+        ];
+        return (
+          candidates.find((c) => Boolean(c) && /[A-Za-z0-9]{2,}/.test(c ?? '')) ??
+          sess?.topic?.trim() ??
+          ''
+        );
+      })
+      .filter(Boolean)
+      .slice(0, 5)
+      .join('\u0001'),
+  );
   const previousEpisodeTitles = useMemo(
-    () =>
-      Object.entries(allResearchSessions)
-        .filter(([pid, sess]) => pid !== project.id && Boolean(sess))
-        .map(([, sess]) => {
-          const candidates = [
-            sess?.audit?.episodeBrief?.recommendedTitles?.[0]?.trim(),
-            sess?.topic?.trim(),
-          ];
-          return (
-            candidates.find((c) => Boolean(c) && /[A-Za-z0-9]{2,}/.test(c ?? '')) ??
-            sess?.topic?.trim() ??
-            ''
-          );
-        })
-        .filter(Boolean)
-        .slice(0, 5),
-    [allResearchSessions, project.id],
+    () => (otherEpisodeTitlesSignature ? otherEpisodeTitlesSignature.split('\u0001') : []),
+    [otherEpisodeTitlesSignature],
   );
   const storedPrefs = useResearch((s) => s.projectStudioPrefsByProject[project.id]);
   const setProjectResearchSession = useResearch((s) => s.setProjectResearchSession);
@@ -338,9 +333,9 @@ export function ProjectPromptStudio({
       mode,
       manualTopic,
       manualBrief,
-      updatedAt: storedPrefs?.updatedAt ?? 0,
+      updatedAt: 0,
     }),
-    [promptSourceMode, mode, manualTopic, manualBrief, storedPrefs?.updatedAt],
+    [promptSourceMode, mode, manualTopic, manualBrief],
   );
 
   const projectRuntime = usePipelineRuntime(
@@ -403,7 +398,6 @@ export function ProjectPromptStudio({
   const researchScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const settingsScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const workspaceScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
-  const stepIndicatorX = useSharedValue(0);
 
   useEffect(() => {
     latestProjectIdRef.current = project.id;
@@ -717,30 +711,33 @@ export function ProjectPromptStudio({
   useEffect(() => {
     if (storiesToHydrate.length === 0) return undefined;
     let cancelled = false;
-    void (async () => {
-      const next: Record<string, CachedArticleSnippet> = {};
-      await Promise.all(
-        storiesToHydrate.map(async (story) => {
-          try {
-            const cached = await getCachedArticle(story.id);
-            if (cached && cached.paragraphs.length > 0) {
-              next[story.id] = {
-                title: cached.title,
-                paragraphs: cached.paragraphs,
-                fetchedAt: cached.fetchedAt,
-              };
+    const rafId = requestAnimationFrame(() => {
+      void (async () => {
+        const next: Record<string, CachedArticleSnippet> = {};
+        await Promise.all(
+          storiesToHydrate.map(async (story) => {
+            try {
+              const cached = await getCachedArticle(story.id);
+              if (cached && cached.paragraphs.length > 0) {
+                next[story.id] = {
+                  title: cached.title,
+                  paragraphs: cached.paragraphs,
+                  fetchedAt: cached.fetchedAt,
+                };
+              }
+            } catch {
+              // Ignore cache read miss.
             }
-          } catch {
-            // Ignore cache read miss.
-          }
-        }),
-      );
-      if (!cancelled && Object.keys(next).length > 0) {
-        setCachedArticles((prev) => ({ ...prev, ...next }));
-      }
-    })();
+          }),
+        );
+        if (!cancelled && Object.keys(next).length > 0) {
+          setCachedArticles((prev) => ({ ...prev, ...next }));
+        }
+      })();
+    });
     return () => {
       cancelled = true;
+      cancelAnimationFrame(rafId);
     };
   }, [storiesToHydrate]);
 
@@ -749,26 +746,29 @@ export function ProjectPromptStudio({
     const ids = videoIdsKey.split(',').filter(Boolean);
     if (ids.length === 0) return undefined;
     let cancelled = false;
-    void (async () => {
-      const next: Record<string, VideoTranscriptBundle> = {};
-      await Promise.all(
-        ids.map(async (videoId) => {
-          try {
-            const cached = await getCachedVideoTranscript(videoId);
-            if (cached) {
-              next[videoId] = cached;
+    const rafId = requestAnimationFrame(() => {
+      void (async () => {
+        const next: Record<string, VideoTranscriptBundle> = {};
+        await Promise.all(
+          ids.map(async (videoId) => {
+            try {
+              const cached = await getCachedVideoTranscript(videoId);
+              if (cached) {
+                next[videoId] = cached;
+              }
+            } catch {
+              // Ignore cache read miss.
             }
-          } catch {
-            // Ignore cache read miss.
-          }
-        }),
-      );
-      if (!cancelled && Object.keys(next).length > 0) {
-        setVideoTranscripts((prev) => ({ ...prev, ...next }));
-      }
-    })();
+          }),
+        );
+        if (!cancelled && Object.keys(next).length > 0) {
+          setVideoTranscripts((prev) => ({ ...prev, ...next }));
+        }
+      })();
+    });
     return () => {
       cancelled = true;
+      cancelAnimationFrame(rafId);
     };
   }, [videoIdsKey]);
 
@@ -815,16 +815,24 @@ export function ProjectPromptStudio({
 
   const activeTargetLength = mode === 'short' ? shortLength : longLength;
 
-  const [isPromptHydrated, setIsPromptHydrated] = useState(isWideDesktop);
+  const wantsFullPrompt = isWideDesktop || (studioStep === 'workspace' && promptAuth.authorized);
+  const workspaceKey = wantsFullPrompt
+    ? isWideDesktop
+      ? 'desktop'
+      : `${project.id}:${studioStep}`
+    : '';
+  const [hydratedWorkspaceKey, setHydratedWorkspaceKey] = useState(isWideDesktop ? 'desktop' : '');
   useEffect(() => {
-    if (isPromptHydrated) return undefined;
+    if (!wantsFullPrompt || !workspaceKey || hydratedWorkspaceKey === workspaceKey) {
+      return undefined;
+    }
     const rafId = requestAnimationFrame(() => {
       startTransition(() => {
-        setIsPromptHydrated(true);
+        setHydratedWorkspaceKey(workspaceKey);
       });
     });
     return () => cancelAnimationFrame(rafId);
-  }, [isPromptHydrated]);
+  }, [wantsFullPrompt, workspaceKey, hydratedWorkspaceKey]);
 
   const deferredTone = useDeferredValue(tone);
   const deferredAudienceDepth = useDeferredValue(audienceDepth);
@@ -847,85 +855,10 @@ export function ProjectPromptStudio({
   const deferredSelectedOpeningHook = useDeferredValue(selectedOpeningHook);
   const deferredSelectedOpeningCode = useDeferredValue(selectedOpeningCode);
 
-  const shouldBuildPrompt =
-    isPromptHydrated || isWideDesktop || visitedSteps.settings || visitedSteps.workspace;
+  const shouldBuildPromptText =
+    isWideDesktop || (wantsFullPrompt && hydratedWorkspaceKey === workspaceKey);
 
   const built = useMemo(() => {
-    if (!shouldBuildPrompt) {
-      const ch = brainState.channelIdentity;
-      const pillarMeta =
-        CHANNEL_PILLARS.find((p) => p.id === ch.resolvedPillarId) ?? CHANNEL_PILLARS[0];
-      const modeMeta =
-        NARRATIVE_MODES.find((m) => m.id === ch.resolvedNarrativeMode) ?? NARRATIVE_MODES[0];
-      const prodMeta =
-        PRODUCTION_LEVELS.find((p) => p.id === resolvedProductionLevel) ?? PRODUCTION_LEVELS[0];
-      return {
-        prompt: '',
-        persianAuditPrompt: '',
-        sourceMode: promptSourceMode,
-        wordCount: 0,
-        charCount: 0,
-        storyCount: stories.length,
-        videoCount: videos.length,
-        noteCount: 0,
-        quoteCount: 0,
-        timestampCount: 0,
-        glossaryCount: 0,
-        cachedArticleCount: 0,
-        transcriptVideoCount: 0,
-        offlineIntelSummary: {
-          matchedSpaceCount: 0,
-          liveMatchCount: 0,
-          gapCount: 0,
-          youtubeUpdateCount: 0,
-          radarVideoCount: 0,
-          pythonRowCount: 0,
-          channelVideoCount: 0,
-          searchVideoCount: 0,
-        },
-        resolvedPillar: {
-          id: ch.resolvedPillarId,
-          labelFa: ch.pillarLabelFa || pillarMeta.labelFa,
-          enLabel: pillarMeta.enLabel,
-          autoDetected: pillar === 'auto',
-          confidence: ch.pillarConfidence,
-          matchedTerms: [],
-          tied: false,
-        },
-        resolvedNarrativeMode: {
-          id: ch.resolvedNarrativeMode,
-          labelFa: ch.narrativeModeLabelFa || modeMeta.labelFa,
-          enLabel: modeMeta.enLabel,
-          autoDetected: narrativeMode === 'auto',
-        },
-        resolvedProductionLevel: {
-          id: resolvedProductionLevel,
-          labelFa: prodMeta.labelFa,
-          enLabel: prodMeta.enLabel,
-        },
-        embeddedCosyVoiceCodes: ch.recommendedCosyCodes,
-        isEmpty: stories.length === 0 && videos.length === 0,
-        isLarge: false,
-        audit: {
-          readinessScore: 0,
-          readinessLevel: 'weak' as const,
-          readinessLabelFa: 'در حال آماده‌سازی…',
-          officialStoryCount: 0,
-          articlesWithFullTextCount: 0,
-          videosWithDateCount: 0,
-          videosWithDescriptionCount: 0,
-          videosWithCaptionsFlagCount: 0,
-          videosWithTranscriptsCount: 0,
-          videosWithChaptersCount: 0,
-          needsCheckCount: 0,
-          verifiedUrlCount: 0,
-          uniqueStorySourceCount: 0,
-          uniqueVideoChannelCount: 0,
-          gaps: [],
-          capturedAtIso: '',
-        },
-      };
-    }
     return buildProjectPrompt({
       project,
       stories,
@@ -970,10 +903,10 @@ export function ProjectPromptStudio({
       previousEpisodeTitles,
       currentFingerprint: researchFingerprint,
       hasYouTubeApiKey: hasYtKey,
+      includePromptText: shouldBuildPromptText,
     });
   }, [
-    shouldBuildPrompt,
-    brainState.channelIdentity,
+    shouldBuildPromptText,
     activeCachedArticles,
     deferredActiveTargetLength,
     annotations,
@@ -994,11 +927,7 @@ export function ProjectPromptStudio({
     previousEpisodeTitles,
     deferredProductionLevel,
     project,
-    promptSourceMode,
     deferredPromptSourceMode,
-    pillar,
-    narrativeMode,
-    resolvedProductionLevel,
     deferredRequireWebVerification,
     deferredSelectedAngle,
     deferredSelectedOpeningCode,
@@ -1093,7 +1022,7 @@ export function ProjectPromptStudio({
       deferredSelectedThumbnailVisual !== selectedThumbnailVisual ||
       deferredSelectedOpeningHook !== selectedOpeningHook ||
       deferredSelectedOpeningCode !== selectedOpeningCode;
-    return shouldBuildPrompt && !isPromptDeferredStale
+    return shouldBuildPromptText && built.prompt && !isPromptDeferredStale
       ? built
       : buildProjectPrompt({
           project,
@@ -1136,6 +1065,7 @@ export function ProjectPromptStudio({
           previousEpisodeTitles,
           currentFingerprint: researchFingerprint,
           hasYouTubeApiKey: hasYtKey,
+          includePromptText: true,
         });
   };
 
@@ -1244,19 +1174,31 @@ export function ProjectPromptStudio({
                 : kind === 'fix'
                   ? `${slug}-fix-prompt.txt`
                   : `${slug}-prompt.txt`;
-    const saved = await exportUtf8TextFile(filename, content, 'text/plain;charset=utf-8');
-    if (!mountedRef.current) return;
-    if (!saved.ok) {
-      await Clipboard.setStringAsync(content).catch(() => undefined);
-      setCopyError(
-        saved.error ??
-          (Platform.OS === 'web'
-            ? 'دانلود فایل .txt در این مرورگر انجام نشد.'
-            : 'ذخیره فایل انجام نشد؛ متن کامل در کلیپ‌بورد کپی شد.'),
-        targetProjectId,
-      );
-    }
-  };
+      try {
+        const saved = await exportUtf8TextFile(filename, content, 'text/plain;charset=utf-8');
+        if (!mountedRef.current) return;
+        if (!saved.ok) {
+          await Clipboard.setStringAsync(content).catch(() => undefined);
+          setCopyError(
+            saved.error ??
+              (Platform.OS === 'web'
+                ? 'دانلود فایل .txt در این مرورگر انجام نشد.'
+                : 'ذخیره فایل انجام نشد؛ متن کامل در کلیپ‌بورد کپی شد.'),
+            targetProjectId,
+          );
+        }
+      } catch (err: unknown) {
+        await Clipboard.setStringAsync(content).catch(() => undefined);
+        if (mountedRef.current) {
+          setCopyError(
+            err instanceof Error
+              ? `خطا در خروجی فایل (${err.message}) — متن در کلیپ‌بورد کپی شد.`
+              : 'ذخیره فایل با خطا مواجه شد؛ متن کامل در کلیپ‌بورد کپی شد.',
+            targetProjectId,
+          );
+        }
+      }
+    };
 
   const handlePasteScriptFromClipboard = async () => {
     const targetProjectId = project.id;
@@ -1309,32 +1251,41 @@ export function ProjectPromptStudio({
   const handleUploadScriptToTarget = async (target: 'primary' | 'pair') => {
     const targetProjectId = project.id;
     setCopyError('', targetProjectId);
-    const picked = await pickUtf8TextFile();
-    if (picked.cancelled) return;
-    if (picked.candidates && picked.candidates.length > 0) {
-      if (isSameActiveProject(targetProjectId)) {
-        setScriptCheckSafCandidates({ target, candidates: picked.candidates });
+    try {
+      const picked = await pickUtf8TextFile();
+      if (picked.cancelled) return;
+      if (picked.candidates && picked.candidates.length > 0) {
+        if (isSameActiveProject(targetProjectId)) {
+          setScriptCheckSafCandidates({ target, candidates: picked.candidates });
+        }
+        return;
       }
-      return;
-    }
-    if (picked.ok && picked.content) {
+      if (picked.ok && picked.content) {
+        if (isSameActiveProject(targetProjectId)) {
+          setScriptCheckSafCandidates(null);
+          resetFeedback();
+        }
+        patchStudioRuntime(
+          targetProjectId,
+          target === 'pair'
+            ? { cosyPairInput: picked.content, showCosyPairInput: true }
+            : { scriptCheckInput: picked.content },
+        );
+        return;
+      }
       if (isSameActiveProject(targetProjectId)) {
         setScriptCheckSafCandidates(null);
-        resetFeedback();
       }
-      patchStudioRuntime(
-        targetProjectId,
-        target === 'pair'
-          ? { cosyPairInput: picked.content, showCosyPairInput: true }
-          : { scriptCheckInput: picked.content },
-      );
-      return;
-    }
-    if (isSameActiveProject(targetProjectId)) {
-      setScriptCheckSafCandidates(null);
-    }
-    if (mountedRef.current) {
-      setCopyError(picked.error ?? 'خواندن فایل انتخاب‌شده انجام نشد.', targetProjectId);
+      if (mountedRef.current) {
+        setCopyError(picked.error ?? 'خواندن فایل انتخاب‌شده انجام نشد.', targetProjectId);
+      }
+    } catch (err: unknown) {
+      if (mountedRef.current) {
+        setCopyError(
+          err instanceof Error ? err.message : 'خواندن فایل انتخاب‌شده با خطا مواجه شد.',
+          targetProjectId,
+        );
+      }
     }
   };
 
@@ -1476,36 +1427,48 @@ export function ProjectPromptStudio({
         : 'اسکریپت خام + ممیزی ۱۲بعدی با جستجوی زنده AI خارجی (بدون بررسی آفلاین)') +
       persianSourceNotice;
     patchStudioRuntime(targetProjectId, { scriptAuditImportOpen: true });
-    if (copyOnly) {
-      await Clipboard.setStringAsync(pkg.content);
-      setProjectExternalAuditState(targetProjectId, (prev) => ({
-        result: prev?.result ?? null,
-        error: '',
-        notice: `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) کپی شد؛ به AI خارجی بدهید و فایل پاسخ JSON را Import کنید.`,
-      }));
-      return;
-    }
-    const saved = await exportUtf8TextFile(
-      pkg.fileName,
-      pkg.content,
-      'text/markdown;charset=utf-8',
-    );
-    if (saved.ok) {
-      setProjectExternalAuditState(targetProjectId, (prev) => ({
-        result: prev?.result ?? null,
-        error: '',
-        notice:
-          saved.method === 'android-downloads'
-            ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در Downloads ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
-            : saved.method === 'android-saf'
-              ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در پوشه اندروید ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
-              : `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) آماده شد؛ به AI خارجی بدهید و JSON را Import کنید.`,
-      }));
-    } else {
+    try {
+      if (copyOnly) {
+        await Clipboard.setStringAsync(pkg.content);
+        setProjectExternalAuditState(targetProjectId, (prev) => ({
+          result: prev?.result ?? null,
+          error: '',
+          notice: `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) کپی شد؛ به AI خارجی بدهید و فایل پاسخ JSON را Import کنید.`,
+        }));
+        return;
+      }
+      const saved = await exportUtf8TextFile(
+        pkg.fileName,
+        pkg.content,
+        'text/markdown;charset=utf-8',
+      );
+      if (saved.ok) {
+        setProjectExternalAuditState(targetProjectId, (prev) => ({
+          result: prev?.result ?? null,
+          error: '',
+          notice:
+            saved.method === 'android-downloads'
+              ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در Downloads ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
+              : saved.method === 'android-saf'
+                ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در پوشه اندروید ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
+                : `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) آماده شد؛ به AI خارجی بدهید و JSON را Import کنید.`,
+        }));
+      } else {
+        await Clipboard.setStringAsync(pkg.content).catch(() => undefined);
+        setProjectExternalAuditState(targetProjectId, (prev) => ({
+          result: prev?.result ?? null,
+          error: saved.error ?? 'دانلود فایل انجام نشد؛ متن بسته در کلیپ‌بورد کپی شد.',
+          notice: '',
+        }));
+      }
+    } catch (err: unknown) {
       await Clipboard.setStringAsync(pkg.content).catch(() => undefined);
       setProjectExternalAuditState(targetProjectId, (prev) => ({
         result: prev?.result ?? null,
-        error: saved.error ?? 'دانلود فایل انجام نشد؛ متن بسته در کلیپ‌بورد کپی شد.',
+        error:
+          err instanceof Error
+            ? `خطا در آماده‌سازی فایل ممیزی (${err.message}) — متن در کلیپ‌بورد کپی شد.`
+            : 'خطا در آماده‌سازی بسته ممیزی؛ متن در کلیپ‌بورد کپی شد.',
         notice: '',
       }));
     }
@@ -1726,22 +1689,6 @@ export function ProjectPromptStudio({
   const desktopColumnsHeight = Math.max(540, Math.min(860, windowHeight - 210));
   const activeDesktopTab: 'research' | 'settings' =
     studioStep === 'workspace' ? 'settings' : studioStep;
-
-  const stepPillWidth = stepBarWidth > 8 ? (stepBarWidth - 8) / 3 : 0;
-  const activeStepVisualIndex = studioStep === 'research' ? 2 : studioStep === 'settings' ? 1 : 0;
-
-  useEffect(() => {
-    if (stepPillWidth <= 0) return;
-    stepIndicatorX.value = withSpring(activeStepVisualIndex * stepPillWidth, {
-      damping: 22,
-      stiffness: 260,
-      mass: 0.7,
-    });
-  }, [activeStepVisualIndex, stepIndicatorX, stepPillWidth]);
-
-  const stepIndicatorStyle = useAnimatedStyle(() => ({
-    transform: [{ translateX: stepIndicatorX.value }],
-  }));
 
   const resetTabScrolls = useCallback(() => {
     researchScrollRef.current?.scrollTo({ y: 0, animated: false });
@@ -3493,9 +3440,8 @@ export function ProjectPromptStudio({
             </View>
           </View>
 
-          <Animated.View
+          <View
             key={previewTab}
-            entering={FadeIn.duration(160)}
             style={isWideDesktop ? styles.desktopOutputScroll : undefined}
           >
             {previewTab === 'check' ? (
@@ -4227,7 +4173,7 @@ export function ProjectPromptStudio({
                 </Text>
               </ScrollView>
             )}
-          </Animated.View>
+          </View>
         </View>
       </View>
     );
@@ -4284,13 +4230,6 @@ export function ProjectPromptStudio({
                 style={[styles.readinessLabel, styles.faRtl, { color: auditToneColor }]}
               >
                 موضوع دستی
-              </Text>
-            ) : !shouldBuildPrompt ? (
-              <Text
-                numberOfLines={1}
-                style={[styles.readinessLabel, styles.faRtl, { color: palette.quiet }]}
-              >
-                در حال آماده‌سازی…
               </Text>
             ) : (
               <Text numberOfLines={1} style={[styles.readinessScore, { color: auditToneColor }]}>
@@ -4398,26 +4337,14 @@ export function ProjectPromptStudio({
       </View>
 
       {!isWideDesktop && (
-        <View
-          style={styles.mobileSegmentBar}
-          onLayout={(event) => {
-            const w = event.nativeEvent.layout.width;
-            if (Math.abs(w - stepBarWidth) > 1) setStepBarWidth(w);
-          }}
-        >
-          {stepPillWidth > 0 && (
-            <Animated.View
-              pointerEvents="none"
-              style={[styles.mobileSegmentPill, { width: stepPillWidth }, stepIndicatorStyle]}
-            />
-          )}
+        <View style={styles.mobileSegmentBar}>
           <FastPressable
             accessibilityRole="tab"
             accessibilityState={{ selected: studioStep === 'research' }}
             onPress={() => switchStudioStep('research')}
             style={[
               styles.mobileSegmentBtn,
-              stepPillWidth === 0 && studioStep === 'research' && styles.mobileSegmentBtnActive,
+              studioStep === 'research' && styles.mobileSegmentBtnActive,
             ]}
           >
             {promptAuth.authorized && !isManualMode ? (
@@ -4446,7 +4373,7 @@ export function ProjectPromptStudio({
             onPress={() => switchStudioStep('settings')}
             style={[
               styles.mobileSegmentBtn,
-              stepPillWidth === 0 && studioStep === 'settings' && styles.mobileSegmentBtnActive,
+              studioStep === 'settings' && styles.mobileSegmentBtnActive,
             ]}
           >
             <SlidersHorizontal
@@ -4471,7 +4398,7 @@ export function ProjectPromptStudio({
             onPress={() => switchStudioStep('workspace')}
             style={[
               styles.mobileSegmentBtn,
-              stepPillWidth === 0 && studioStep === 'workspace' && styles.mobileSegmentBtnActive,
+              studioStep === 'workspace' && styles.mobileSegmentBtnActive,
             ]}
           >
             {!promptAuth.authorized ? (
@@ -4591,7 +4518,7 @@ export function ProjectPromptStudio({
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <Animated.View entering={FadeIn.duration(170)}>{renderResearchStep()}</Animated.View>
+            <View>{renderResearchStep()}</View>
           </ScrollView>
         )}
 
@@ -4603,7 +4530,7 @@ export function ProjectPromptStudio({
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <Animated.View entering={FadeIn.duration(170)}>{renderSettingsStep()}</Animated.View>
+            <View>{renderSettingsStep()}</View>
           </ScrollView>
         )}
 
@@ -4615,7 +4542,7 @@ export function ProjectPromptStudio({
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <Animated.View entering={FadeIn.duration(170)}>{renderWorkspacePane()}</Animated.View>
+            <View>{renderWorkspacePane()}</View>
           </ScrollView>
         )}
       </View>
@@ -4866,16 +4793,6 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       borderTopColor: palette.specular,
       padding: 4,
       overflow: 'hidden',
-    },
-    mobileSegmentPill: {
-      position: 'absolute',
-      top: 4,
-      bottom: 4,
-      left: 4,
-      borderRadius: 10,
-      backgroundColor: palette.accentSoft,
-      borderWidth: 1,
-      borderColor: palette.accentBorder,
     },
     mobileSegmentBtn: {
       flex: 1,

@@ -800,11 +800,16 @@ export function hydrateResearchSections(
   return { state: next, corruptSections, corruptPayloads };
 }
 
-function measureSessionsBytes(sessions: Record<string, ExternalResearchSession>): number {
+function serializeSessionsAndBytes(sessions: Record<string, ExternalResearchSession>): {
+  json: string;
+  bytes: number;
+} {
   const json = JSON.stringify(sessions);
-  return typeof TextEncoder !== 'undefined'
-    ? new TextEncoder().encode(json).length
-    : Buffer.byteLength(json, 'utf8');
+  const bytes =
+    typeof TextEncoder !== 'undefined'
+      ? new TextEncoder().encode(json).length
+      : Buffer.byteLength(json, 'utf8');
+  return { json, bytes };
 }
 
 function trimSessionChannels(
@@ -866,37 +871,49 @@ export function compactResearchSessionsForStorage(
   ) {
     return lastCompactedSessionsOutput;
   }
-  const commit = (result: Record<string, ExternalResearchSession>) => {
+  const commit = (result: Record<string, ExternalResearchSession>, serializedJson: string) => {
     lastCompactedSessionsRef = sessions;
     lastCompactedSessionsMaxBytes = maxBytes;
     lastCompactedSessionsOutput = result;
+    if (maxBytes === 1_400_000) {
+      lastSerializedSessionsRef = sessions;
+      lastSerializedSessionsJson = serializedJson;
+    }
     return result;
   };
-  if (measureSessionsBytes(sessions) <= maxBytes) return commit(sessions);
+  const initial = serializeSessionsAndBytes(sessions);
+  if (initial.bytes <= maxBytes) return commit(sessions, initial.json);
 
   const entries = Object.entries(sessions);
   const tier1: Record<string, ExternalResearchSession> = {};
   for (const [key, sess] of entries) {
     tier1[key] = trimSessionChannels(sess, 60, 800);
   }
-  if (measureSessionsBytes(tier1) <= maxBytes) return commit(tier1);
+  const t1 = serializeSessionsAndBytes(tier1);
+  if (t1.bytes <= maxBytes) return commit(tier1, t1.json);
 
   const tier2: Record<string, ExternalResearchSession> = {};
   for (const [key, sess] of entries) {
     tier2[key] = trimSessionChannels(sess, 15, 400);
   }
-  if (measureSessionsBytes(tier2) <= maxBytes) return commit(tier2);
+  const t2 = serializeSessionsAndBytes(tier2);
+  if (t2.bytes <= maxBytes) return commit(tier2, t2.json);
 
   const tier3: Record<string, ExternalResearchSession> = {};
   for (const [key, sess] of entries) {
     tier3[key] = trimSessionChannels(sess, 0, 200);
   }
-  return commit(tier3);
+  const t3 = serializeSessionsAndBytes(tier3);
+  return commit(tier3, t3.json);
 }
 
 function getSerializedCompactedSessionsJson(
   sessions: Record<string, ExternalResearchSession>,
 ): string {
+  if (sessions === lastSerializedSessionsRef) {
+    return lastSerializedSessionsJson;
+  }
+  compactResearchSessionsForStorage(sessions);
   if (sessions === lastSerializedSessionsRef) {
     return lastSerializedSessionsJson;
   }

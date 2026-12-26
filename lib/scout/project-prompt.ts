@@ -11,6 +11,7 @@ import {
   getNarrativeModeMeta,
   getProductionLevelMeta,
   OUTPUT_DELIMITERS,
+  selectContextCosyVoiceCodes,
   type ChannelPillarId,
   type CosyVoiceInstructionCode,
   type NarrativeModeId,
@@ -277,6 +278,7 @@ export interface BuildProjectPromptInput {
   currentFingerprint?: string;
   hasYouTubeApiKey?: boolean;
   capturedAt?: number;
+  includePromptText?: boolean;
 }
 
 export interface BuiltProjectPrompt {
@@ -3215,6 +3217,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     includeProjectLinksInManual = false,
     previousEpisodeTitles,
     capturedAt,
+    includePromptText = true,
   } = input;
 
   const isManualMode = promptSourceMode === 'manual';
@@ -3467,6 +3470,55 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const pillarMeta = getChannelPillarMeta(resolvedPillarId);
   const narrativeMeta = getNarrativeModeMeta(resolvedNarrativeModeId);
   const productionMeta = getProductionLevelMeta(productionLevel);
+
+  if (!includePromptText) {
+    const selectedCosyCodes = selectContextCosyVoiceCodes({
+      tone,
+      pillar: resolvedPillarId,
+      narrativeMode: resolvedNarrativeModeId,
+      mode,
+    });
+    return {
+      prompt: '',
+      persianAuditPrompt: '',
+      sourceMode: promptSourceMode,
+      wordCount: 0,
+      charCount: 0,
+      storyCount: effectiveStories.length,
+      videoCount: effectiveVideos.length,
+      noteCount,
+      quoteCount,
+      timestampCount,
+      glossaryCount: matchedGlossary.length,
+      cachedArticleCount,
+      transcriptVideoCount,
+      offlineIntelSummary,
+      resolvedPillar: {
+        id: pillarMeta.id,
+        labelFa: pillarMeta.labelFa,
+        enLabel: pillarMeta.enLabel,
+        autoDetected: pillar === 'auto',
+        confidence: pillar === 'auto' ? pillarDetection.confidence : 'high',
+        matchedTerms: pillar === 'auto' ? pillarDetection.matchedTerms : [],
+        tied: pillar === 'auto' ? pillarDetection.tied : false,
+      },
+      resolvedNarrativeMode: {
+        id: narrativeMeta.id,
+        labelFa: narrativeMeta.labelFa,
+        enLabel: narrativeMeta.enLabel,
+        autoDetected: narrativeMode === 'auto',
+      },
+      resolvedProductionLevel: {
+        id: productionMeta.id,
+        labelFa: productionMeta.labelFa,
+        enLabel: productionMeta.enLabel,
+      },
+      embeddedCosyVoiceCodes: selectedCosyCodes,
+      isEmpty,
+      isLarge: false,
+      audit,
+    };
+  }
 
   const channelAndVoice = buildChannelAndCosyVoiceBlock({
     mode,

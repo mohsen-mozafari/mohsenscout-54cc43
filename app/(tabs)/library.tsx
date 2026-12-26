@@ -25,7 +25,6 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
 import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context';
 import { subscribeActiveTabPress } from '@/lib/navigation';
 import {
@@ -138,8 +137,46 @@ export default function ProjectsScreen() {
   const [packProgress, setPackProgress] = useState('');
   const [packError, setPackError] = useState('');
 
+  const [isScreenFocused, setIsScreenFocused] = useState(true);
   const mountedRef = useRef(true);
   const copiedProjectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const [brainInputs, setBrainInputs] = useState(() => ({
+    projects,
+    projectStudioPrefsByProject,
+    researchSessionsByProject,
+    configured,
+    lastSearchSession,
+    lastRadarSearch,
+    lastPythonScout,
+    lastChannelAnalysis,
+  }));
+
+  useEffect(() => {
+    if (!isScreenFocused) return undefined;
+    const timer = setTimeout(() => {
+      setBrainInputs({
+        projects,
+        projectStudioPrefsByProject,
+        researchSessionsByProject,
+        configured,
+        lastSearchSession,
+        lastRadarSearch,
+        lastPythonScout,
+        lastChannelAnalysis,
+      });
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [
+    isScreenFocused,
+    projects,
+    projectStudioPrefsByProject,
+    researchSessionsByProject,
+    configured,
+    lastSearchSession,
+    lastRadarSearch,
+    lastPythonScout,
+    lastChannelAnalysis,
+  ]);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -153,12 +190,14 @@ export default function ProjectsScreen() {
 
   useFocusEffect(
     useCallback(() => {
+      setIsScreenFocused(true);
       void load();
       void loadResearch();
       const timer = setTimeout(() => {
         void initialize().catch(() => undefined);
       }, 0);
       return () => {
+        setIsScreenFocused(false);
         clearTimeout(timer);
       };
     }, [load, loadResearch, initialize]),
@@ -285,17 +324,27 @@ export default function ProjectsScreen() {
   const searchCount = lastSearchSession?.items.length ?? 0;
 
   const projectBrains = useMemo(() => {
+    const {
+      projects: activeProjects,
+      projectStudioPrefsByProject: activePrefsMap,
+      researchSessionsByProject: activeSessionsMap,
+      configured: activeConfigured,
+      lastSearchSession: activeSearch,
+      lastRadarSearch: activeRadar,
+      lastPythonScout: activePython,
+      lastChannelAnalysis: activeChannel,
+    } = brainInputs;
     const map: Record<string, ReturnType<typeof assessWorkspaceBrainState>> = {};
     const tabCaches = {
-      lastSearch: lastSearchSession,
-      lastRadar: lastRadarSearch,
-      lastPython: lastPythonScout,
-      lastChannel: lastChannelAnalysis,
+      lastSearch: activeSearch,
+      lastRadar: activeRadar,
+      lastPython: activePython,
+      lastChannel: activeChannel,
     };
     const isAndroid = Platform.OS === 'android';
-    for (const p of projects) {
-      const savedPrefs = projectStudioPrefsByProject[p.id];
-      const savedSession = researchSessionsByProject[p.id];
+    for (const p of activeProjects) {
+      const savedPrefs = activePrefsMap[p.id];
+      const savedSession = activeSessionsMap[p.id];
       const prevEntry = projectBrainCache.get(p.id);
       if (
         prevEntry &&
@@ -305,12 +354,12 @@ export default function ProjectsScreen() {
         prevEntry.videoCount === p.videoIds.length &&
         prevEntry.prefs === savedPrefs &&
         prevEntry.session === savedSession &&
-        prevEntry.hasYtKey === configured &&
+        prevEntry.hasYtKey === activeConfigured &&
         prevEntry.isAndroid === isAndroid &&
-        prevEntry.lastSearch === lastSearchSession &&
-        prevEntry.lastRadar === lastRadarSearch &&
-        prevEntry.lastPython === lastPythonScout &&
-        prevEntry.lastChannel === lastChannelAnalysis
+        prevEntry.lastSearch === activeSearch &&
+        prevEntry.lastRadar === activeRadar &&
+        prevEntry.lastPython === activePython &&
+        prevEntry.lastChannel === activeChannel
       ) {
         map[p.id] = prevEntry.value;
         continue;
@@ -351,7 +400,7 @@ export default function ProjectsScreen() {
         session: savedSession,
         currentFingerprint: fp,
         isAndroid,
-        hasYtKey: configured,
+        hasYtKey: activeConfigured,
         tabCaches,
       });
       projectBrainCache.set(p.id, {
@@ -361,31 +410,22 @@ export default function ProjectsScreen() {
         videoCount: p.videoIds.length,
         prefs: savedPrefs,
         session: savedSession,
-        hasYtKey: configured,
+        hasYtKey: activeConfigured,
         isAndroid,
-        lastSearch: lastSearchSession,
-        lastRadar: lastRadarSearch,
-        lastPython: lastPythonScout,
-        lastChannel: lastChannelAnalysis,
+        lastSearch: activeSearch,
+        lastRadar: activeRadar,
+        lastPython: activePython,
+        lastChannel: activeChannel,
         value,
       });
       map[p.id] = value;
     }
-    const activeIds = new Set(projects.map((p) => p.id));
+    const activeIds = new Set(activeProjects.map((p) => p.id));
     for (const id of projectBrainCache.keys()) {
       if (!activeIds.has(id)) projectBrainCache.delete(id);
     }
     return map;
-  }, [
-    projects,
-    projectStudioPrefsByProject,
-    researchSessionsByProject,
-    configured,
-    lastSearchSession,
-    lastRadarSearch,
-    lastPythonScout,
-    lastChannelAnalysis,
-  ]);
+  }, [brainInputs]);
 
   const featuredStripProject = useMemo(
     () =>
@@ -437,7 +477,7 @@ export default function ProjectsScreen() {
               )}
             </View>
 
-            <Animated.View entering={FadeIn.duration(160)} style={styles.sectionStack}>
+            <View style={styles.sectionStack}>
               {/* Streamlined New Project Composer */}
               <View style={styles.composerCard}>
                 <View style={styles.composerHead}>
@@ -1010,7 +1050,7 @@ export default function ProjectsScreen() {
                   </View>
                 </View>
               </View>
-            </Animated.View>
+            </View>
           </ScrollView>
         </KeyboardAvoidingView>
       </SafeAreaView>

@@ -29,7 +29,6 @@ import {
   TextInput,
   View,
 } from 'react-native';
-import Animated, { FadeIn } from 'react-native-reanimated';
 import { Action, displayFaText, ErrorBanner } from '@/components/scout/DeskUI';
 import {
   type CosyVoiceInstructionCode,
@@ -375,21 +374,148 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     [projectId, topic, brief, prefs],
   );
 
-  const allSessions = useResearch((s) => s.researchSessionsByProject);
-  const crossEpisodeMemory = useMemo(
-    () =>
-      buildCrossEpisodeMemory({
-        currentProjectId: projectId,
-        currentTopic: topic,
-        allSessions,
-      }),
-    [projectId, topic, allSessions],
+  const otherSessionsSignature = useResearch((s) =>
+    Object.entries(s.researchSessionsByProject)
+      .filter(([pid, sess]) => pid !== projectId && Boolean(sess?.topic?.trim()))
+      .map(([pid, sess]) => {
+        const titles = (sess?.audit?.episodeBrief?.recommendedTitles ?? [])
+          .slice(0, 3)
+          .join('\u0002');
+        const angle = sess?.audit?.episodeBrief?.unfairAdvantageAngle ?? '';
+        const channels = (sess?.audit?.acceptedChannels ?? [])
+          .map((ch) => ch.title?.trim() || ch.channelId?.trim() || '')
+          .filter(Boolean)
+          .join('\u0002');
+        const urls = (sess?.externalSources ?? [])
+          .map((src) => src.url?.trim() || '')
+          .filter(Boolean)
+          .join('\u0002');
+        return `${pid}\u0001${sess?.topic ?? ''}\u0001${titles}\u0001${angle}\u0001${channels}\u0001${urls}`;
+      })
+      .join('\u0003'),
   );
+  const crossEpisodeMemory = useMemo(() => {
+    const reconstructed: Record<string, ExternalResearchSession> = {};
+    if (otherSessionsSignature) {
+      for (const entry of otherSessionsSignature.split('\u0003')) {
+        const [pid, epTopic = '', titlesRaw = '', angle = '', channelsRaw = '', urlsRaw = ''] =
+          entry.split('\u0001');
+        if (!pid || !epTopic) continue;
+        reconstructed[pid] = {
+          topic: epTopic,
+          workflowState: 'idle',
+          resolvedPillar,
+          resolvedNarrativeMode,
+          selectedCosyCodes,
+          roundsCompleted: 0,
+          sufficiencyMet: false,
+          sufficiencyStatus: 'incomplete',
+          sufficiencyReason: '',
+          projectFingerprint: '',
+          plan: {
+            source: 'external_ai_validated',
+            rationaleFa: '',
+            youtubeSearch: {
+              query: '',
+              order: 'relevance',
+              duration: 'any',
+              days: 30,
+              count: 10,
+              language: 'en',
+              region: '',
+            },
+            opportunityRadar: {
+              query: '',
+              order: 'relevance',
+              duration: 'any',
+              days: 30,
+              count: 10,
+              language: 'en',
+              region: '',
+            },
+            pythonScout: {
+              enabled: false,
+              topic: '',
+              since: 'any',
+              length: 'any',
+              sort: 'breakout',
+              maxResults: 10,
+            },
+            channelAnalyzerTargets: [],
+          },
+          audit: {
+            acceptedVideos: [],
+            acceptedChannels: channelsRaw
+              ? channelsRaw.split('\u0002').map((ch) => ({
+                  input: ch,
+                  channelId: ch,
+                  title: ch,
+                  subscribers: null,
+                  medianViews: null,
+                  uploadsPerMonth: null,
+                  topOutliers: [],
+                  winningTitleWords: [],
+                  reason: '',
+                }))
+              : [],
+            rejectedItems: [],
+            webFindings: [],
+            qualityPassed: false,
+            refinementNeeded: false,
+            completenessNoteFa: '',
+            episodeBrief: {
+              unfairAdvantageAngle: angle,
+              keyPhysicalMechanisms: [],
+              commonMisconceptions: [],
+              openQuestions: [],
+              recommendedTitles: titlesRaw ? titlesRaw.split('\u0002') : [],
+              recommendedHooks: [],
+              seoPrimaryKeywords: [],
+              disambiguatedSearchQueries: [],
+              persianSummaryFa: '',
+            },
+          },
+          externalSources: urlsRaw
+            ? urlsRaw.split('\u0002').map((url) => ({
+                title: url,
+                url,
+                sourceType: 'other',
+              }))
+            : [],
+          searchQueries: [],
+          counts: {
+            youtubeRaw: 0,
+            youtubeAccepted: 0,
+            radarRaw: 0,
+            radarAccepted: 0,
+            pythonRaw: 0,
+            pythonAccepted: 0,
+            channelsRaw: 0,
+            channelsAccepted: 0,
+            webSources: 0,
+            externalSourcesAccepted: 0,
+            invalidRefsRejected: 0,
+            localRuns: 0,
+            cachedRuns: 0,
+            failedRuns: 0,
+          },
+          warnings: [],
+          completedAt: '',
+        };
+      }
+    }
+    return buildCrossEpisodeMemory({
+      currentProjectId: projectId,
+      currentTopic: topic,
+      allSessions: reconstructed,
+    });
+  }, [projectId, topic, otherSessionsSignature, resolvedPillar, resolvedNarrativeMode, selectedCosyCodes]);
   const claimMatrix = useMemo(() => buildClaimEvidenceMatrix(session), [session]);
   const hookCommentClusters = useMemo(
     () => clusterHookAndCommentGaps(session?.researchSnapshot),
     [session?.researchSnapshot],
   );
+  const epistemicHealth = useMemo(() => evaluateEpistemicHealth(session), [session]);
 
   const [hasYtKey, setHasYtKey] = useState(true);
   const [brainDetailsOpen, setBrainDetailsOpen] = useState(false);
@@ -446,6 +572,9 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
 
   const mountedRef = useRef(true);
   const latestProjectIdRef = useRef(projectId);
+  const exportInFlightRef = useRef(false);
+  const filePickInFlightRef = useRef(false);
+  const importInFlightRef = useRef(false);
   useEffect(() => {
     latestProjectIdRef.current = projectId;
   }, [projectId]);
@@ -454,7 +583,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     return () => {
       mountedRef.current = false;
     };
-  }, [mountedRef]);
+  }, []);
 
   useEffect(() => {
     let active = true;
@@ -732,60 +861,80 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
   };
 
   const deliverPackage = async (fileName: string, content: string, copyOnly = false) => {
-    if (copyOnly) {
-      await Clipboard.setStringAsync(content);
-      flashNotice(`بسته «${fileName}» در کلیپ‌بورد کپی شد.`);
-      return;
-    }
-    const res = await exportUtf8TextFile(fileName, content, 'text/markdown;charset=utf-8');
-    if (res.ok) {
-      flashNotice(
-        res.method === 'web-download'
-          ? `فایل «${fileName}» دانلود شد؛ آن را به هوش مصنوعی دلخواه خود بدهید.`
-          : res.method === 'android-downloads'
-            ? `فایل کامل «${fileName}» مستقیم در پوشه Downloads ذخیره شد (${res.bytesWritten ?? content.length} بایت).`
-            : res.method === 'android-saf'
-              ? `فایل کامل «${fileName}» در پوشه انتخابی اندروید ذخیره شد (${res.bytesWritten ?? content.length} بایت).`
-              : `فایل کامل «${fileName}» برای ارسال/ذخیره آماده شد.`,
-      );
-    } else {
+    try {
+      if (copyOnly) {
+        await Clipboard.setStringAsync(content);
+        flashNotice(`بسته «${fileName}» در کلیپ‌بورد کپی شد.`);
+        return;
+      }
+      const res = await exportUtf8TextFile(fileName, content, 'text/markdown;charset=utf-8');
+      if (res.ok) {
+        flashNotice(
+          res.method === 'web-download'
+            ? `فایل «${fileName}» دانلود شد؛ آن را به هوش مصنوعی دلخواه خود بدهید.`
+            : res.method === 'android-downloads'
+              ? `فایل کامل «${fileName}» مستقیم در پوشه Downloads ذخیره شد (${res.bytesWritten ?? content.length} بایت).`
+              : res.method === 'android-saf'
+                ? `فایل کامل «${fileName}» در پوشه انتخابی اندروید ذخیره شد (${res.bytesWritten ?? content.length} بایت).`
+                : `فایل کامل «${fileName}» برای ارسال/ذخیره آماده شد.`,
+        );
+      } else {
+        await Clipboard.setStringAsync(content).catch(() => undefined);
+        setErrorMsg(res.error ?? 'دانلود فایل انجام نشد؛ متن بسته در کلیپ‌بورد کپی شد.');
+      }
+    } catch (err: unknown) {
       await Clipboard.setStringAsync(content).catch(() => undefined);
-      setErrorMsg(res.error ?? 'دانلود فایل انجام نشد؛ متن بسته در کلیپ‌بورد کپی شد.');
+      setErrorMsg(
+        err instanceof Error
+          ? `خطا در خروجی فایل (${err.message}) — متن بسته در کلیپ‌بورد کپی شد.`
+          : 'خطا در خروجی فایل؛ متن بسته در کلیپ‌بورد کپی شد.',
+      );
     }
   };
 
   const handleExportDiscovery = async (copyOnly = false) => {
+    if (exportInFlightRef.current) return;
     if (!topic) {
       setErrorMsg('ابتدا عنوان یا موضوع پروژه را مشخص کنید.');
       return;
     }
-    const ytKey = await getKey();
-    const roundIndex = (session?.roundsCompleted ?? 0) + 1;
-    const reuseId = resolveReusableRequestId(session, 'discovery', roundIndex, fingerprint);
-    const pkg = buildDiscoveryRequestPackage({
-      projectId,
-      topic,
-      brief,
-      prefs,
-      roundIndex,
-      isAndroid,
-      hasYouTubeApiKey: Boolean(ytKey),
-      creatorSeedReferences,
-      previousEpisodes: crossEpisodeMemory,
-      useResearchIdentityFingerprint: true,
-      requestId: reuseId,
-    });
-    const next = ensureBaseSession({
-      workflowState: 'discovery_package_ready',
-      activeRequestId: pkg.metadata.requestId,
-      packages: appendPackageIfNew(session?.packages, pkg.metadata),
-    });
-    onSaveSession(next);
-    setActiveImportStage('discovery');
-    await deliverPackage(pkg.fileName, pkg.content, copyOnly);
+    exportInFlightRef.current = true;
+    try {
+      const ytKey = await getKey().catch(() => '');
+      const roundIndex = (session?.roundsCompleted ?? 0) + 1;
+      const reuseId = resolveReusableRequestId(session, 'discovery', roundIndex, fingerprint);
+      const pkg = buildDiscoveryRequestPackage({
+        projectId,
+        topic,
+        brief,
+        prefs,
+        roundIndex,
+        isAndroid,
+        hasYouTubeApiKey: Boolean(ytKey),
+        creatorSeedReferences,
+        previousEpisodes: crossEpisodeMemory,
+        useResearchIdentityFingerprint: true,
+        requestId: reuseId,
+      });
+      const next = ensureBaseSession({
+        workflowState: 'discovery_package_ready',
+        activeRequestId: pkg.metadata.requestId,
+        packages: appendPackageIfNew(session?.packages, pkg.metadata),
+      });
+      onSaveSession(next);
+      setActiveImportStage('discovery');
+      await deliverPackage(pkg.fileName, pkg.content, copyOnly);
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'ساخت بسته مرحله ۱ با خطا مواجه شد.',
+      );
+    } finally {
+      exportInFlightRef.current = false;
+    }
   };
 
   const handleExportCuration = async (copyOnly = false) => {
+    if (exportInFlightRef.current) return;
     if (!session?.researchSnapshot || !snapshotLink.linked) {
       setErrorMsg(
         snapshotLink.reasonFa ||
@@ -793,89 +942,108 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       );
       return;
     }
-    const roundIndex =
-      (session.imports?.filter(
-        (imp) =>
-          imp.stage === 'curation' &&
-          imp.valid &&
-          fingerprintMatches(fingerprint, imp.projectFingerprint, imp.researchFingerprint),
-      ).length ?? 0) + 1;
-    const reuseId = resolveReusableRequestId(session, 'curation', roundIndex, fingerprint);
-    const pkg = buildCurationRequestPackage({
-      projectId,
-      topic,
-      brief,
-      prefs,
-      plan: session.plan,
-      snapshot: session.researchSnapshot,
-      roundIndex,
-      parentRequestId: findLatestPackage(session, 'discovery')?.requestId,
-      negativeConstraints: session.negativeConstraints,
-      previousEpisodes: crossEpisodeMemory,
-      claimMatrix,
-      hookCommentClusters,
-      useResearchIdentityFingerprint: true,
-      requestId: reuseId,
-    });
-    const stampedMeta: ResearchPackageMetadata = {
-      ...pkg.metadata,
-      snapshotCapturedAt: session.researchSnapshot.collectedAt,
-      snapshotPlanRequestId: session.researchSnapshot.planRequestId,
-    };
-    const next = ensureBaseSession({
-      workflowState: 'curation_package_ready',
-      activeRequestId: stampedMeta.requestId,
-      packages: appendPackageIfNew(session?.packages, stampedMeta),
-    });
-    onSaveSession(next);
-    setActiveImportStage('curation');
-    await deliverPackage(pkg.fileName, pkg.content, copyOnly);
+    exportInFlightRef.current = true;
+    try {
+      const roundIndex =
+        (session.imports?.filter(
+          (imp) =>
+            imp.stage === 'curation' &&
+            imp.valid &&
+            fingerprintMatches(fingerprint, imp.projectFingerprint, imp.researchFingerprint),
+        ).length ?? 0) + 1;
+      const reuseId = resolveReusableRequestId(session, 'curation', roundIndex, fingerprint);
+      const pkg = buildCurationRequestPackage({
+        projectId,
+        topic,
+        brief,
+        prefs,
+        plan: session.plan,
+        snapshot: session.researchSnapshot,
+        roundIndex,
+        parentRequestId: findLatestPackage(session, 'discovery')?.requestId,
+        negativeConstraints: session.negativeConstraints,
+        previousEpisodes: crossEpisodeMemory,
+        claimMatrix,
+        hookCommentClusters,
+        useResearchIdentityFingerprint: true,
+        requestId: reuseId,
+      });
+      const stampedMeta: ResearchPackageMetadata = {
+        ...pkg.metadata,
+        snapshotCapturedAt: session.researchSnapshot.collectedAt,
+        snapshotPlanRequestId: session.researchSnapshot.planRequestId,
+      };
+      const next = ensureBaseSession({
+        workflowState: 'curation_package_ready',
+        activeRequestId: stampedMeta.requestId,
+        packages: appendPackageIfNew(session?.packages, stampedMeta),
+      });
+      onSaveSession(next);
+      setActiveImportStage('curation');
+      await deliverPackage(pkg.fileName, pkg.content, copyOnly);
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'ساخت بسته ممیزی مرحله ۳ با خطا مواجه شد.',
+      );
+    } finally {
+      exportInFlightRef.current = false;
+    }
   };
 
   const handleExportFollowup = async (copyOnly = false) => {
+    if (exportInFlightRef.current) return;
     if (!session || !stage4Auth.authorized) {
       setErrorMsg(stage4Auth.reasonFa || 'مرحله ۴ قفل است: ابتدا مراحل ۱ تا ۳ پژوهش را کامل کنید.');
       return;
     }
-    const localGate = evaluateLocalCompletenessGate({
-      snapshot: session.researchSnapshot,
-      session,
-      isAndroid,
-      hasYouTubeApiKey: hasYtKey,
-      quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
-      userOverride: session.completenessOverride,
-      currentFingerprint: fingerprint,
-    });
-    const gaps =
-      localGate.structuredGaps && localGate.structuredGaps.length > 0
-        ? localGate.structuredGaps
-        : localGate.gaps.length > 0
-          ? localGate.gaps
-          : ['Find newer primary scientific sources and stronger differentiated viral angles.'];
-    const roundIndex = computeNextFollowupRoundIndex(session.roundsCompleted);
-    const reuseId = resolveReusableRequestId(session, 'followup', roundIndex, fingerprint);
-    const pkg = buildFollowupRequestPackage({
-      projectId,
-      topic,
-      brief,
-      prefs,
-      session,
-      gaps,
-      negativeConstraints: session.negativeConstraints,
-      previousEpisodes: crossEpisodeMemory,
-      claimMatrix,
-      hookCommentClusters,
-      useResearchIdentityFingerprint: true,
-      requestId: reuseId,
-    });
-    const next = ensureBaseSession({
-      workflowState: 'followup_package_ready',
-      activeRequestId: pkg.metadata.requestId,
-      packages: appendPackageIfNew(session?.packages, pkg.metadata),
-    });
-    onSaveSession(next);
-    setActiveImportStage('followup');
-    await deliverPackage(pkg.fileName, pkg.content, copyOnly);
+    exportInFlightRef.current = true;
+    try {
+      const localGate = evaluateLocalCompletenessGate({
+        snapshot: session.researchSnapshot,
+        session,
+        isAndroid,
+        hasYouTubeApiKey: hasYtKey,
+        quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
+        userOverride: session.completenessOverride,
+        currentFingerprint: fingerprint,
+      });
+      const gaps =
+        localGate.structuredGaps && localGate.structuredGaps.length > 0
+          ? localGate.structuredGaps
+          : localGate.gaps.length > 0
+            ? localGate.gaps
+            : ['Find newer primary scientific sources and stronger differentiated viral angles.'];
+      const roundIndex = computeNextFollowupRoundIndex(session.roundsCompleted);
+      const reuseId = resolveReusableRequestId(session, 'followup', roundIndex, fingerprint);
+      const pkg = buildFollowupRequestPackage({
+        projectId,
+        topic,
+        brief,
+        prefs,
+        session,
+        gaps,
+        negativeConstraints: session.negativeConstraints,
+        previousEpisodes: crossEpisodeMemory,
+        claimMatrix,
+        hookCommentClusters,
+        useResearchIdentityFingerprint: true,
+        requestId: reuseId,
+      });
+      const next = ensureBaseSession({
+        workflowState: 'followup_package_ready',
+        activeRequestId: pkg.metadata.requestId,
+        packages: appendPackageIfNew(session?.packages, pkg.metadata),
+      });
+      onSaveSession(next);
+      setActiveImportStage('followup');
+      await deliverPackage(pkg.fileName, pkg.content, copyOnly);
+    } catch (err: unknown) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'ساخت بسته پیگیری با خطا مواجه شد.',
+      );
+    } finally {
+      exportInFlightRef.current = false;
+    }
   };
 
   const applyImportedText = async (
@@ -883,7 +1051,10 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     rawText: string,
     targetProjectIdOverride?: string,
   ) => {
+    if (importInFlightRef.current) return;
+    importInFlightRef.current = true;
     const targetProjectId = targetProjectIdOverride ?? projectId;
+    try {
     const isTargetCurrent = () =>
       mountedRef.current && latestProjectIdRef.current === targetProjectId;
     const targetSession =
@@ -1565,14 +1736,25 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     });
     setTargetDraft('followup', '');
     setTargetPickedFile('followup', null);
-    flashTargetNotice(
-      hasEngineUpdates
-        ? `پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب و کوئری‌های تکمیلی آماده اجرا).`
-        : `پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب جدید بدون حذف نتایج قبلی).`,
-    );
+      flashTargetNotice(
+        hasEngineUpdates
+          ? `پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب و کوئری‌های تکمیلی آماده اجرا).`
+          : `پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب جدید بدون حذف نتایج قبلی).`,
+      );
+    } catch (err: unknown) {
+      patchRuntimeFor(targetProjectId, {
+        errorMsg:
+          err instanceof Error
+            ? err.message
+            : 'پردازش و ثبت پاسخ هوش مصنوعی با خطا مواجه شد.',
+      });
+    } finally {
+      importInFlightRef.current = false;
+    }
   };
 
   const handlePickFileForStage = async (stage: ImportStage) => {
+    if (filePickInFlightRef.current) return;
     const targetProjectId = projectId;
     const isTargetCurrent = () =>
       mountedRef.current && latestProjectIdRef.current === targetProjectId;
@@ -1581,60 +1763,92 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       return;
     }
     if (stage === 'followup' && !stage4Auth.authorized) {
-      setErrorMsg(stage4Auth.reasonFa || 'مرحله ۴ قفل است: ابتدا مراحل ۱ تا ۳ را تکمیل کنید.');
+      setErrorMsg(stage4Auth.reasonFa || 'مرحله ۴ قفل است: ابتدا مراحل ۱ تا ۳ را کامل کنید.');
       return;
     }
+    filePickInFlightRef.current = true;
     patchRuntimeFor(targetProjectId, { activeImportStage: stage, errorMsg: '' });
-    const picked = await pickUtf8TextFile();
-    if (picked.cancelled) return;
-    if (picked.candidates && picked.candidates.length > 0) {
-      patchRuntimeFor(targetProjectId, {
-        safCandidates: { stage, items: picked.candidates },
-        noticeMsg: 'چند فایل پیدا شد — روی نام فایل پاسخ موردنظر بزنید.',
-      });
-      return;
-    }
-    if (!picked.ok || !picked.content) {
+    let pendingContent: string | null = null;
+    try {
+      const picked = await pickUtf8TextFile();
+      if (picked.cancelled) return;
+      if (picked.candidates && picked.candidates.length > 0) {
+        patchRuntimeFor(targetProjectId, {
+          safCandidates: { stage, items: picked.candidates },
+          noticeMsg: 'چند فایل پیدا شد — روی نام فایل پاسخ موردنظر بزنید.',
+        });
+        return;
+      }
+      if (!picked.ok || !picked.content) {
+        patchRuntimeFor(targetProjectId, {
+          safCandidates: null,
+          errorMsg: picked.error ?? 'فایل خوانده نشد. می‌توانید متن JSON را Paste کنید.',
+        });
+        return;
+      }
+      pendingContent = picked.content;
       patchRuntimeFor(targetProjectId, {
         safCandidates: null,
-        errorMsg: picked.error ?? 'فایل خوانده نشد. می‌توانید متن JSON را Paste کنید.',
+        noticeMsg: `فایل «${picked.fileName || 'response.json'}» بارگذاری شد (${picked.content.length.toLocaleString()} کاراکتر). در حال اعتبارسنجی…`,
       });
-      return;
+      const rt = usePipelineRuntime.getState();
+      rt.setImportDraft(targetProjectId, stage, picked.content);
+      rt.setLastPickedFile(targetProjectId, stage, {
+        name: picked.fileName || 'response.json',
+        bytes: picked.content.length,
+      });
+    } catch (err: unknown) {
+      patchRuntimeFor(targetProjectId, {
+        safCandidates: null,
+        errorMsg:
+          err instanceof Error
+            ? err.message
+            : 'انتخاب یا خواندن فایل با خطا مواجه شد؛ متن JSON را Paste کنید.',
+      });
+    } finally {
+      filePickInFlightRef.current = false;
     }
-    patchRuntimeFor(targetProjectId, {
-      safCandidates: null,
-      noticeMsg: `فایل «${picked.fileName || 'response.json'}» بارگذاری شد (${picked.content.length.toLocaleString()} کاراکتر). در حال اعتبارسنجی…`,
-    });
-    const rt = usePipelineRuntime.getState();
-    rt.setImportDraft(targetProjectId, stage, picked.content);
-    rt.setLastPickedFile(targetProjectId, stage, {
-      name: picked.fileName || 'response.json',
-      bytes: picked.content.length,
-    });
-    await applyImportedText(stage, picked.content, isTargetCurrent() ? undefined : targetProjectId);
+    if (pendingContent) {
+      await applyImportedText(stage, pendingContent, isTargetCurrent() ? undefined : targetProjectId);
+    }
   };
 
   const handleSelectSafCandidate = async (candidate: PickTextFileCandidate) => {
+    if (filePickInFlightRef.current) return;
     const targetProjectId = projectId;
     const targetSaf =
       usePipelineRuntime.getState().byProject[targetProjectId]?.safCandidates ?? safCandidates;
     if (!targetSaf) return;
     const targetStage = targetSaf.stage;
-    const loaded = await readAndroidSafTextFile(candidate.uri);
-    if (!loaded.ok || !loaded.content) {
-      patchRuntimeFor(targetProjectId, {
-        errorMsg: loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.',
+    filePickInFlightRef.current = true;
+    let loadedContent: string | null = null;
+    try {
+      const loaded = await readAndroidSafTextFile(candidate.uri);
+      if (!loaded.ok || !loaded.content) {
+        patchRuntimeFor(targetProjectId, {
+          errorMsg: loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.',
+        });
+        return;
+      }
+      loadedContent = loaded.content;
+      patchRuntimeFor(targetProjectId, { safCandidates: null });
+      const rt = usePipelineRuntime.getState();
+      rt.setImportDraft(targetProjectId, targetStage, loaded.content);
+      rt.setLastPickedFile(targetProjectId, targetStage, {
+        name: loaded.fileName || candidate.name,
+        bytes: loaded.content.length,
       });
-      return;
+    } catch (err: unknown) {
+      patchRuntimeFor(targetProjectId, {
+        errorMsg:
+          err instanceof Error ? err.message : 'خواندن فایل انتخاب‌شده با خطا مواجه شد.',
+      });
+    } finally {
+      filePickInFlightRef.current = false;
     }
-    patchRuntimeFor(targetProjectId, { safCandidates: null });
-    const rt = usePipelineRuntime.getState();
-    rt.setImportDraft(targetProjectId, targetStage, loaded.content);
-    rt.setLastPickedFile(targetProjectId, targetStage, {
-      name: loaded.fileName || candidate.name,
-      bytes: loaded.content.length,
-    });
-    await applyImportedText(targetStage, loaded.content, targetProjectId);
+    if (loadedContent) {
+      await applyImportedText(targetStage, loadedContent, targetProjectId);
+    }
   };
 
   const handlePasteFromClipboard = async (stageOverride?: ImportStage) => {
@@ -2142,177 +2356,173 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       </View>
 
       {/* Silent Diagnostic & AI-File Orchestrator Brain (NO Chat / NO Autonomous Queries) */}
-      {(() => {
-        const epistemic = evaluateEpistemicHealth(session);
-        const smartRec = brainAssessment.recommendedSettings;
-        const warningCount =
-          brainAssessment.diagnosticsFa.slice(0, 3).length +
-          epistemic.issuesFa.slice(0, 2).length +
-          crossEpisodeMemory.overlapWarningsFa.slice(0, 2).length;
-        const detailsCount =
-          warningCount +
-          brainAssessment.insightsFa.slice(0, 4).length +
-          (claimMatrix.totalClaims > 0 ? 1 : 0) +
-          (hookCommentClusters.analyzedVideosCount > 0 ? 1 : 0) +
-          ((session?.negativeConstraints?.length ?? 0) > 0 ? 1 : 0) +
-          ((lastImportDiff ?? session?.lastImportDiff) ? 1 : 0);
-        const showDetails = brainDetailsOpen || brainAssessment.topicDriftDetected;
-        const barColor = brainAssessment.topicDriftDetected
-          ? palette.amber
-          : brainAssessment.readinessScore >= 80
-            ? palette.live
-            : palette.accent;
-        return (
+      <View
+        style={[
+          styles.brainBox,
+          brainAssessment.topicDriftDetected && {
+            borderColor: palette.amberBorder,
+            backgroundColor: palette.amberSoft,
+          },
+        ]}
+      >
+        <View style={styles.headerRow}>
+          <View style={styles.titleGroup}>
+            <Brain
+              size={14}
+              color={brainAssessment.topicDriftDetected ? palette.amber : palette.accent}
+              strokeWidth={2}
+            />
+            <Text style={[styles.brainTitle, styles.faRtl]}>
+              مغز داخلی · آمادگی {brainAssessment.readinessScore}٪ ({brainAssessment.readinessLabelFa}
+              )
+            </Text>
+          </View>
+        </View>
+        <View style={styles.brainProgressTrack}>
           <View
             style={[
-              styles.brainBox,
-              brainAssessment.topicDriftDetected && {
-                borderColor: palette.amberBorder,
-                backgroundColor: palette.amberSoft,
+              styles.brainProgressFill,
+              {
+                width: `${Math.max(0, Math.min(100, brainAssessment.readinessScore))}%`,
+                backgroundColor: brainAssessment.topicDriftDetected
+                  ? palette.amber
+                  : brainAssessment.readinessScore >= 80
+                    ? palette.live
+                    : palette.accent,
               },
             ]}
-          >
-            <View style={styles.headerRow}>
-              <View style={styles.titleGroup}>
-                <Brain
-                  size={14}
-                  color={brainAssessment.topicDriftDetected ? palette.amber : palette.accent}
-                  strokeWidth={2}
-                />
-                <Text style={[styles.brainTitle, styles.faRtl]}>
-                  مغز داخلی · آمادگی {brainAssessment.readinessScore}٪ (
-                  {brainAssessment.readinessLabelFa})
-                </Text>
-              </View>
-            </View>
-            <View style={styles.brainProgressTrack}>
-              <View
-                style={[
-                  styles.brainProgressFill,
-                  {
-                    width: `${Math.max(0, Math.min(100, brainAssessment.readinessScore))}%`,
-                    backgroundColor: barColor,
-                  },
-                ]}
-              />
-            </View>
-            <Text style={[styles.brainActionLine, styles.faRtl]} numberOfLines={3}>
-              {displayFaText(
-                `گام بعدی: ${brainAssessment.nextAction.labelFa} — ${brainAssessment.nextAction.detailFa}`,
-              )}
-            </Text>
-            <Text style={[styles.brainSubLine, styles.faRtl]} numberOfLines={2}>
-              {displayFaText(
-                brainAssessment.topicDriftDetected && brainAssessment.topicDriftDetailFa
-                  ? brainAssessment.topicDriftDetailFa
-                  : brainAssessment.disambiguation.isAmbiguous &&
-                      brainAssessment.disambiguation.disambiguationHintFa
-                    ? `${brainAssessment.channelIdentity.pillarLabelFa} · ${brainAssessment.disambiguation.disambiguationHintFa}`
-                    : brainAssessment.channelIdentity.crossTabSynthesisFa,
-              )}
-            </Text>
+          />
+        </View>
+        <Text style={[styles.brainActionLine, styles.faRtl]} numberOfLines={3}>
+          {displayFaText(
+            `گام بعدی: ${brainAssessment.nextAction.labelFa} — ${brainAssessment.nextAction.detailFa}`,
+          )}
+        </Text>
+        <Text style={[styles.brainSubLine, styles.faRtl]} numberOfLines={2}>
+          {displayFaText(
+            brainAssessment.topicDriftDetected && brainAssessment.topicDriftDetailFa
+              ? brainAssessment.topicDriftDetailFa
+              : brainAssessment.disambiguation.isAmbiguous &&
+                  brainAssessment.disambiguation.disambiguationHintFa
+                ? `${brainAssessment.channelIdentity.pillarLabelFa} · ${brainAssessment.disambiguation.disambiguationHintFa}`
+                : brainAssessment.channelIdentity.crossTabSynthesisFa,
+          )}
+        </Text>
 
-            {onApplySmartSettings && smartRec.diffCount > 0 && (
-              <View style={styles.brainSmartRow}>
-                <Text style={[styles.brainSmartHint, styles.faRtl]} numberOfLines={1}>
-                  {displayFaText(smartRec.summaryFa)}
-                </Text>
-                <FastPressable
-                  accessibilityRole="button"
-                  onPress={() => {
-                    onApplySmartSettings(smartRec.applyPatch);
-                    flashNotice('تنظیمات استودیو با تحلیل مغز داخلی همگام‌سازی شد.');
-                  }}
-                  style={styles.miniChip}
-                >
-                  <Text style={[styles.miniChipText, styles.faRtl, { color: palette.accent }]}>
-                    {displayFaText(`اعمال تنظیمات هوشمند (${smartRec.diffCount})`)}
-                  </Text>
-                </FastPressable>
-              </View>
-            )}
-
+        {onApplySmartSettings && brainAssessment.recommendedSettings.diffCount > 0 && (
+          <View style={styles.brainSmartRow}>
+            <Text style={[styles.brainSmartHint, styles.faRtl]} numberOfLines={1}>
+              {displayFaText(brainAssessment.recommendedSettings.summaryFa)}
+            </Text>
             <FastPressable
               accessibilityRole="button"
-              accessibilityState={{ expanded: showDetails }}
-              onPress={() => setBrainDetailsOpen((prev) => !prev)}
-              style={styles.brainDetailsToggle}
+              onPress={() => {
+                onApplySmartSettings(brainAssessment.recommendedSettings.applyPatch);
+                flashNotice('تنظیمات استودیو با تحلیل مغز داخلی همگام‌سازی شد.');
+              }}
+              style={styles.miniChip}
             >
-              <Text style={[styles.brainToggleLabel, styles.faRtl]}>
+              <Text style={[styles.miniChipText, styles.faRtl, { color: palette.accent }]}>
                 {displayFaText(
-                  showDetails
-                    ? 'بستن جزئیات و پیام‌های مغز داخلی'
-                    : `جزئیات و پیام‌های مغز داخلی (${detailsCount})${warningCount > 0 ? ` · ${warningCount} هشدار` : ''}`,
+                  `اعمال تنظیمات هوشمند (${brainAssessment.recommendedSettings.diffCount})`,
                 )}
               </Text>
-              {showDetails ? (
-                <ChevronUp size={13.5} color={palette.secondary} strokeWidth={2} />
-              ) : (
-                <ChevronDown size={13.5} color={palette.secondary} strokeWidth={2} />
-              )}
             </FastPressable>
+          </View>
+        )}
 
-            {showDetails && (
-              <Animated.View entering={FadeIn.duration(160)} style={styles.brainDetailsBody}>
-                <Text style={[styles.brainInsightLine, styles.faRtl]}>
-                  {displayFaText(
-                    'فقط با کوئری‌ها و فایل‌های تأییدشده هوش مصنوعی خارجی اجرا می‌شود (بدون کوئری آفلاین یا خودسرانه).',
-                  )}
-                </Text>
-                <Text style={[styles.brainInsightLine, styles.faRtl]}>
-                  {displayFaText(
-                    `• تحلیل مرحله: ${brainAssessment.channelIdentity.stageVerdictFa}`,
-                  )}
-                </Text>
-                {brainAssessment.diagnosticsFa.slice(0, 3).map((diag) => (
-                  <Text key={diag} style={[styles.warnLine, styles.faRtl]}>
-                    {displayFaText(`• ${diag}`)}
-                  </Text>
-                ))}
-                {brainAssessment.insightsFa.slice(0, 4).map((ins) => (
-                  <Text key={ins} style={[styles.brainInsightLine, styles.faRtl]}>
-                    {displayFaText(`• ${ins}`)}
-                  </Text>
-                ))}
-                {epistemic.issuesFa.slice(0, 2).map((iss) => (
-                  <Text key={iss} style={[styles.warnLine, styles.faRtl]}>
-                    {displayFaText(`• ${iss}`)}
-                  </Text>
-                ))}
-                {claimMatrix.totalClaims > 0 && (
-                  <Text style={[styles.brainInsightLine, styles.faRtl]}>
-                    {displayFaText(`• ${claimMatrix.summaryFa}`)}
-                  </Text>
+        <FastPressable
+          accessibilityRole="button"
+          accessibilityState={{
+            expanded: brainDetailsOpen || brainAssessment.topicDriftDetected,
+          }}
+          onPress={() => setBrainDetailsOpen((prev) => !prev)}
+          style={styles.brainDetailsToggle}
+        >
+          <Text style={[styles.brainToggleLabel, styles.faRtl]}>
+            {displayFaText(
+              brainDetailsOpen || brainAssessment.topicDriftDetected
+                ? 'بستن جزئیات و پیام‌های مغز داخلی'
+                : (() => {
+                    const warningCount =
+                      brainAssessment.diagnosticsFa.slice(0, 3).length +
+                      epistemicHealth.issuesFa.slice(0, 2).length +
+                      crossEpisodeMemory.overlapWarningsFa.slice(0, 2).length;
+                    const detailsCount =
+                      warningCount +
+                      brainAssessment.insightsFa.slice(0, 4).length +
+                      (claimMatrix.totalClaims > 0 ? 1 : 0) +
+                      (hookCommentClusters.analyzedVideosCount > 0 ? 1 : 0) +
+                      ((session?.negativeConstraints?.length ?? 0) > 0 ? 1 : 0) +
+                      ((lastImportDiff ?? session?.lastImportDiff) ? 1 : 0);
+                    return `جزئیات و پیام‌های مغز داخلی (${detailsCount})${warningCount > 0 ? ` · ${warningCount} هشدار` : ''}`;
+                  })(),
+            )}
+          </Text>
+          {brainDetailsOpen || brainAssessment.topicDriftDetected ? (
+            <ChevronUp size={13.5} color={palette.secondary} strokeWidth={2} />
+          ) : (
+            <ChevronDown size={13.5} color={palette.secondary} strokeWidth={2} />
+          )}
+        </FastPressable>
+
+        {(brainDetailsOpen || brainAssessment.topicDriftDetected) && (
+          <View style={styles.brainDetailsBody}>
+            <Text style={[styles.brainInsightLine, styles.faRtl]}>
+              {displayFaText(
+                'فقط با کوئری‌ها و فایل‌های تأییدشده هوش مصنوعی خارجی اجرا می‌شود (بدون کوئری آفلاین یا خودسرانه).',
+              )}
+            </Text>
+            <Text style={[styles.brainInsightLine, styles.faRtl]}>
+              {displayFaText(`• تحلیل مرحله: ${brainAssessment.channelIdentity.stageVerdictFa}`)}
+            </Text>
+            {brainAssessment.diagnosticsFa.slice(0, 3).map((diag) => (
+              <Text key={diag} style={[styles.warnLine, styles.faRtl]}>
+                {displayFaText(`• ${diag}`)}
+              </Text>
+            ))}
+            {brainAssessment.insightsFa.slice(0, 4).map((ins) => (
+              <Text key={ins} style={[styles.brainInsightLine, styles.faRtl]}>
+                {displayFaText(`• ${ins}`)}
+              </Text>
+            ))}
+            {epistemicHealth.issuesFa.slice(0, 2).map((iss) => (
+              <Text key={iss} style={[styles.warnLine, styles.faRtl]}>
+                {displayFaText(`• ${iss}`)}
+              </Text>
+            ))}
+            {claimMatrix.totalClaims > 0 && (
+              <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                {displayFaText(`• ${claimMatrix.summaryFa}`)}
+              </Text>
+            )}
+            {hookCommentClusters.analyzedVideosCount > 0 && (
+              <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                {displayFaText(`• ${hookCommentClusters.summaryFa}`)}
+              </Text>
+            )}
+            {(session?.negativeConstraints?.length ?? 0) > 0 && (
+              <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                {displayFaText(
+                  `• محدودیت‌های منفی ثبت‌شده برای دور بعد: ${session?.negativeConstraints?.length ?? 0} مورد`,
                 )}
-                {hookCommentClusters.analyzedVideosCount > 0 && (
-                  <Text style={[styles.brainInsightLine, styles.faRtl]}>
-                    {displayFaText(`• ${hookCommentClusters.summaryFa}`)}
-                  </Text>
+              </Text>
+            )}
+            {crossEpisodeMemory.overlapWarningsFa.slice(0, 2).map((warn) => (
+              <Text key={warn} style={[styles.warnLine, styles.faRtl]}>
+                {displayFaText(`• ${warn}`)}
+              </Text>
+            ))}
+            {(lastImportDiff ?? session?.lastImportDiff) && (
+              <Text style={[styles.brainInsightLine, styles.faRtl]}>
+                {displayFaText(
+                  `• آخرین Import: ${(lastImportDiff ?? session?.lastImportDiff)?.summaryFa ?? ''}`,
                 )}
-                {(session?.negativeConstraints?.length ?? 0) > 0 && (
-                  <Text style={[styles.brainInsightLine, styles.faRtl]}>
-                    {displayFaText(
-                      `• محدودیت‌های منفی ثبت‌شده برای دور بعد: ${session?.negativeConstraints?.length ?? 0} مورد`,
-                    )}
-                  </Text>
-                )}
-                {crossEpisodeMemory.overlapWarningsFa.slice(0, 2).map((warn) => (
-                  <Text key={warn} style={[styles.warnLine, styles.faRtl]}>
-                    {displayFaText(`• ${warn}`)}
-                  </Text>
-                ))}
-                {(lastImportDiff ?? session?.lastImportDiff) && (
-                  <Text style={[styles.brainInsightLine, styles.faRtl]}>
-                    {displayFaText(
-                      `• آخرین Import: ${(lastImportDiff ?? session?.lastImportDiff)?.summaryFa ?? ''}`,
-                    )}
-                  </Text>
-                )}
-              </Animated.View>
+              </Text>
             )}
           </View>
-        );
-      })()}
+        )}
+      </View>
 
       {/* 4-Step Visual Stepper Rail */}
       {!showAllSteps && (
@@ -2395,7 +2605,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
 
       {/* Stage 1: Discovery Package & AI Query Plan */}
       {(showAllSteps || activeStep === 1) && (
-        <Animated.View key="stage-1" entering={FadeIn.duration(170)} style={styles.stepSection}>
+        <View key="stage-1" style={styles.stepSection}>
           <View style={styles.headerRow}>
             <Text style={[styles.stepTitle, styles.faRtl]}>
               مرحله ۱ — دریافت پلان جست‌وجو از هوش مصنوعی
@@ -2455,12 +2665,12 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
             </View>
           </View>
           {renderInlineImportDrawer('discovery')}
-        </Animated.View>
+        </View>
       )}
 
       {/* Stage 2: Editable Plan + Run 4 Engines */}
       {(showAllSteps || activeStep === 2) && (
-        <Animated.View key="stage-2" entering={FadeIn.duration(170)} style={styles.stepSection}>
+        <View key="stage-2" style={styles.stepSection}>
           <View style={styles.stage2HeaderRow}>
             <Text style={[styles.stepTitle, styles.stepTitleFlex, styles.faRtl]}>
               مرحله ۲ — اجرای چهار موتور داخلی روی دستگاه
@@ -2648,12 +2858,12 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
               )}
             </>
           )}
-        </Animated.View>
+        </View>
       )}
 
       {/* Stage 3: Stage B Evidence Curation & Web Research */}
       {(showAllSteps || activeStep === 3) && (
-        <Animated.View key="stage-3" entering={FadeIn.duration(170)} style={styles.stepSection}>
+        <View key="stage-3" style={styles.stepSection}>
           <Text style={[styles.stepTitle, styles.faRtl]}>
             مرحله ۳ — ممیزی داده‌ها و تحقیق وب علمی
           </Text>
@@ -2774,12 +2984,12 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
               {renderInlineImportDrawer('curation')}
             </>
           )}
-        </Animated.View>
+        </View>
       )}
 
       {/* Stage 4: Completeness Gate, Follow-up & Audit Report (Strictly Locked until Steps 1–3 Complete) */}
       {(showAllSteps || activeStep === 4) && (
-        <Animated.View key="stage-4" entering={FadeIn.duration(170)} style={styles.stepSection}>
+        <View key="stage-4" style={styles.stepSection}>
           <Text style={[styles.stepTitle, styles.faRtl]}>مرحله ۴ — دروازه تکمیل و گزارش ممیزی</Text>
           {!stage4Auth.authorized ? (
             <View style={styles.lockedStageBox}>
@@ -2988,7 +3198,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
               پس از تکمیل مراحل ۱ تا ۳، وضعیت کفایت داده‌ها و گزارش منابع وب اینجا نمایش داده می‌شود.
             </Text>
           )}
-        </Animated.View>
+        </View>
       )}
 
       {!activeImportStage && !!noticeMsg && (

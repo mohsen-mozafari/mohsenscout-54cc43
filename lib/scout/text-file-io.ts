@@ -133,25 +133,33 @@ export async function exportUtf8TextFile(
   if (Platform.OS === 'android') {
     const cleanMime = normalizeSafMimeType(safeName, mimeType);
     // 1. Direct MediaStore.Downloads save (Android 10+, zero permission, zero folder picker)
-    const directRes = await saveAndroidTextToDownloads(safeName, content, cleanMime);
-    if (directRes.ok) {
-      return {
-        ok: true,
-        method: 'android-downloads',
-        uri: directRes.uri,
-        bytesWritten: directRes.bytesWritten ?? bytesWritten,
-      };
+    try {
+      const directRes = await saveAndroidTextToDownloads(safeName, content, cleanMime);
+      if (directRes.ok) {
+        return {
+          ok: true,
+          method: 'android-downloads',
+          uri: directRes.uri,
+          bytesWritten: directRes.bytesWritten ?? bytesWritten,
+        };
+      }
+    } catch {
+      // Fall through to FileProvider share sheet or SAF
     }
 
     // 2. Native FileProvider EXTRA_STREAM share sheet (zero 16KB limit, zero folder picker)
-    const streamRes = await shareAndroidTextFile(safeName, content, cleanMime);
-    if (streamRes.ok) {
-      return {
-        ok: true,
-        method: 'native-share',
-        uri: streamRes.uri,
-        bytesWritten: streamRes.bytesWritten ?? bytesWritten,
-      };
+    try {
+      const streamRes = await shareAndroidTextFile(safeName, content, cleanMime);
+      if (streamRes.ok) {
+        return {
+          ok: true,
+          method: 'native-share',
+          uri: streamRes.uri,
+          bytesWritten: streamRes.bytesWritten ?? bytesWritten,
+        };
+      }
+    } catch {
+      // Fall through to SAF / Share fallback
     }
 
     // 3. Legacy SAF fallback (only reached on older APK binaries before native rebuild)
@@ -335,7 +343,15 @@ export async function pickUtf8TextFile(): Promise<PickTextFileResult> {
   if (Platform.OS === 'android') {
     // 1. Native single-file system picker (ACTION_OPEN_DOCUMENT / ACTION_GET_CONTENT).
     // Lets the user tap a single .json / .txt / .md file directly in Downloads or any folder.
-    const nativePick = await pickAndroidTextFile();
+    let nativePick: Awaited<ReturnType<typeof pickAndroidTextFile>> = {
+      ok: false,
+      unsupported: true,
+    };
+    try {
+      nativePick = await pickAndroidTextFile();
+    } catch {
+      nativePick = { ok: false, unsupported: true };
+    }
     if (!nativePick.unsupported) {
       if (nativePick.cancelled) {
         return { ok: false, cancelled: true };
