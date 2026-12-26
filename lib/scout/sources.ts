@@ -62,8 +62,8 @@ export const sources: Record<Desk, Source[]> = {
     {
       name: 'ESA',
       site: 'https://www.esa.int/',
-      feed: 'https://www.esa.int/rssfeed/Our_Activities',
-      fallbackFeeds: ['https://www.esa.int/rssfeed/TopNews'],
+      feed: 'https://www.esa.int/rssfeed/TopNews',
+      fallbackFeeds: ['https://www.esa.int/rssfeed/Our_Activities'],
       official: true,
     },
     {

@@ -121,15 +121,21 @@ async function checkUrlOnce(url, profile = 'reader') {
 }
 
 async function checkUrl(url) {
-  let result = await checkUrlOnce(url, 'reader');
+  let profile = 'reader';
+  let result = await checkUrlOnce(url, profile);
   if (result.ok) return result;
-  if (result.status === 403 || result.status === 406) {
-    result = await checkUrlOnce(url, 'browser');
+  if (
+    result.status === 403 ||
+    result.status === 406 ||
+    (typeof result.status === 'string' && result.status.includes('empty/non-feed'))
+  ) {
+    profile = 'browser';
+    result = await checkUrlOnce(url, profile);
     if (result.ok) return result;
   }
   if (!isTransientStatus(result.status)) return result;
   await new Promise((resolve) => setTimeout(resolve, 1500));
-  return checkUrlOnce(url, result.status === 403 || result.status === 406 ? 'browser' : 'reader');
+  return checkUrlOnce(url, profile);
 }
 
 async function checkSource(desk, source) {
