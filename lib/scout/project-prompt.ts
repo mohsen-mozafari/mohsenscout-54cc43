@@ -2482,6 +2482,15 @@ function formatEnrichedDataPacket(params: {
   return lines.join('\n');
 }
 
+function cleanEnLine(raw?: string, maxLen = 260): string {
+  const cleaned = (raw ?? '')
+    .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned || !/[A-Za-z]{2,}/.test(cleaned)) return '';
+  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen).trim()}...` : cleaned;
+}
+
 function buildRoleSection(
   mode: ProjectPromptMode,
   tone: ProjectPromptTone,
@@ -2500,6 +2509,12 @@ function buildRoleSection(
   },
   episodeBriefFallback?: {
     unfairAdvantageAngle?: string;
+    recommendedHooks?: readonly string[];
+    commonMisconceptions?: readonly string[];
+  },
+  episodeAnchor?: {
+    brief?: string;
+    hasResearchSession?: boolean;
   },
 ): string {
   const toneCfg = getToneConfig(tone);
@@ -2531,10 +2546,47 @@ function buildRoleSection(
               ? `MISSION: Audit every data gap in project "${projectName}", verify the core science against primary sources (NASA, ESA, STScI, EHT, arXiv, Nature, ApJ, NASA ADS), separate settled facts from estimates/unresolved mysteries, and deliver a rock-solid pre-recording blueprint for a viral English YouTube video.`
               : `MISSION: Turn project "${projectName}" into an extraordinary, viral-caliber, 100% factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) that feels unmistakably written by a top human creator — engineered for maximum CTR, watch time, shares, and full YouTube monetization safety.`;
 
+  const formatLabelEn =
+    workflow === 'phase1'
+      ? 'Long-Form Packaging Picker (Step 1 of 2)'
+      : workflow === 'phase2'
+        ? 'Long-Form Documentary Script (Step 2 of 2)'
+        : mode === 'short'
+          ? 'YouTube Short'
+          : mode === 'long'
+            ? 'Long-Form Documentary'
+            : mode === 'titles'
+              ? 'Viral Packaging & Titles'
+              : 'Research & Fact-Check Audit';
+  const anchorLines: string[] = [
+    `**EPISODE ANCHOR (READ FIRST — ALL RULES BELOW SERVE THIS STORY):**`,
+    `- **Topic:** ${projectName}`,
+    `- **Format & Target:** ${formatLabelEn} (${targetMeta.targetWords})`,
+  ];
+  const anchorBrief = cleanEnLine(episodeAnchor?.brief, 280);
+  if (anchorBrief) anchorLines.push(`- **Creator Brief:** ${anchorBrief}`);
+  const anchorAngle =
+    cleanEnLine(selectedAngle, 180) ||
+    cleanEnLine(episodeBriefFallback?.unfairAdvantageAngle, 220);
+  if (anchorAngle) anchorLines.push(`- **Winning Angle to Beat Competitors:** ${anchorAngle}`);
+  const anchorHook =
+    cleanEnLine(phase2Handoff?.openingHook, 200) ||
+    cleanEnLine(episodeBriefFallback?.recommendedHooks?.[0], 200);
+  if (anchorHook) anchorLines.push(`- **Seed Opening Hook:** ${anchorHook}`);
+  const anchorMyth = cleanEnLine(episodeBriefFallback?.commonMisconceptions?.[0], 180);
+  if (anchorMyth) anchorLines.push(`- **Key Misconception to Flip:** ${anchorMyth}`);
+  if (episodeAnchor?.hasResearchSession) {
+    anchorLines.push(
+      '- **Research Attached:** Full 4-engine snapshot, claims, URLs & competitor hooks are in **Section 6** — mine them for concrete surprises, numbers, and audience objections.',
+    );
+  }
+
   const lines = [
     '# 1. ROLE, MISSION & CREATOR VOICE',
     roleHeadline,
     missionLine,
+    '',
+    ...anchorLines,
     '',
     `**Selected Voice / Tone — ${toneCfg.id.toUpperCase()} (${toneCfg.enLabel}):**`,
     toneCfg.voiceProfile,
@@ -2672,44 +2724,41 @@ function buildHumanEnglishAndViralRules(
   const sharedThresholds = buildSharedExactConstraintsText();
   const lines = [
     '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
-    '- **100% Native Spoken English & ZERO Image Embeds:** English only (zero Persian, zero `![...](...)` embeds). Read like a sharp human science creator, NOT an AI summary — natural contractions, concrete imagery, earned dry wit (never in tragic beats), zero fake excitement.',
-    '- **BANNED AI vocabulary & clichés:** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "echoes through time", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "seamlessly", "intricately", "ultimately", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "it\'s not just X — it\'s Y", "not only X, but also Y", "here\'s the kicker", "think about that for a second", "it begs the question", "in a world where", "at its core", "quietly", "silently", "what if I told you", "brace yourself", "This changes everything", "But that\'s not all", "The truth is more shocking than you think", "The universe has a secret", "But the biggest mystery is still ahead", "so what does this actually mean"*. (*Swaps:* → *"that number needs one important footnote"* / name the observation / *"that is where the next mystery begins."*)',
-    '- **No Bow-Tie Paragraph Closers & No Stock Analogies:** Do not end >45% of paragraphs with neat wrap-ups — pull forward with an exception or puzzle. Skip *"marble/soccer ball/grain of sand"* analogies and triple-adjective stacks.',
-    '- **No False Agency & No Inflated `-ing` Tails:** Name the team/telescope/mechanism (never *"the data refuses"*). End on the fact — no *", highlighting..."*, *", underscoring..."*, or tailing negations (*"no guesswork required"*).',
-    '- **2025/2026 Anti-AI-Detection (`WP:AISIGNS` & Stylometry — Monetization-Critical):** No synonym-swap fallacy (raise real perplexity via human reasoning order & specific verbs). **Radical Burstiness:** pair sharp 3–6 word beats beside 24–36 word lines; vary paragraph sizes. **Ban Frontier LLM / Reasoning-Model Fingerprints:** ZERO **negative parallelisms** (*"not just X, but Y"*, *"it’s not about X, it’s about Y"*), **"Stack of No’s"** (*"No X. No Y. No Z."*), **Rule of Three**, puffery (*"stands as a testament"*, *"pivotal role"*, *"enduring legacy"*, *"what starts as X quickly evolves into Y"*), trailer aphorisms, or RLHF both-sides bow-ties. Run live web check on `WP:AISIGNS` & YouTube **Inauthentic Content** when browsing is on (original angle that fails the "noun-swap test").',
-    '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop:** Max **2 em-dashes (`—`) per ~500 words** (no sterile flat punctuation either). Vary sentence starters across paragraphs. Ban *"Let that sink in"*, *"And that changes everything"*, and absolutes (*"100% certain"*, *"definitely aliens"*, *"every scientist agrees"*).',
-    '- **No Staging, Hollow Pivots, or Vague Attributions:** No strawmen (*"I\'m not saying X, but..."*) or *"experts agree"* — name the mission, survey, or paper.',
-    '- **AI VOICEOVER (TTS) NARRATION READINESS — ZERO UNSPEAKABLE SYMBOLS (CRITICAL):**',
+    '- **TRUTH-BACKED DRAMA — NEVER TIMID PROSE (VIRALITY RULE):** Scientific honesty governs *what you claim*, NOT *how vividly you write*. Do NOT sound like a cautious textbook hedging every clause. Put the viewer inside a concrete physical scene, real mission moment, stark scale contrast, or sharp number BEFORE explaining the physics — keep uncertainty honest on the claim while keeping the storytelling urgent, vivid, and impossible to scroll past.',
+    '- **100% Native Spoken English & ZERO Image Embeds:** English only (zero Persian, zero `![...](...)` embeds). Natural contractions, specific verbs, concrete imagery, earned dry wit (never in tragic beats), zero fake excitement.',
+    '- **Cold-Open Calibration (Write Like GOOD, Never Like WEAK):**',
+    '  - *WEAK (AI-textbook / dead retention):* "For decades, scientists have studied Venus, a planet with extreme conditions. In this video, we will delve into why missions struggle there."',
+    '  - *GOOD (vivid, factual, instant curiosity gap):* "A titanium hull dropped through clouds of sulfuric acid in 1982. It took color photos from the surface, then had roughly two hours before the sky itself crushed and cooked it dead. The surprise is what actually gave out first."',
+    '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** Cut *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "here\'s the kicker", "think about that for a second", "in a world where", "what if I told you", "brace yourself", "Let that sink in", "And that changes everything"* (*swap* → *"that number needs one important footnote"* / *"that is where the next mystery begins."*), **negative parallelisms** (*"it\'s not just X — it\'s Y"*), **"Stack of No\'s"**, **Rule-of-Three** stacks, and puffery (*"pivotal role", "enduring legacy"*).',
+    '- **No Bow-Tie Paragraph Closers, No False Agency & No Inflated `-ing` Tails:** Do not wrap >45% of paragraphs with neat summaries — pull forward with a puzzle. Name the team/telescope/mechanism (never *"the data refuses"*); end on the fact (no *", highlighting..."*). Skip stock *"marble/grain of sand"* analogies.',
+    '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop / No Staging, Hollow Pivots, or Vague Attributions:** Mix punchy 3–6 word beats beside 24–36 word sentences; max **2 em-dashes (`—`) per ~500 words**; vary sentence starters; name the mission/paper (never *"experts agree"*); zero absolutes (*"100% certain", "definitely aliens"*).',
     includeCosyVoicePlan
-      ? '  - Target: **CosyVoice 3 (`Speaker: Mohsen`, `Mode: Instruct`)** — breath-group chunks (avoid F0 monotone drift), avoid `/s/`-`/sh/`-`/z/` tongue-twisters, phonetic clarity for OOV acronyms (`JWST`, `K2-18b`, `TRAPPIST-1`).'
-      : '  - Target: AI voiceover (TTS) — avoid monotone long blocks and sibilant tongue-twisters.',
-    '  - 100% speakable plain text (`"~"` → `"roughly"`, `"10^9"` → `"a billion"`, `"km/s"` → `"kilometers per second"`, `"%"` → `"percent"`, `"vs."` → `"versus"`). No `**bold**`, `#`, bullets, URLs, `"um"`/`"uh"`, or `(...)` in spoken text.',
+      ? '- **AI VOICEOVER (TTS) NARRATION READINESS:** Follow **Master Reference 2** verbatim (CosyVoice 3 `Speaker: Mohsen`, breath-group chunks, no `/s/`-`/sh/`-`/z/` tongue-twisters, spell out symbols/units/acronyms phonetically, zero `[PAUSE]`, `**`, `#`, bullets, URLs, `"um"`/`"uh"`, or `(...)`).'
+      : '- **AI VOICEOVER (TTS) NARRATION READINESS:** 100% speakable plain text — avoid monotone blocks, tongue-twisters, raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`), `**`, `#`, bullets, URLs, `"um"`/`"uh"`, or `(...)`.',
     sharedThresholds,
-    '- **Mandatory 2-Pass Internal Rewrite + 50-Point Rubric:** *Pass A:* curiosity & clarity. *Pass B:* cut every 2025/2026 AI fingerprint + score 1–10 on **Directness, Burstiness/Rhythm, Trust, Authenticity, TTS Speakability**. If **below 40/50** (aim **45+/50**) or any structural fingerprint remains, rewrite before Red Team. Output ONLY Pass B.',
+    '- **Mandatory 2-Pass Internal Rewrite + 50-Point Rubric:** *Pass A:* curiosity & vivid scene-first momentum. *Pass B:* strip every AI fingerprint + score 1–10 on **Directness, Burstiness/Rhythm, Trust, Authenticity, TTS Speakability**. If **below 40/50** (target **45+/50**), rewrite before Red Team. Output ONLY Pass B.',
   ];
 
   if (mode === 'long' || mode === 'short') {
     lines.push(
-      '- **Retention Architecture (Pair With Track 3 Live Search):**',
+      '- **Retention & Viral Escalation Engine (`BUT / THEREFORE`, NEVER `AND THEN`):**',
+      '  - Never chain facts as a flat Wikipedia timeline ("first X happened, and then Y happened"). Connect every beat with **conflict (`BUT`)** or **consequence (`THEREFORE`)**, placing one tangible sensory/human stake or surprising visual scale shift inside each act/beat.',
       mode === 'short'
-        ? '  - **0–3s Hook:** Immediate pattern interrupt & true surprising observation. NO greeting. **Loop Ending:** flow final clause seamlessly back into line 1.'
-        : '  - **0–5s Hook:** Immediate cold-open curiosity gap confirming the Title/Thumbnail promise (NO "Hey guys"). **Stakes & Re-Hooks Every 60–90s** + at least 1 genuine midpoint perspective flip + satisfying earned ending.',
+        ? '  - **0–2s Scroll-Stop Hook:** Open mid-action or on a stark counterintuitive visual fact (zero greeting). **Micro-rehook every 8–12s.** **Seamless Loop Ending:** final clause snaps grammatically back into line 1 so viewers rewatch past 100% (NO "like & subscribe" CTA).'
+        : '  - **0–5s Hook + 0–15s Value Proof:** Confirm the Title/Thumbnail promise immediately with zero throat-clearing, then drop ONE concrete verified observation or contrast by second 15. **Micro-rehook every 45–75s**, **1 genuine midpoint reversal** that reframes Act 1, and **baton passing** between acts (close each section on the puzzle/exception that drags viewers forward). **Earned Payoff + Watch-Next Binge Bridge CTA:** pay off the central promise cleanly first, then close with ONE natural 1-line next-mystery handoff (zero begging *"smash like and subscribe"*).',
       '- **Positive Viral Engineering & Retention Blueprint:**',
       ...(mode === 'short'
         ? [
-            '  - **Short Beat Map (Word Budgets):** `30-45s` = **75–115 words** (0–3s Hook: 12–18w → Escalation: 30–48w → Twist/Proof: 22–32w → Seamless Loop Ending: 10–16w) | `45-60s` = **115–155 words** (0–3s Hook: 14–20w → Setup/Evidence: 45–60w → Re-Hook + Twist: 38–50w → Seamless Loop Ending: 16–24w).',
-            '  - **Value-Proof & Baton Passing:** Deliver the first visual/factual proof inside the opening 3 seconds; every sentence hands tension directly to the next.',
-            "  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Pair every spoken beat with one clean 2D motion/diagram cue labeled `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` inside Director/Visual Cue columns ONLY (NEVER inside spoken narration text or `Text to synthesize:`).",
+            '  - **Short Beat Map:** `30-45s` = **75–115 words** (0–3s Hook: 12–18w → Escalation: 30–48w → Twist/Proof: 22–32w → Seamless Loop: 10–16w) | `45-60s` = **115–155 words** (0–3s Hook: 14–20w → Evidence: 45–60w → Re-Hook + Twist: 38–50w → Seamless Loop: 16–24w).',
+            "  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Tag visual cues `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` inside Director/Visual Cue columns ONLY (NEVER inside spoken narration text or `Text to synthesize:`).",
           ]
         : [
-            '  - **Act Beat Map (Word Budgets):** `8-10m` = **1,200–1,550 words** (Act 1 Hook/Promise: 120–160w → Act 2 Baseline Evidence: 320–420w → Act 3 Escalation/Conflict: 360–460w → Act 4 Midpoint Flip/Payoff: 260–340w → Act 5 Resolution/Next Mystery: 140–170w) | `12-15m` = **1,800–2,300 words** (Act 1: 160–210w → Act 2: 450–580w → Act 3: 540–690w → Act 4: 430–560w → Act 5: 220–260w) | `18-25m` = **2,700–3,800 words** (Act 1: 220–300w → Act 2: 680–950w → Act 3: 820–1,150w → Act 4: 660–920w → Act 5: 320–480w).',
-            '  - **0–15s Value-Proof:** Confirm the Title/Thumbnail promise within 5 seconds, then drop ONE concrete verified observation, number, or visual contrast by second 15 so the viewer trusts the episode immediately.',
-            '  - **Baton Passing Between Sections:** Never dead-stop after answering a sub-question — close each act with the single exception, measurement gap, or physical paradox that pulls the viewer directly into the next section.',
-            "  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Design each section alongside its Cavalry/Natron 2D visual beat and sound transition, explicitly tagging visual overlays/director notes with `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` — NEVER insert these bracket tags inside spoken narration (`clean_tts_script.txt` or `Text to synthesize:`).",
+            '  - **Act Beat Map:** `8-10m` = **1,200–1,550w** (Act 1: 120–160w → Act 2: 320–420w → Act 3: 360–460w → Act 4: 260–340w → Act 5: 140–170w) | `12-15m` = **1,800–2,300w** (Act 1: 160–210w → Act 2: 450–580w → Act 3: 540–690w → Act 4: 430–560w → Act 5: 220–260w) | `18-25m` = **2,700–3,800w** (Act 1: 220–300w → Act 2: 680–950w → Act 3: 820–1,150w → Act 4: 660–920w → Act 5: 320–480w).',
+            "  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Pair each section with its Cavalry/Natron 2D visual beat + sound shift, tagging overlays `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` — NEVER inside spoken narration (`clean_tts_script.txt` or `Text to synthesize:`).",
           ]),
       includeCosyVoicePlan
-        ? '  - **Strict File Separation:** `[B-ROLL]`/`[SFX]`/`[EVIDENCE OVERLAY]` stay inside the Director Cue Map / Audit Summary; Thumbnail+Title+Hook, timestamped `[COSYVOICE X]` + verbatim `Instruction:` lines, and Description/Chapters/Tags/Hashtags belong in **`cosyvoice_production_script.txt`**; **`clean_tts_script.txt`** contains PURE spoken narration ONLY.'
-        : '  - **Strict File Separation:** Keep visual cues, titles, thumbnails, tags, and descriptions OUT of **`clean_tts_script.txt`** (PURE spoken narration ONLY).',
+        ? '  - **Strict File Separation:** Packaging/A–Q/SEO belong in **`cosyvoice_production_script.txt`**; Director/SFX/overlays stay in the chat Cue Map; **`clean_tts_script.txt`** is PURE spoken narration ONLY.'
+        : '  - **Strict File Separation:** Keep visual cues, titles, thumbnails, tags, and descriptions OUT of **`clean_tts_script.txt`**.',
     );
   }
   if (mode === 'titles' || mode === 'long') {
@@ -2724,6 +2773,7 @@ function buildFactCheckAndSafetyRules(
   audit: ProjectDataAudit,
   requireWebVerification: boolean,
   workflow: PromptWorkflow = 'single',
+  mode: ProjectPromptMode = 'long',
 ): string {
   if (workflow === 'phase1') {
     const p1Lines = [
@@ -2757,21 +2807,13 @@ function buildFactCheckAndSafetyRules(
     '',
     '**4 Mandatory Verification Passes Before Finalizing:**',
     '1. *Numbers, Dates, Units & Physics Pass (Applies to EVERY Topic — Black Holes Are Just ONE Example):* Re-verify **every** number, date, distance, mass estimate, velocity, temperature, energy, orbital period, wavelength, equation, unit (solar masses, parsecs, AU, Kelvin, light-years), and arithmetic step across the episode. Example check only: for black holes, distinguish diameter vs. radius ($r_s = 2GM/c^2$, diameter $= 2r_s$); for exoplanets/moons/stars/cosmology/missions, apply the exact same rigor to **candidates vs. confirmed**, **projected vs. bound**, **error bars**, **redshifts/lookback time**, and **model assumptions vs. direct measurements**.',
-    '2. *YouTube Monetization, Policy & Licensing Pass (2025/2026 Standards):*',
-    '   - **Inauthentic Content Policy** *(replaced old repetitious-content rule)*: AI tools are allowed, but low-effort mass-produced template slop is demonetized. Confirm original human insight, primary research synthesis, and a distinct narrative arc (NO unverified synthetic avatars on sensitive/regulated topics).',
-    '   - **Altered / Synthetic Content Disclosure:** Flag Studio disclosure **YES** if the video includes realistic AI-generated scenes, altered real footage, or deepfakes. Flag **NO** if it uses only clearly stylized 2D motion graphics, script/outline aids, captions, audio cleanup, or self-voice clone alone. (Disclosure does NOT reduce reach or monetization.)',
-    '   - **Advertiser-Friendly EDSA Framing:** Wrap any dramatic destruction/catastrophe terms inside clear Educational / Documentary / Scientific / Artistic context so ad-suitability stays green (note human review option if auto-flagged).',
-    '   - **Asset Licensing & Credit:** Verify every visual individually. ESA general terms exclude commercial/entertainment use unless explicitly `CC BY-SA 3.0 IGO`. **ESA/Webb (`CC BY 4.0`)** requires full **on-screen or end-credit** attribution (description alone is NOT enough).',
-    '3. *2025/2026 Official YouTube SEO Hierarchy Pass (VERIFY LIVE UPDATES TOO):*',
-    '   - **1) Spoken Transcript / CC (Highest content weight):** Weave the core topic keywords naturally into the first 30–60 seconds of spoken narration.',
-    '   - **2) Title (Highest metadata weight):** Keep under **60 chars**, place the primary keyword inside the first **3–5 words**, pairing search clarity with honest curiosity/CTR.',
-    '   - **3) Description (Medium-high weight):** Place primary keyword inside the first **100–150 chars**, write a natural **200–250 word** human summary (no keyword stuffing), primary source list + credit reminders, and **`00:00`-anchored chapters** for Key Moments.',
-    '   - **4) Tags (Lowest weight):** **3–5 tags ONLY** for core disambiguation/common misspellings (never spam 30 tags).',
-    '   - **5) Hashtags (Low / categorical):** **3–5 max** (first 3 appear above the title; **>60 invalidates ALL hashtags**).',
-    '   - *Remember:* Relevance unlocks eligibility; **CTR + Watch Time / Retention** decide ranking.',
+    '2. *YouTube Monetization, Policy & Licensing Pass (2025/2026 Standards):* Enforce Master Ref 1 §7 strictly — **Inauthentic Content** (original human insight & noun-swap proof), **Altered / Synthetic Content** disclosure (`YES` only for realistic AI scenes/altered footage; `NO` for stylized 2D + self-voice clone), **EDSA** framing on dramatic/catastrophe terms, and asset license checks (**ESA/Webb `CC BY 4.0`** requires visible on-screen/end-credit attribution).',
+    mode === 'short'
+      ? '3. *2025/2026 Official YouTube SEO Hierarchy (Shorts-Tuned):* **Spoken first 3s** carries core topic keyword → **Title `<55` chars** (hook + clarity, keyword upfront) → **Short Description** (1–2 punchy sentences + primary source) → **3–5 Hashtags** (include `#shorts` only if natural; never >60). No bloated 250-word essay or multi-chapter list.'
+      : '3. *2025/2026 Official YouTube SEO Hierarchy:* **Spoken Transcript/CC** (core keyword in first 30–60s) > **Title `<60` chars** (keyword first 3–5 words) > **Description** (keyword first 100–150 chars, 200–250w human summary, sources + credits, `00:00` chapters) > **3–5 Tags** (disambiguation only) > **3–5 Hashtags** (never >60). Relevance unlocks discovery; **CTR + Retention** decide ranking.',
     '4. *Brutal Red Team Self-Attack Loop (DO NOT SKIP):*',
-    '   - Roleplay a **hostile senior YouTube strategist & ruthless algorithm critic** trying to reject your own draft. Attack EVERY dimension (1–10): **(a) Topic Strength, (b) Trend Freshness, (c) Scenario & Storytelling Arc, (d) Thumbnail Tension, (e) Title CTR, (f) 0–5s Hook Hold, (g) Up-to-Date SEO, (h) Tags & Hashtags Hygiene, (i) Competitor Benchmark Outperform, (j) Fact/Policy Safety.**',
-    '   - Any dimension scoring **below 8.5/10** MUST be ruthlessly rewritten and re-attacked internally before you deliver. Report the final verified scores briefly in your Audit Summary Report (NOT inside the raw TTS file).',
+    '   - Attack your draft like a **hostile senior YouTube strategist** across 10 scores (1–10): **(a) Topic Strength, (b) Trend Freshness, (c) Storytelling Arc, (d) Thumbnail Tension, (e) Title CTR, (f) 0–5s Hook Hold, (g) Up-to-Date SEO, (h) Tags/Hashtags Hygiene, (i) Competitor Outperform, (j) Fact/Policy Safety.**',
+    '   - Rewrite anything **<8.5/10** internally BEFORE delivering. Keep the reported summary brief inside the chat Audit Report.',
   ];
 
   if (requireWebVerification) {
@@ -2807,18 +2849,19 @@ function buildEnglishOutputContract(
   const twoFileSpec = includeCosyVoicePlan
     ? [
         '**EXACT 2-FILE FINAL DELIVERY CONTRACT (FILE-ONLY — ZERO CHAT BLOAT):**',
+        '- **Anti-Compression Rule:** Spend 85%+ of your output quality on **the two files** — never rush Acts 3–5, flatten the climax, or truncate the ending to save space.',
         '- Attach **EXACTLY TWO downloadable UTF-8 `.txt` files** (do NOT paste full scripts inline in chat):',
-        '  1. **`cosyvoice_production_script.txt` — PRIMARY MASTER PRODUCTION REFERENCE** with this exact 3-part layout:',
-        '     - **TOP (Packaging & Recommendations):** Winning Title + 2 A/B Alternate Titles (`<60` chars, keyword in first 3–5 words), Thumbnail Visual + 2–4 Word Text (zero overlap with Title), 0–5s Hook line, and concise AI recommendations.',
-        '     - **BODY (Timed Narration + CosyVoice A–Q):** Complete `00:00`-to-end script divided into semantic sections. Each section uses:',
-        '       `[00:00–00:35] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`',
-        '       `Instruction: <ONE FULL verbatim Instruction copied from A–Q — NEVER just the letter>`',
-        '       `Text to synthesize: <exact verbatim spoken text matching File 2 — ZERO [PAUSE]>`',
-        '     - **BOTTOM (SEO Package):** SEO-verified Description (primary keyword in first 100–150 chars, 200–250 words, primary sources + ESA/Webb on-screen credit reminder, `00:00` Chapters), Tags (**3–5 disambiguation/misspelling variants only**), and Hashtags (**3–5 max**, first 3 shown publicly, never >60).',
-        '  2. **`clean_tts_script.txt` — RAW CLEAN NARRATION FOR IN-APP `Test AI`:**',
-        '     - **PURE spoken English narration ONLY.** ZERO timestamps, ZERO titles, ZERO thumbnails, ZERO descriptions, ZERO tags/hashtags, ZERO markdown headers (`#`, `**`), ZERO URLs, ZERO `[COSYVOICE X]`/`[B-ROLL]`/`[SFX]`/`[PAUSE]` tags, ZERO parentheses. (Sparse `[breath]` or `<strong>` only when earned.)',
+        '  1. **`cosyvoice_production_script.txt` — PRIMARY MASTER PRODUCTION REFERENCE** (3-part layout):',
+        mode === 'short'
+          ? '     - **TOP (Packaging & Recommendations):** 3 Short Titles (`<55` chars), 0–3s Opening Frame, Hook line.'
+          : '     - **TOP (Packaging & Recommendations):** Winning Title + 2 A/B Titles (`<60` chars), Thumbnail Visual + 2–4 Word Text (zero title overlap), 0–5s Hook.',
+        '     - **BODY (Timed Narration + CosyVoice A–Q):** `00:00`-to-end semantic sections. Each block:\n       `[00:00–00:35] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`\n       `Instruction: <ONE FULL verbatim A–Q Instruction — never letter alone>`\n       `Text to synthesize: <exact verbatim spoken text matching File 2 — ZERO [PAUSE]>`',
+        mode === 'short'
+          ? '     - **BOTTOM (Shorts SEO):** 1–2 punchy description lines + source credit + 3–5 hashtags.'
+          : '     - **BOTTOM (SEO):** Follow Section 4 Pass 3 (Description 200–250w + `00:00` Chapters + credits, 3–5 Tags, 3–5 Hashtags).',
+        '  2. **`clean_tts_script.txt` — PURE SPOKEN ENGLISH NARRATION ONLY** (zero timestamps, titles, markdown, URLs, tags, brackets, `[PAUSE]`, or parentheses; sparse `[breath]`/`<strong>` only when earned).',
         `- Fallback **ONLY** if downloadable files are unsupported: wrap File 2 once in \`${OUTPUT_DELIMITERS.cleanScriptStart}\` / \`${OUTPUT_DELIMITERS.cleanScriptEnd}\` and File 1 once in \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` / \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\` (**never both files AND inline text**).`,
-        "- **Plus in Chat (Outside Both Files):** Provide **ONE concise Audit & Suggestions Summary Report** covering: web-search status, key claims verified vs. `[NEEDS VERIFICATION]`, Red Team final scores (all 10 dimensions), YouTube policy/disclosure/license verdict (Inauthentic Content, Altered Content YES/NO, EDSA, ESA/Webb credit), and compact 2D Visual Cue Map (`[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]`).",
+        "- **Plus in Chat (Concise Audit Summary Report ONLY):** web-search status, key claims vs. `[NEEDS VERIFICATION]`, 10-dimension Red Team scores, YouTube policy/disclosure/ESA-Webb verdict, and compact 2D Visual Cue Map (`[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]`).",
       ].join('\n')
     : [
         '**FILE-ONLY DELIVERY (ZERO CHAT BLOAT):**',
@@ -3572,8 +3615,14 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       effectiveSession?.audit.episodeBrief
         ? {
             unfairAdvantageAngle: effectiveSession.audit.episodeBrief.unfairAdvantageAngle,
+            recommendedHooks: effectiveSession.audit.episodeBrief.recommendedHooks,
+            commonMisconceptions: effectiveSession.audit.episodeBrief.commonMisconceptions,
           }
         : undefined,
+      {
+        brief: effectiveProjectDescription,
+        hasResearchSession: Boolean(effectiveSession && !isManualMode),
+      },
     ),
     ...(channelAndVoice.text ? [channelAndVoice.text] : []),
     ...(() => {
@@ -3604,7 +3653,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     })(),
     buildIndependentResearchSection(requireWebVerification, hasBenchmarkVideos, isManualMode),
     buildHumanEnglishAndViralRules(mode, effectiveIncludeCosyVoicePlan, workflow),
-    buildFactCheckAndSafetyRules(audit, requireWebVerification, workflow),
+    buildFactCheckAndSafetyRules(audit, requireWebVerification, workflow, mode),
     buildEnglishOutputContract(
       mode,
       targetMeta,
