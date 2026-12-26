@@ -1592,7 +1592,8 @@ void test('final audit — Prompt Studio isolates per-project drafts and DeskUI 
     studioSrc.includes('projectStudioPrefsByProject[project.id]') &&
       studioSrc.includes('const customFocus =') &&
       studioSrc.includes('const selectedAngle =') &&
-      studioSrc.includes('scriptCheckByProject[project.id]'),
+      studioSrc.includes('s.byProject[project.id]') &&
+      studioSrc.includes('const scriptCheckInput = projectRuntime.scriptCheckInput'),
     'ProjectPromptStudio must isolate draft focus, Phase 2 title, and AI test script per project.id',
   );
   assert.ok(

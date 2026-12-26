@@ -73,7 +73,6 @@ import {
 import {
   auditEnglishScriptForHumanAndTts,
   extractCosyVoiceTimedScriptFromAiOutput,
-  isLikelyCosyVoiceProductionScript,
   validateTwoFileNarrationConsistency,
 } from '@/lib/scout/humanizer-audit';
 import { translateToEnglishOnline } from '@/lib/scout/online-translate';

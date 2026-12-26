@@ -588,9 +588,9 @@ export function buildFourEngineSnapshot(
       ? input.pythonRuns
       : [
           {
-            topic: input.pythonTopic,
+            topic: input.pythonTopic ?? '',
             options: input.pythonOptions,
-            response: input.pythonResponse,
+            response: input.pythonResponse ?? null,
             fromCache: input.pythonFromCache,
             error: input.pythonError,
             skippedReason: input.pythonSkippedReason,
@@ -670,10 +670,10 @@ export function buildFourEngineSnapshot(
       ? input.channelRuns
       : [
           {
-            targets: input.channelTargets,
+            targets: input.channelTargets ?? [],
             analyses: input.channelAnalyses,
             fromCache: input.channelFromCache,
-            errors: input.channelErrors,
+            errors: input.channelErrors ?? [],
             skippedReason: input.channelSkippedReason,
             retrievedAt: collectedAt,
           },
@@ -821,7 +821,7 @@ export function buildFourEngineSnapshot(
     },
     pythonScout: {
       status: pyStatus,
-      topic: primaryPyRun?.topic ?? input.pythonTopic,
+      topic: primaryPyRun?.topic ?? input.pythonTopic ?? '',
       options: primaryPyRun?.options ?? input.pythonOptions,
       ok: pyRuns.some((r) => r.ok),
       retrievedAt: primaryPyRun?.retrievedAt ?? collectedAt,
