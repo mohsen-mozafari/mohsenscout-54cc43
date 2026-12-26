@@ -2,7 +2,7 @@ import type {
   ChannelPillarId,
   CosyVoiceInstructionCode,
   NarrativeModeId,
-  ProductionLevelId,
+  ProductionLevelChoice,
   ResolvedChannelPillarId,
   ResolvedNarrativeModeId,
 } from './channel-blueprint';
@@ -743,6 +743,7 @@ export interface ResearchPackageMetadata {
   parentRequestId?: string;
   snapshotCapturedAt?: string;
   snapshotPlanRequestId?: string;
+  scriptContentHash?: string;
 }
 
 export interface ResearchImportRecord {
@@ -880,6 +881,7 @@ export interface ExternalScriptAuditIssue {
 export interface ExternalScriptAuditResult {
   requestId: string;
   projectFingerprint?: string;
+  auditedContentHash?: string;
   roundIndex?: number;
   overallScore: number;
   humanScore: number;
@@ -893,6 +895,7 @@ export interface ExternalScriptAuditResult {
   postProductionNotes?: string[];
   livePolicyChecks?: string[];
   correctionSummary?: string;
+  warnings?: string[];
   verdictLabelFa: string;
   summaryFa: string;
   issues: ExternalScriptAuditIssue[];
@@ -921,7 +924,7 @@ export interface ProjectStudioPrefs {
   includeCosyVoicePlan?: boolean;
   pillar?: ChannelPillarId;
   narrativeMode?: NarrativeModeId;
-  productionLevel?: ProductionLevelId;
+  productionLevel?: ProductionLevelChoice;
   persianStyle?: 'natural' | 'faithful';
   customFocus?: string;
   selectedAngle?: string;

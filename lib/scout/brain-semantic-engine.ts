@@ -819,10 +819,17 @@ const HOMONYM_DISAMBIGUATION_RULES: readonly HomonymRule[] = [
     headword: 'corona',
     triggerRe: /(?:^|\b)(?:corona|تاج خورشیدی)(?:\b|$)/i,
     canonicalDomainPhrase: 'solar corona astrophysics sun Parker Solar Probe plasma',
-    positiveAnchors: ['solar', 'sun', 'plasma', 'parker', 'magnetic', 'flare', 'space', 'astrophysics'],
-    noisePatterns: [
-      /\b(?:coronavirus|covid|covid-19|pandemic|vaccine|corona beer|modelo)\b/i,
+    positiveAnchors: [
+      'solar',
+      'sun',
+      'plasma',
+      'parker',
+      'magnetic',
+      'flare',
+      'space',
+      'astrophysics',
     ],
+    noisePatterns: [/\b(?:coronavirus|covid|covid-19|pandemic|vaccine|corona beer|modelo)\b/i],
     exclusionTermsEn: ['covid', 'coronavirus', 'virus', 'beer'],
     hintFa:
       '«Corona» همنام ویروس و نوشیدنی است؛ مغز فقط معنای تاج خورشیدی و فیزیک پلاسما را معتبر می‌داند.',
@@ -838,10 +845,7 @@ export interface TopicDisambiguationProfile {
   disambiguationHintFa?: string;
 }
 
-export function detectTopicDisambiguation(
-  topic: string,
-  brief = '',
-): TopicDisambiguationProfile {
+export function detectTopicDisambiguation(topic: string, brief = ''): TopicDisambiguationProfile {
   const combined = `${topic} ${brief}`.trim();
   const matchedRules = HOMONYM_DISAMBIGUATION_RULES.filter((r) => r.triggerRe.test(combined));
   if (matchedRules.length === 0) {
@@ -853,12 +857,8 @@ export function detectTopicDisambiguation(
       exclusionTermsEn: [],
     };
   }
-  const positiveAnchors = Array.from(
-    new Set(matchedRules.flatMap((r) => r.positiveAnchors)),
-  );
-  const exclusionTermsEn = Array.from(
-    new Set(matchedRules.flatMap((r) => r.exclusionTermsEn)),
-  );
+  const positiveAnchors = Array.from(new Set(matchedRules.flatMap((r) => r.positiveAnchors)));
+  const exclusionTermsEn = Array.from(new Set(matchedRules.flatMap((r) => r.exclusionTermsEn)));
   return {
     isAmbiguous: true,
     matchedHeadwords: matchedRules.map((r) => r.headword),
@@ -885,9 +885,7 @@ export function scoreHomonymDisambiguation(
   const matchedRules = HOMONYM_DISAMBIGUATION_RULES.filter((r) =>
     disambig.matchedHeadwords.includes(r.headword),
   );
-  const matchedPositiveAnchors = disambig.positiveAnchors.filter((anchor) =>
-    norm.includes(anchor),
-  );
+  const matchedPositiveAnchors = disambig.positiveAnchors.filter((anchor) => norm.includes(anchor));
   const hitExplicitNoise = matchedRules.some((r) => r.noisePatterns.some((re) => re.test(norm)));
 
   if (hitExplicitNoise && matchedPositiveAnchors.length === 0) {
@@ -933,7 +931,9 @@ const MISCONCEPTION_RE =
 const SKEPTIC_CHALLENGE_RE =
   /\b(error bar|calibration|systematic|noise floor|artifact|contamination|abiotic|statistical significance|sigma|retracted|overstated|alternative explanation|model dependent|could just be|uncertainty|instrumental|how do we know|not convinced|doubt it)\b/i;
 
-export function classifyAudienceComments(comments: readonly string[]): AudienceSignalClassification {
+export function classifyAudienceComments(
+  comments: readonly string[],
+): AudienceSignalClassification {
   const curiosityQuestions: string[] = [];
   const misconceptions: string[] = [];
   const skepticChallenges: string[] = [];
@@ -951,7 +951,7 @@ export function classifyAudienceComments(comments: readonly string[]): AudienceS
       continue;
     }
     if (
-      (/\?|why|how|what if|wonder|confused|explain/i.test(clean)) &&
+      /\?|why|how|what if|wonder|confused|explain/i.test(clean) &&
       curiosityQuestions.length < 6
     ) {
       if (!curiosityQuestions.includes(clean)) curiosityQuestions.push(clean);

@@ -224,63 +224,267 @@ const BILINGUAL_CONCEPT_MAP: ReadonlyArray<{
     queryPhrase: 'cosmic timeline',
   },
   { faPattern: /کیهان|عالم/, enTokens: ['cosmos', 'universe'], queryPhrase: 'universe cosmology' },
-  { faPattern: /افق\s*رویداد/, enTokens: ['event', 'horizon', 'black', 'hole'], queryPhrase: 'event horizon black hole' },
-  { faPattern: /تابش\s*هاوکینگ/, enTokens: ['hawking', 'radiation', 'evaporation'], queryPhrase: 'Hawking radiation' },
-  { faPattern: /سیاه\s*چاله\s*اولیه/, enTokens: ['primordial', 'black', 'hole'], queryPhrase: 'primordial black hole' },
-  { faPattern: /کمان\s*ای|ساجیتاریوس/, enTokens: ['sagittarius', 'sgr'], queryPhrase: 'Sagittarius A* black hole' },
-  { faPattern: /همگرایی\s*گرانشی|عدسی\s*گرانشی/, enTokens: ['gravitational', 'lensing'], queryPhrase: 'gravitational lensing' },
-  { faPattern: /انفجار\s*سریع\s*رادیویی|رادیویی\s*سریع/, enTokens: ['fast', 'radio', 'burst', 'frb'], queryPhrase: 'fast radio burst FRB' },
-  { faPattern: /انفجار\s*پرتو\s*گاما|پرتو\s*گاما/, enTokens: ['gamma', 'ray', 'burst', 'grb'], queryPhrase: 'gamma-ray burst GRB' },
-  { faPattern: /کیلونوا/, enTokens: ['kilonova', 'neutron', 'merger'], queryPhrase: 'kilonova neutron star merger' },
+  {
+    faPattern: /افق\s*رویداد/,
+    enTokens: ['event', 'horizon', 'black', 'hole'],
+    queryPhrase: 'event horizon black hole',
+  },
+  {
+    faPattern: /تابش\s*هاوکینگ/,
+    enTokens: ['hawking', 'radiation', 'evaporation'],
+    queryPhrase: 'Hawking radiation',
+  },
+  {
+    faPattern: /سیاه\s*چاله\s*اولیه/,
+    enTokens: ['primordial', 'black', 'hole'],
+    queryPhrase: 'primordial black hole',
+  },
+  {
+    faPattern: /کمان\s*ای|ساجیتاریوس/,
+    enTokens: ['sagittarius', 'sgr'],
+    queryPhrase: 'Sagittarius A* black hole',
+  },
+  {
+    faPattern: /همگرایی\s*گرانشی|عدسی\s*گرانشی/,
+    enTokens: ['gravitational', 'lensing'],
+    queryPhrase: 'gravitational lensing',
+  },
+  {
+    faPattern: /انفجار\s*سریع\s*رادیویی|رادیویی\s*سریع/,
+    enTokens: ['fast', 'radio', 'burst', 'frb'],
+    queryPhrase: 'fast radio burst FRB',
+  },
+  {
+    faPattern: /انفجار\s*پرتو\s*گاما|پرتو\s*گاما/,
+    enTokens: ['gamma', 'ray', 'burst', 'grb'],
+    queryPhrase: 'gamma-ray burst GRB',
+  },
+  {
+    faPattern: /کیلونوا/,
+    enTokens: ['kilonova', 'neutron', 'merger'],
+    queryPhrase: 'kilonova neutron star merger',
+  },
   { faPattern: /کوتوله\s*سفید/, enTokens: ['white', 'dwarf'], queryPhrase: 'white dwarf star' },
   { faPattern: /کوتوله\s*قهوه[\s‌]*ای/, enTokens: ['brown', 'dwarf'], queryPhrase: 'brown dwarf' },
-  { faPattern: /کوتوله\s*سرخ/, enTokens: ['red', 'dwarf', 'trappist'], queryPhrase: 'red dwarf flare habitability' },
+  {
+    faPattern: /کوتوله\s*سرخ/,
+    enTokens: ['red', 'dwarf', 'trappist'],
+    queryPhrase: 'red dwarf flare habitability',
+  },
   { faPattern: /غول\s*سرخ/, enTokens: ['red', 'giant'], queryPhrase: 'red giant star' },
-  { faPattern: /بیتلجوس|ابط\s*الجوزا/, enTokens: ['betelgeuse', 'supernova'], queryPhrase: 'Betelgeuse dimming supernova' },
-  { faPattern: /سیاره\s*سرگردان|سیارات\s*یتیم/, enTokens: ['rogue', 'planet'], queryPhrase: 'rogue planet interstellar' },
+  {
+    faPattern: /بیتلجوس|ابط\s*الجوزا/,
+    enTokens: ['betelgeuse', 'supernova'],
+    queryPhrase: 'Betelgeuse dimming supernova',
+  },
+  {
+    faPattern: /سیاره\s*سرگردان|سیارات\s*یتیم/,
+    enTokens: ['rogue', 'planet'],
+    queryPhrase: 'rogue planet interstellar',
+  },
   { faPattern: /مشتری\s*داغ/, enTokens: ['hot', 'jupiter'], queryPhrase: 'hot Jupiter exoplanet' },
-  { faPattern: /پارادوکس\s*فرمی/, enTokens: ['fermi', 'paradox', 'alien'], queryPhrase: 'Fermi paradox' },
-  { faPattern: /کره\s*دایسون|دایسون/, enTokens: ['dyson', 'sphere', 'technosignature'], queryPhrase: 'Dyson sphere technosignature' },
-  { faPattern: /اومواموا|اوموآموا/, enTokens: ['oumuamua', 'interstellar'], queryPhrase: 'Oumuamua interstellar object' },
-  { faPattern: /سیگنال\s*واو/, enTokens: ['wow', 'signal', 'seti'], queryPhrase: 'Wow signal SETI' },
-  { faPattern: /زیست[\s‌]*نشانگر|بایوسیگنیچر/, enTokens: ['biosignature', 'dms', 'methane'], queryPhrase: 'exoplanet biosignature' },
-  { faPattern: /فنا[\s‌]*نشانگر|تکنوسیگنیچر/, enTokens: ['technosignature', 'seti'], queryPhrase: 'technosignature SETI' },
-  { faPattern: /طیف[\s‌]*سنجی|اسپکتروسکوپی/, enTokens: ['spectroscopy', 'spectrum', 'transmission'], queryPhrase: 'transmission spectroscopy' },
-  { faPattern: /تراپیست|تراپست/, enTokens: ['trappist', 'exoplanet'], queryPhrase: 'TRAPPIST-1 exoplanets' },
-  { faPattern: /کی\s*۲[\s-]*۱۸|k2-18/, enTokens: ['k2-18b', 'hycean', 'dms'], queryPhrase: 'K2-18b JWST DMS' },
-  { faPattern: /تابش\s*زمینه\s*کیهانی|پس[\s‌]*زمینه\s*کیهانی/, enTokens: ['cmb', 'cosmic', 'microwave'], queryPhrase: 'cosmic microwave background CMB' },
-  { faPattern: /تورم\s*کیهانی/, enTokens: ['inflation', 'early', 'universe'], queryPhrase: 'cosmic inflation' },
-  { faPattern: /تنش\s*هابل|بحران\s*هابل/, enTokens: ['hubble', 'tension', 'expansion'], queryPhrase: 'Hubble tension cosmology' },
-  { faPattern: /تار\s*کیهانی|وب\s*کیهانی/, enTokens: ['cosmic', 'web', 'filament'], queryPhrase: 'cosmic web filaments' },
-  { faPattern: /تهی[\s‌]*جای\s*بوتس|خلاء\s*بزرگ/, enTokens: ['bootes', 'void'], queryPhrase: 'Bootes void cosmic void' },
-  { faPattern: /جذاب[\s‌]*کننده\s*بزرگ/, enTokens: ['great', 'attractor', 'laniakea'], queryPhrase: 'Great Attractor Laniakea' },
-  { faPattern: /زوال\s*خلأ|خلاء\s*کاذب/, enTokens: ['vacuum', 'decay', 'false'], queryPhrase: 'vacuum decay quantum field' },
-  { faPattern: /آرتمیس/, enTokens: ['artemis', 'lunar', 'moon'], queryPhrase: 'Artemis lunar mission' },
-  { faPattern: /اروپا\s*کلیپر/, enTokens: ['europa', 'clipper', 'plume'], queryPhrase: 'Europa Clipper mission' },
-  { faPattern: /دراگون[\s‌]*فلای/, enTokens: ['dragonfly', 'titan'], queryPhrase: 'Dragonfly Titan mission' },
-  { faPattern: /ورا\s*روبین|روبین/, enTokens: ['rubin', 'lsst', 'survey'], queryPhrase: 'Vera Rubin Observatory LSST' },
-  { faPattern: /نانسی\s*گریس\s*رومن|تلسکوپ\s*رومن/, enTokens: ['roman', 'telescope', 'nasa'], queryPhrase: 'Nancy Grace Roman telescope' },
+  {
+    faPattern: /پارادوکس\s*فرمی/,
+    enTokens: ['fermi', 'paradox', 'alien'],
+    queryPhrase: 'Fermi paradox',
+  },
+  {
+    faPattern: /کره\s*دایسون|دایسون/,
+    enTokens: ['dyson', 'sphere', 'technosignature'],
+    queryPhrase: 'Dyson sphere technosignature',
+  },
+  {
+    faPattern: /اومواموا|اوموآموا/,
+    enTokens: ['oumuamua', 'interstellar'],
+    queryPhrase: 'Oumuamua interstellar object',
+  },
+  {
+    faPattern: /سیگنال\s*واو/,
+    enTokens: ['wow', 'signal', 'seti'],
+    queryPhrase: 'Wow signal SETI',
+  },
+  {
+    faPattern: /زیست[\s‌]*نشانگر|بایوسیگنیچر/,
+    enTokens: ['biosignature', 'dms', 'methane'],
+    queryPhrase: 'exoplanet biosignature',
+  },
+  {
+    faPattern: /فنا[\s‌]*نشانگر|تکنوسیگنیچر/,
+    enTokens: ['technosignature', 'seti'],
+    queryPhrase: 'technosignature SETI',
+  },
+  {
+    faPattern: /طیف[\s‌]*سنجی|اسپکتروسکوپی/,
+    enTokens: ['spectroscopy', 'spectrum', 'transmission'],
+    queryPhrase: 'transmission spectroscopy',
+  },
+  {
+    faPattern: /تراپیست|تراپست/,
+    enTokens: ['trappist', 'exoplanet'],
+    queryPhrase: 'TRAPPIST-1 exoplanets',
+  },
+  {
+    faPattern: /کی\s*۲[\s-]*۱۸|k2-18/,
+    enTokens: ['k2-18b', 'hycean', 'dms'],
+    queryPhrase: 'K2-18b JWST DMS',
+  },
+  {
+    faPattern: /تابش\s*زمینه\s*کیهانی|پس[\s‌]*زمینه\s*کیهانی/,
+    enTokens: ['cmb', 'cosmic', 'microwave'],
+    queryPhrase: 'cosmic microwave background CMB',
+  },
+  {
+    faPattern: /تورم\s*کیهانی/,
+    enTokens: ['inflation', 'early', 'universe'],
+    queryPhrase: 'cosmic inflation',
+  },
+  {
+    faPattern: /تنش\s*هابل|بحران\s*هابل/,
+    enTokens: ['hubble', 'tension', 'expansion'],
+    queryPhrase: 'Hubble tension cosmology',
+  },
+  {
+    faPattern: /تار\s*کیهانی|وب\s*کیهانی/,
+    enTokens: ['cosmic', 'web', 'filament'],
+    queryPhrase: 'cosmic web filaments',
+  },
+  {
+    faPattern: /تهی[\s‌]*جای\s*بوتس|خلاء\s*بزرگ/,
+    enTokens: ['bootes', 'void'],
+    queryPhrase: 'Bootes void cosmic void',
+  },
+  {
+    faPattern: /جذاب[\s‌]*کننده\s*بزرگ/,
+    enTokens: ['great', 'attractor', 'laniakea'],
+    queryPhrase: 'Great Attractor Laniakea',
+  },
+  {
+    faPattern: /زوال\s*خلأ|خلاء\s*کاذب/,
+    enTokens: ['vacuum', 'decay', 'false'],
+    queryPhrase: 'vacuum decay quantum field',
+  },
+  {
+    faPattern: /آرتمیس/,
+    enTokens: ['artemis', 'lunar', 'moon'],
+    queryPhrase: 'Artemis lunar mission',
+  },
+  {
+    faPattern: /اروپا\s*کلیپر/,
+    enTokens: ['europa', 'clipper', 'plume'],
+    queryPhrase: 'Europa Clipper mission',
+  },
+  {
+    faPattern: /دراگون[\s‌]*فلای/,
+    enTokens: ['dragonfly', 'titan'],
+    queryPhrase: 'Dragonfly Titan mission',
+  },
+  {
+    faPattern: /ورا\s*روبین|روبین/,
+    enTokens: ['rubin', 'lsst', 'survey'],
+    queryPhrase: 'Vera Rubin Observatory LSST',
+  },
+  {
+    faPattern: /نانسی\s*گریس\s*رومن|تلسکوپ\s*رومن/,
+    enTokens: ['roman', 'telescope', 'nasa'],
+    queryPhrase: 'Nancy Grace Roman telescope',
+  },
   { faPattern: /یوکلید/, enTokens: ['euclid', 'esa', 'dark'], queryPhrase: 'Euclid ESA telescope' },
-  { faPattern: /پان[\s‌]*اسپرمیا|پانسپرمیا/, enTokens: ['panspermia', 'life', 'origin'], queryPhrase: 'panspermia astrobiology' },
-  { faPattern: /اکستریموفیل|سخت[\s‌]*زیست/, enTokens: ['extremophile', 'subsurface', 'ocean'], queryPhrase: 'extremophiles ocean worlds' },
-  { faPattern: /زمینی[\s‌]*سازی|ترافورمینگ/, enTokens: ['terraforming', 'mars', 'atmosphere'], queryPhrase: 'terraforming Mars' },
-  { faPattern: /کمربند\s*کوپر|کایپر/, enTokens: ['kuiper', 'belt', 'trans-neptunian'], queryPhrase: 'Kuiper belt' },
+  {
+    faPattern: /پان[\s‌]*اسپرمیا|پانسپرمیا/,
+    enTokens: ['panspermia', 'life', 'origin'],
+    queryPhrase: 'panspermia astrobiology',
+  },
+  {
+    faPattern: /اکستریموفیل|سخت[\s‌]*زیست/,
+    enTokens: ['extremophile', 'subsurface', 'ocean'],
+    queryPhrase: 'extremophiles ocean worlds',
+  },
+  {
+    faPattern: /زمینی[\s‌]*سازی|ترافورمینگ/,
+    enTokens: ['terraforming', 'mars', 'atmosphere'],
+    queryPhrase: 'terraforming Mars',
+  },
+  {
+    faPattern: /کمربند\s*کوپر|کایپر/,
+    enTokens: ['kuiper', 'belt', 'trans-neptunian'],
+    queryPhrase: 'Kuiper belt',
+  },
   { faPattern: /ابر\s*اورت/, enTokens: ['oort', 'cloud', 'comet'], queryPhrase: 'Oort cloud' },
-  { faPattern: /نقاط\s*لاگرانژ|لاگرانژ/, enTokens: ['lagrange', 'point', 'l2'], queryPhrase: 'Lagrange points L2' },
-  { faPattern: /حد\s*روش/, enTokens: ['roche', 'limit', 'tidal'], queryPhrase: 'Roche limit tidal disruption' },
-  { faPattern: /میدان\s*مغناطیسی|مگنتوسفر/, enTokens: ['magnetosphere', 'magnetic', 'field'], queryPhrase: 'planetary magnetosphere' },
-  { faPattern: /طوفان\s*خورشیدی|فوران\s*خورشیدی/, enTokens: ['solar', 'flare', 'cme'], queryPhrase: 'solar flare CME' },
-  { faPattern: /کهکشان\s*آندرومدا|آندرومدا/, enTokens: ['andromeda', 'milky', 'collision'], queryPhrase: 'Andromeda Milky Way merger' },
-  { faPattern: /راه\s*شیری/, enTokens: ['milky', 'way', 'galaxy'], queryPhrase: 'Milky Way galaxy' },
-  { faPattern: /دیسک\s*برافزایشی|برافزایش/, enTokens: ['accretion', 'disk', 'jet'], queryPhrase: 'accretion disk relativistic jet' },
-  { faPattern: /موج\s*تداخلی|تداخل[\s‌]*سنجی/, enTokens: ['interferometry', 'eht', 'vlbi'], queryPhrase: 'interferometry Event Horizon Telescope' },
-  { faPattern: /پالایش\s*داده|نویز/, enTokens: ['signal', 'noise', 'detection'], queryPhrase: 'signal detection astrophysics' },
-  { faPattern: /ستاره\s*تابی|تابی/, enTokens: ['tabby', 'star', 'boyajian'], queryPhrase: 'Tabbys star dimming mystery' },
-  { faPattern: /آریل/, enTokens: ['ariel', 'esa', 'exoplanet'], queryPhrase: 'ESA Ariel exoplanet mission' },
-  { faPattern: /جویس/, enTokens: ['juice', 'esa', 'ganymede'], queryPhrase: 'ESA JUICE Jupiter moons' },
-  { faPattern: /اکسیوم|اکسیون/, enTokens: ['axion', 'dark', 'matter'], queryPhrase: 'axion dark matter' },
-  { faPattern: /دیسی|desi/, enTokens: ['desi', 'dark', 'energy'], queryPhrase: 'DESI dark energy evolving' },
-  { faPattern: /آتشفشان\s*یخی|کریوولکان/, enTokens: ['cryovolcano', 'plume', 'ice'], queryPhrase: 'cryovolcanism icy moons' },
+  {
+    faPattern: /نقاط\s*لاگرانژ|لاگرانژ/,
+    enTokens: ['lagrange', 'point', 'l2'],
+    queryPhrase: 'Lagrange points L2',
+  },
+  {
+    faPattern: /حد\s*روش/,
+    enTokens: ['roche', 'limit', 'tidal'],
+    queryPhrase: 'Roche limit tidal disruption',
+  },
+  {
+    faPattern: /میدان\s*مغناطیسی|مگنتوسفر/,
+    enTokens: ['magnetosphere', 'magnetic', 'field'],
+    queryPhrase: 'planetary magnetosphere',
+  },
+  {
+    faPattern: /طوفان\s*خورشیدی|فوران\s*خورشیدی/,
+    enTokens: ['solar', 'flare', 'cme'],
+    queryPhrase: 'solar flare CME',
+  },
+  {
+    faPattern: /کهکشان\s*آندرومدا|آندرومدا/,
+    enTokens: ['andromeda', 'milky', 'collision'],
+    queryPhrase: 'Andromeda Milky Way merger',
+  },
+  {
+    faPattern: /راه\s*شیری/,
+    enTokens: ['milky', 'way', 'galaxy'],
+    queryPhrase: 'Milky Way galaxy',
+  },
+  {
+    faPattern: /دیسک\s*برافزایشی|برافزایش/,
+    enTokens: ['accretion', 'disk', 'jet'],
+    queryPhrase: 'accretion disk relativistic jet',
+  },
+  {
+    faPattern: /موج\s*تداخلی|تداخل[\s‌]*سنجی/,
+    enTokens: ['interferometry', 'eht', 'vlbi'],
+    queryPhrase: 'interferometry Event Horizon Telescope',
+  },
+  {
+    faPattern: /پالایش\s*داده|نویز/,
+    enTokens: ['signal', 'noise', 'detection'],
+    queryPhrase: 'signal detection astrophysics',
+  },
+  {
+    faPattern: /ستاره\s*تابی|تابی/,
+    enTokens: ['tabby', 'star', 'boyajian'],
+    queryPhrase: 'Tabbys star dimming mystery',
+  },
+  {
+    faPattern: /آریل/,
+    enTokens: ['ariel', 'esa', 'exoplanet'],
+    queryPhrase: 'ESA Ariel exoplanet mission',
+  },
+  {
+    faPattern: /جویس/,
+    enTokens: ['juice', 'esa', 'ganymede'],
+    queryPhrase: 'ESA JUICE Jupiter moons',
+  },
+  {
+    faPattern: /اکسیوم|اکسیون/,
+    enTokens: ['axion', 'dark', 'matter'],
+    queryPhrase: 'axion dark matter',
+  },
+  {
+    faPattern: /دیسی|desi/,
+    enTokens: ['desi', 'dark', 'energy'],
+    queryPhrase: 'DESI dark energy evolving',
+  },
+  {
+    faPattern: /آتشفشان\s*یخی|کریوولکان/,
+    enTokens: ['cryovolcano', 'plume', 'ice'],
+    queryPhrase: 'cryovolcanism icy moons',
+  },
 ];
 
 const SCIENCE_ANCHOR_RE =
@@ -1295,8 +1499,18 @@ function evaluateChannelIdentityForBrain(params: {
   };
   profile: TopicSemanticProfile;
 }): ChannelEditorialBrainEvaluation {
-  const { topic, brief, prefs, mode, stepper, session, synthesis, engineTabMatches, tabCaches, profile } =
-    params;
+  const {
+    topic,
+    brief,
+    prefs,
+    mode,
+    stepper,
+    session,
+    synthesis,
+    engineTabMatches,
+    tabCaches,
+    profile,
+  } = params;
 
   const matchedTexts: string[] = [];
   for (const m of engineTabMatches) {
@@ -1305,7 +1519,9 @@ function evaluateChannelIdentityForBrain(params: {
     }
   }
   const snapCorroborated = synthesis?.corroboratedVideos.slice(0, 4).map((v) => v.title) ?? [];
-  const externalTitles = (session?.externalSources ?? []).slice(0, 6).map((s) => `${s.title} ${s.domain ?? s.url}`);
+  const externalTitles = (session?.externalSources ?? [])
+    .slice(0, 6)
+    .map((s) => `${s.title} ${s.domain ?? s.url}`);
   const unfairAngle = session?.audit?.episodeBrief?.unfairAdvantageAngle ?? '';
 
   const identityCorpus = [
@@ -1324,9 +1540,7 @@ function evaluateChannelIdentityForBrain(params: {
   const pinnedPillar = prefs?.pillar && prefs.pillar !== 'auto' ? prefs.pillar : null;
   const resolvedPillarId: ResolvedChannelPillarId = pinnedPillar ?? pillarDetection.id;
   const pillarPinnedMismatch = Boolean(
-    pinnedPillar &&
-      pinnedPillar !== pillarDetection.id &&
-      pillarDetection.confidence === 'high',
+    pinnedPillar && pinnedPillar !== pillarDetection.id && pillarDetection.confidence === 'high',
   );
   const pillarMeta = getChannelPillarMeta(resolvedPillarId);
 
@@ -1336,15 +1550,19 @@ function evaluateChannelIdentityForBrain(params: {
   const resolvedNarrativeMode: ResolvedNarrativeModeId = pinnedNarrative ?? detectedNarrativeMode;
   const narrativeModeMismatch = Boolean(
     pinnedNarrative &&
-      pinnedNarrative !== detectedNarrativeMode &&
-      (SPECULATIVE_LIFE_UAP_RE.test(identityCorpus) ||
-        pillarDetection.confidence === 'high'),
+    pinnedNarrative !== detectedNarrativeMode &&
+    (SPECULATIVE_LIFE_UAP_RE.test(identityCorpus) || pillarDetection.confidence === 'high'),
   );
   const narrativeMeta = getNarrativeModeMeta(resolvedNarrativeMode);
 
   const isTimelyDiscoveryTopic = TIMELY_DISCOVERY_RE.test(identityCorpus);
+  const autoProductionLevel: ProductionLevelId = isTimelyDiscoveryTopic
+    ? 'discovery_update'
+    : 'standard';
   const productionLevel: ProductionLevelId =
-    prefs?.productionLevel ?? (isTimelyDiscoveryTopic ? 'discovery_update' : 'standard');
+    !prefs?.productionLevel || prefs.productionLevel === 'auto'
+      ? autoProductionLevel
+      : prefs.productionLevel;
   const prodMeta = getProductionLevelMeta(productionLevel);
 
   const isSensitiveOrSpeculativeLifeTopic =
@@ -1354,7 +1572,9 @@ function evaluateChannelIdentityForBrain(params: {
 
   const esaWebbAttributionNeeded =
     ESA_WEBB_LICENSE_RE.test(identityCorpus) ||
-    (session?.externalSources ?? []).some((s) => ESA_WEBB_LICENSE_RE.test(`${s.url} ${s.publisher}`));
+    (session?.externalSources ?? []).some((s) =>
+      ESA_WEBB_LICENSE_RE.test(`${s.url} ${s.publisher}`),
+    );
 
   const tone = prefs?.tone ?? 'scientific';
   const promptMode = prefs?.mode ?? 'long';
@@ -1367,22 +1587,32 @@ function evaluateChannelIdentityForBrain(params: {
 
   // Cross-tab signal mining across standalone tabs + snapshot
   const radarMatched = engineTabMatches.find(
-    (m) => m.engineId === 'opportunityRadar' && (m.status === 'matched_fresh' || m.status === 'matched_stale'),
+    (m) =>
+      m.engineId === 'opportunityRadar' &&
+      (m.status === 'matched_fresh' || m.status === 'matched_stale'),
   );
   const searchMatched = engineTabMatches.find(
-    (m) => m.engineId === 'youtubeSearch' && (m.status === 'matched_fresh' || m.status === 'matched_stale'),
+    (m) =>
+      m.engineId === 'youtubeSearch' &&
+      (m.status === 'matched_fresh' || m.status === 'matched_stale'),
   );
   const pythonMatched = engineTabMatches.find(
-    (m) => m.engineId === 'pythonScout' && (m.status === 'matched_fresh' || m.status === 'matched_stale'),
+    (m) =>
+      m.engineId === 'pythonScout' &&
+      (m.status === 'matched_fresh' || m.status === 'matched_stale'),
   );
   const channelMatched = engineTabMatches.find(
-    (m) => m.engineId === 'channelAnalyzer' && (m.status === 'matched_fresh' || m.status === 'matched_stale'),
+    (m) =>
+      m.engineId === 'channelAnalyzer' &&
+      (m.status === 'matched_fresh' || m.status === 'matched_stale'),
   );
 
   const radarItems = radarMatched ? (tabCaches?.lastRadar?.items ?? []) : [];
   const searchItems = searchMatched ? (tabCaches?.lastSearch?.items ?? []) : [];
   const breakoutRadarCount = radarItems.filter((item) => {
-    const subs = item.channelId ? (tabCaches?.lastRadar?.subscriberCounts?.[item.channelId] ?? 0) : 0;
+    const subs = item.channelId
+      ? (tabCaches?.lastRadar?.subscriberCounts?.[item.channelId] ?? 0)
+      : 0;
     const views = parseVideoViews(item);
     return subs > 0 && views > 0 && views / subs >= 2.5;
   }).length;
@@ -1391,9 +1621,7 @@ function evaluateChannelIdentityForBrain(params: {
     .filter((d): d is number => d !== null && d > 0);
   const searchShortRatioPct =
     searchDurations.length >= 3
-      ? Math.round(
-          (searchDurations.filter((d) => d <= 182).length / searchDurations.length) * 100,
-        )
+      ? Math.round((searchDurations.filter((d) => d <= 182).length / searchDurations.length) * 100)
       : 0;
   const staleTabLabels = engineTabMatches
     .filter((m) => m.status === 'matched_stale')
@@ -1470,9 +1698,9 @@ function evaluateChannelIdentityForBrain(params: {
   }
 
   // Concise Cross-Tab Synthesis Verdict (fits cleanly in 1-2 lines)
-  const matchedTabs = engineTabMatches.filter(
-    (m) => m.status === 'matched_fresh' || m.status === 'matched_stale',
-  );
+  const matchedFreshTabs = engineTabMatches.filter((m) => m.status === 'matched_fresh');
+  const matchedStaleTabs = engineTabMatches.filter((m) => m.status === 'matched_stale');
+  const matchedTabs = [...matchedFreshTabs, ...matchedStaleTabs];
   let crossTabSynthesisFa: string;
   if (matchedTabs.length > 0) {
     const signalParts: string[] = [];
@@ -1486,7 +1714,9 @@ function evaluateChannelIdentityForBrain(params: {
       signalParts.push(`الگوی کانال ${channelMatched.queryOrTarget.slice(0, 26)}`);
     }
     if (searchMatched && breakoutRadarCount === 0) {
-      signalParts.push(`${searchMatched.count} نتیجه سرچ با انطباق ${searchMatched.coherenceScore}٪`);
+      signalParts.push(
+        `${searchMatched.count} نتیجه سرچ با انطباق ${searchMatched.coherenceScore}٪`,
+      );
     }
     const offTopicNote =
       differentTopicTabs.length > 0 && differentTopicTabs.length < 4
@@ -1506,7 +1736,9 @@ function evaluateChannelIdentityForBrain(params: {
   }
 
   // Editorial Fit Score (0-100)
-  const peerCount = (session?.externalSources ?? []).filter((s) => s.peerReviewed && !s.isPreprint).length;
+  const peerCount = (session?.externalSources ?? []).filter(
+    (s) => s.peerReviewed && !s.isPreprint,
+  ).length;
   const instCount = (session?.externalSources ?? []).filter(
     (s) => s.sourceType === 'institutional' || s.sourceType === 'primary',
   ).length;
@@ -1520,7 +1752,11 @@ function evaluateChannelIdentityForBrain(params: {
   if (VISUAL_2D_EVIDENCE_RE.test(identityCorpus)) editorialFitScore += 5;
   if (unfairAngle) editorialFitScore += 7;
   if (peerCount > 0 || instCount > 0) editorialFitScore += 6;
-  if (matchedTabs.length > 0 || (synthesis?.corroboratedVideos.length ?? 0) > 0) editorialFitScore += 4;
+  if (matchedFreshTabs.length > 0 || (synthesis?.corroboratedVideos.length ?? 0) > 0) {
+    editorialFitScore += 4;
+  } else if (matchedStaleTabs.length > 0) {
+    editorialFitScore -= 3;
+  }
   if (isTragicTopic && (tone === 'casual' || tone === 'mindblowing')) editorialFitScore -= 18;
   if (isLifeUapTopic && tone === 'mindblowing') editorialFitScore -= 12;
   if (mode === 'manual' && brief.length < 20 && !topic) editorialFitScore -= 15;
@@ -1542,7 +1778,8 @@ function evaluateChannelIdentityForBrain(params: {
       ? 'در مرحله ۳ حتمأ منابع داوری‌شده متعارض و caveats خطا را ثبت کنید تا مرز «شواهد vs فرضیه» رعایت شود.'
       : `در ممیزی Stage B زاویه غیرتکراری (فراتر از noun-swap) را برای «${pillarMeta.labelFa}» قفل کنید.`;
   } else if (!stepper.hasStep4Done) {
-    stageVerdictFa = 'در مرحله ۴ شکاف شواهد و تعادل علم/داستان را کامل کنید تا امتیاز انسانی‌سازی پرامپت افت نکند.';
+    stageVerdictFa =
+      'در مرحله ۴ شکاف شواهد و تعادل علم/داستان را کامل کنید تا امتیاز انسانی‌سازی پرامپت افت نکند.';
   } else {
     stageVerdictFa = `تأیید هویت V2.1 (${editorialFitScore}٪): آماده نگاشت «شواهد ← مکانیزم ← ابهام باز» و خروجی دوفایلی CosyVoice (${cosyPreview}).`;
   }
@@ -1670,7 +1907,9 @@ export function recommendSmartStudioSettings(params: {
   } else if (channelIdentity.detectedNarrativeMode === 'investigation') {
     recTone = 'storytelling';
     toneReasonFa = 'بر پایه حالت روایت تحقیقی V2.1، لحن قصه‌گوی مبتنی بر شواهد انتخاب شد.';
-  } else if (semanticAxes.some((a) => a.id === 'compact_objects_gravity' || a.id === 'cosmology_dark')) {
+  } else if (
+    semanticAxes.some((a) => a.id === 'compact_objects_gravity' || a.id === 'cosmology_dark')
+  ) {
     recTone = 'cinematic';
     toneReasonFa = 'موضوع کیهان‌شناسی/اجرام فشرده ظرفیت سینمایی و مقیاس‌بندی بالا دارد.';
   }
@@ -1739,15 +1978,17 @@ export function recommendSmartStudioSettings(params: {
     });
   }
 
-  const curProd = prefs?.productionLevel ?? 'standard';
-  if (curProd !== recProductionLevel) {
+  const curProd = prefs?.productionLevel ?? 'auto';
+  if (curProd !== 'auto' && curProd !== recProductionLevel) {
     applyPatch.productionLevel = recProductionLevel;
     diffs.push({
       key: 'productionLevel',
       labelFa: 'سطح تولید',
       currentLabelFa: getProductionLevelMeta(curProd).labelFa,
       recommendedLabelFa: getProductionLevelMeta(recProductionLevel).labelFa,
-      reasonFa: isTimely ? 'موضوع رصد تازه (Discovery Update) است.' : 'عمق داده‌های موضوع سطح پرچم‌دار را پشتیبانی می‌کند.',
+      reasonFa: isTimely
+        ? 'موضوع رصد تازه (Discovery Update) است.'
+        : 'عمق داده‌های موضوع سطح پرچم‌دار را پشتیبانی می‌کند.',
     });
   }
 
@@ -1836,6 +2077,22 @@ export function recommendSmartStudioSettings(params: {
   };
 }
 
+export function resolveActiveProjectTopicAndBrief(
+  project: Pick<ResearchProject, 'name' | 'description'>,
+  prefs?: Pick<ProjectStudioPrefs, 'promptSourceMode' | 'manualTopic' | 'manualBrief'>,
+): { mode: 'research' | 'manual'; topic: string; brief: string } {
+  const mode = prefs?.promptSourceMode ?? 'research';
+  const topic = (
+    mode === 'manual' ? prefs?.manualTopic?.trim() || project.name : project.name
+  ).trim();
+  const brief = (
+    mode === 'manual'
+      ? prefs?.manualBrief?.trim() || project.description?.trim() || ''
+      : project.description?.trim() || ''
+  ).trim();
+  return { mode, topic, brief };
+}
+
 export function assessWorkspaceBrainState(params: {
   project: Pick<ResearchProject, 'id' | 'name' | 'description' | 'storyIds' | 'videoIds'>;
   prefs?: ProjectStudioPrefs;
@@ -1852,17 +2109,7 @@ export function assessWorkspaceBrainState(params: {
   };
 }): WorkspaceBrainAssessment {
   const nowMs = params.nowMs ?? Date.now();
-  const mode = params.prefs?.promptSourceMode ?? 'research';
-  const topic = (
-    mode === 'manual'
-      ? params.prefs?.manualTopic?.trim() || params.project.name
-      : params.project.name
-  ).trim();
-  const brief = (
-    mode === 'manual'
-      ? params.prefs?.manualBrief?.trim() || params.project.description?.trim() || ''
-      : params.project.description?.trim() || ''
-  ).trim();
+  const { mode, topic, brief } = resolveActiveProjectTopicAndBrief(params.project, params.prefs);
   const profile = buildTopicSemanticProfile(topic, brief);
   const session = params.session;
   const gateSufficiencyMet = Boolean(session?.sufficiencyMet);

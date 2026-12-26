@@ -250,8 +250,7 @@ export function verifyStage1Authorization(params: {
     );
     const newerPkgTime = Date.parse(latestPkg.createdAt);
     const importTime = Date.parse(latestImport.importedAt);
-    const exportedAfterByOrder =
-      matchedPkgIdx >= 0 && discoveryPackages.length - 1 > matchedPkgIdx;
+    const exportedAfterByOrder = matchedPkgIdx >= 0 && discoveryPackages.length - 1 > matchedPkgIdx;
     const exportedAfterByTime =
       Number.isFinite(newerPkgTime) && Number.isFinite(importTime) && newerPkgTime >= importTime;
     if (exportedAfterByOrder || exportedAfterByTime) {
@@ -451,10 +450,18 @@ export function verifyStage4Authorization(params: {
     if (!pkg) return false;
     const boundSnapPlanId = rec.snapshotPlanRequestId ?? pkg.snapshotPlanRequestId;
     const boundSnapCapturedAt = rec.snapshotCapturedAt ?? pkg.snapshotCapturedAt;
-    if (boundSnapPlanId && currentSnap?.planRequestId && boundSnapPlanId !== currentSnap.planRequestId) {
+    if (
+      boundSnapPlanId &&
+      currentSnap?.planRequestId &&
+      boundSnapPlanId !== currentSnap.planRequestId
+    ) {
       return false;
     }
-    if (boundSnapCapturedAt && currentSnap?.collectedAt && boundSnapCapturedAt !== currentSnap.collectedAt) {
+    if (
+      boundSnapCapturedAt &&
+      currentSnap?.collectedAt &&
+      boundSnapCapturedAt !== currentSnap.collectedAt
+    ) {
       return false;
     }
     return true;
@@ -470,8 +477,8 @@ export function verifyStage4Authorization(params: {
       stale: pendingRecuration,
       blockedByStage: 3,
       reasonFa: pendingRecuration
-        ? session.pendingRecurationReasonFa ??
-          'مرحله ۴ قفل است: داده‌های جدید پیگیری وارد Snapshot شده‌اند و باید دوباره در مرحله ۳ (Stage B) ممیزی شوند.'
+        ? (session.pendingRecurationReasonFa ??
+          'مرحله ۴ قفل است: داده‌های جدید پیگیری وارد Snapshot شده‌اند و باید دوباره در مرحله ۳ (Stage B) ممیزی شوند.')
         : 'مرحله ۴ قفل است: ابتدا در مرحله ۳ بسته ممیزی (Stage B) را دریافت و پاسخ معتبر آن را Import کنید.',
     };
   }
@@ -514,10 +521,18 @@ export function derivePipelineStepperState(params: {
       if (!pkg) return false;
       const boundSnapPlanId = rec.snapshotPlanRequestId ?? pkg.snapshotPlanRequestId;
       const boundSnapCapturedAt = rec.snapshotCapturedAt ?? pkg.snapshotCapturedAt;
-      if (boundSnapPlanId && currentSnap?.planRequestId && boundSnapPlanId !== currentSnap.planRequestId) {
+      if (
+        boundSnapPlanId &&
+        currentSnap?.planRequestId &&
+        boundSnapPlanId !== currentSnap.planRequestId
+      ) {
         return false;
       }
-      if (boundSnapCapturedAt && currentSnap?.collectedAt && boundSnapCapturedAt !== currentSnap.collectedAt) {
+      if (
+        boundSnapCapturedAt &&
+        currentSnap?.collectedAt &&
+        boundSnapCapturedAt !== currentSnap.collectedAt
+      ) {
         return false;
       }
       return true;

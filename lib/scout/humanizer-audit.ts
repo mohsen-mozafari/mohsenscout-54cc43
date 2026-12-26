@@ -225,8 +225,7 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
     const isHardHeader =
       /^\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(trimmed) ||
       /^Instruction\s*:/i.test(trimmed) ||
-      ((prevLineBlank || !inTextBlock) &&
-        /^(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed));
+      ((prevLineBlank || !inTextBlock) && /^(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed));
     if (isHardHeader || isCosyStopFooterLine(trimmed, prevLineBlank)) {
       flushPara();
       inTextBlock = false;
@@ -455,10 +454,10 @@ function stripCueAndCosyTagsForProse(raw: string): string {
 }
 
 function splitParagraphs(text: string): string[] {
-  return text
-    .split(/\n{2,}|\n/)
-    .map((p) => p.trim())
-    .filter((p) => p.split(/\s+/).filter(Boolean).length >= 5);
+  const blocks = text.includes('\n\n') ? text.split(/\n{2,}/) : text.split(/\n/);
+  return blocks
+    .map((p) => p.replace(/\s+/g, ' ').trim())
+    .filter((p) => p.split(/\s+/).filter(Boolean).length >= 2);
 }
 
 const ABBREV_DOT_PLACEHOLDER = '\uE000';
@@ -477,11 +476,25 @@ function restoreAbbreviations(input: string): string {
 }
 
 function splitSentences(text: string): string[] {
-  const protectedText = protectAbbreviationsForSplit(text.replace(/\n+/g, '. '));
+  const normalizedParagraphs = text
+    .replace(/\r\n?/g, '\n')
+    .replace(/\n{2,}/g, '. ')
+    .replace(/\n/g, ' ');
+  const protectedText = protectAbbreviationsForSplit(normalizedParagraphs);
   return protectedText
     .split(/(?<=[.!?])\s+/)
     .map((s) => restoreAbbreviations(s).trim())
     .filter((s) => s.split(/\s+/).filter(Boolean).length >= 2);
+}
+
+function normalizeAuditWordTokens(txt: string): Set<string> {
+  return new Set(
+    txt
+      .toLowerCase()
+      .replace(/[^a-z0-9\s]/g, ' ')
+      .split(/\s+/)
+      .filter((w) => w.length >= 4),
+  );
 }
 
 function stdDev(nums: number[]): number {
@@ -703,7 +716,8 @@ export function auditEnglishScriptForHumanAndTts(
     spokenText.match(
       /\b\d+(?:\.\d+)?\s*(?:Gyr|Myr|kyr|Mpc|kpc|pc|AU|ppm|ppb|TeV|GeV|MeV|keV|eV|nm|μm|µm)\b/g,
     ) ?? [];
-  const unicodeSuperscripts = spokenText.match(/(?:[A-Za-z0-9)][²³¹⁰⁴⁵⁶⁷⁸⁹⁻⁺]+|[²³¹⁰⁴⁵⁶⁷⁸⁹⁻⁺]{2,})/g) ?? [];
+  const unicodeSuperscripts =
+    spokenText.match(/(?:[A-Za-z0-9)][²³¹⁰⁴⁵⁶⁷⁸⁹⁻⁺]+|[²³¹⁰⁴⁵⁶⁷⁸⁹⁻⁺]{2,})/g) ?? [];
   const toleranceAndCompare = spokenText.match(/(?:±|[≤≥<>])\s*\d[\d,.]*/g) ?? [];
   const pctSymbols = spokenText.match(/\b\d+(?:\.\d+)?%/g) ?? [];
   const vsAbbr = spokenText.match(/\b(?:vs|e\.g|i\.e)\./gi) ?? [];
@@ -1227,7 +1241,9 @@ export function auditEnglishScriptForHumanAndTts(
         titleFa: `بخش توضیحی یکنواخت طولانی (${maxMonotoneStreak} جمله پیاپی بدون چرخش کنجکاوی/Re-hook)`,
         detailFa:
           'در ادامه ویدیو، جمله‌های توضیحی طولانی بدون قلاب کنجکاوی یا ضرباهنگ کوتاه کنار هم چیده شده‌اند و خطر افت Retention را بالا می‌برند.',
-        examples: [`${maxMonotoneStreak} consecutive declarative sentences without a curiosity turn`],
+        examples: [
+          `${maxMonotoneStreak} consecutive declarative sentences without a curiosity turn`,
+        ],
         fixInstructionEn: `Insert a sharp 3–6 word pattern-break or curiosity pivot inside the ${maxMonotoneStreak}-sentence declarative stretch to keep viewer retention active.`,
       });
     }
@@ -1328,8 +1344,7 @@ export function auditEnglishScriptForHumanAndTts(
         category: 'rhythm',
         severity: 'warning',
         titleFa: `تکرار شروع پاراگراف‌ها با «${topOpener}» (${topCount} از ${paragraphs.length})`,
-        detailFa:
-          'شروع بیش از ۳۵٪ پاراگراف‌ها با یک واژه تکراری حس قالبی و ماشینی ایجاد می‌کند.',
+        detailFa: 'شروع بیش از ۳۵٪ پاراگراف‌ها با یک واژه تکراری حس قالبی و ماشینی ایجاد می‌کند.',
         examples: [`"${topOpener}..." × ${topCount}`],
         fixInstructionEn: `Vary paragraph openings: "${topOpener}" starts ${topCount}/${paragraphs.length} paragraphs.`,
       });
@@ -1369,8 +1384,9 @@ export function auditEnglishScriptForHumanAndTts(
 
   const oovAcronyms = Array.from(
     new Set(
-      spokenText.match(/\b(?:JWST|TRAPPIST-?1|K2-18b|Sgr\s*A\*?|CMB|EHT|LIGO|ESO|ALMA|VLT|CHIME|GRB)\b/g) ??
-        [],
+      spokenText.match(
+        /\b(?:JWST|TRAPPIST-?1|K2-18b|Sgr\s*A\*?|CMB|EHT|LIGO|ESO|ALMA|VLT|CHIME|GRB)\b/g,
+      ) ?? [],
     ),
   );
   if (oovAcronyms.length > 0) {
@@ -1387,16 +1403,8 @@ export function auditEnglishScriptForHumanAndTts(
   }
 
   if (options.lockedTitle?.trim() && options.lockedThumbnailText?.trim()) {
-    const normalizeTokens = (txt: string) =>
-      new Set(
-        txt
-          .toLowerCase()
-          .replace(/[^a-z0-9\s]/g, ' ')
-          .split(/\s+/)
-          .filter((w) => w.length >= 4),
-      );
-    const titleWords = normalizeTokens(options.lockedTitle);
-    const thumbWords = normalizeTokens(options.lockedThumbnailText);
+    const titleWords = normalizeAuditWordTokens(options.lockedTitle);
+    const thumbWords = normalizeAuditWordTokens(options.lockedThumbnailText);
     const cleanTitle = options.lockedTitle.toLowerCase().replace(/[^a-z0-9]/g, '');
     const cleanThumb = options.lockedThumbnailText.toLowerCase().replace(/[^a-z0-9]/g, '');
     if (cleanTitle && cleanThumb && cleanTitle === cleanThumb) {
@@ -1408,14 +1416,16 @@ export function auditEnglishScriptForHumanAndTts(
         titleFa: 'تیتر و متن تامنیل کاملاً تکراری هستند',
         detailFa: 'متن تامنیل باید مکمل تیتر باشد نه تکرار کلمه‌به‌کلمه آن.',
         examples: [options.lockedTitle, options.lockedThumbnailText],
-        fixInstructionEn: 'Rewrite the thumbnail text so it complements rather than duplicates the title verbatim.',
+        fixInstructionEn:
+          'Rewrite the thumbnail text so it complements rather than duplicates the title verbatim.',
       });
     } else if (titleWords.size > 0 && thumbWords.size > 0) {
       const hookWords = options.lockedOpeningHook?.trim()
-        ? normalizeTokens(options.lockedOpeningHook)
+        ? normalizeAuditWordTokens(options.lockedOpeningHook)
         : new Set<string>();
       const thumbMatchesTitle = [...thumbWords].some((w) => titleWords.has(w));
-      const hookMatchesTitle = hookWords.size === 0 || [...hookWords].some((w) => titleWords.has(w));
+      const hookMatchesTitle =
+        hookWords.size === 0 || [...hookWords].some((w) => titleWords.has(w));
       if (!thumbMatchesTitle && !hookMatchesTitle) {
         structureScore -= 6;
         findings.push({
@@ -1426,7 +1436,8 @@ export function auditEnglishScriptForHumanAndTts(
           detailFa:
             'این ممکن است نشان‌دهنده گسست وعده کلیک (Click Promise) باشد؛ مطمئن شو مخاطب از تامنیل به قلاب ۵ ثانیه اول پل واضحی می‌بیند.',
           examples: [options.lockedTitle.slice(0, 60), options.lockedThumbnailText.slice(0, 40)],
-          fixInstructionEn: 'Ensure the title, thumbnail text, and opening hook share the same core mystery promise.',
+          fixInstructionEn:
+            'Ensure the title, thumbnail text, and opening hook share the same core mystery promise.',
         });
       }
     }
@@ -1596,6 +1607,11 @@ export interface TwoFileTextMismatchDetail {
   cosySnippet: string;
   cleanSnippet: string;
   reason: string;
+  sectionIndex?: number;
+  sectionLabel?: string;
+  sentenceIndex?: number;
+  cleanLine?: string;
+  cosyLine?: string;
 }
 
 export interface TwoFileNarrationConsistencyReport {
@@ -1702,10 +1718,14 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
   for (const rawLine of lines) {
     const trimmed = rawLine.trim();
 
-    if (
-      COSY_SECTION_HEADER_RE.test(trimmed) ||
-      (/^\s*Section\s*:/i.test(trimmed) && mode !== 'text')
-    ) {
+    const isExplicitSectionHeader =
+      COSY_SECTION_HEADER_RE.test(trimmed) &&
+      (mode !== 'text' ||
+        prevLineBlank ||
+        COSY_INLINE_CODE_RE.test(trimmed) ||
+        /\|\s*Section\s*:/i.test(trimmed));
+
+    if (isExplicitSectionHeader || (/^\s*Section\s*:/i.test(trimmed) && mode !== 'text')) {
       flushCurrent();
       const codeMatch = trimmed.match(COSY_INLINE_CODE_RE);
       const secMatch = trimmed.match(/Section\s*:\s*([^|\n]+)/i);
@@ -1954,9 +1974,51 @@ export function validateTwoFileNarrationConsistency(
   const cleanExactNorm = normalizeForExactSpokenComparison(unwrappedClean);
   const exactOrderedMatch =
     cosyExactNorm.length > 0 && cleanExactNorm.length > 0 && cosyExactNorm === cleanExactNorm;
-  const firstMismatch = findFirstTextMismatch(cosyExactNorm, cleanExactNorm);
+  const rawFirstMismatch = findFirstTextMismatch(cosyExactNorm, cleanExactNorm);
   const cosySentences = extractNormalizedSentences(cosyCombinedSpoken);
   const cleanSentences = extractNormalizedSentences(unwrappedClean);
+
+  let firstMismatch: TwoFileTextMismatchDetail | undefined = rawFirstMismatch;
+  if (rawFirstMismatch) {
+    let cursor = 0;
+    let foundSectionIdx: number | undefined;
+    let foundSectionLabel: string | undefined;
+    for (let sIdx = 0; sIdx < sections.length; sIdx += 1) {
+      const sec = sections[sIdx];
+      const secNorm = normalizeForExactSpokenComparison(sec.spokenText);
+      if (!secNorm) continue;
+      const nextCursor = cursor + secNorm.length;
+      if (rawFirstMismatch.offset <= nextCursor + 1) {
+        foundSectionIdx = sIdx + 1;
+        foundSectionLabel = sec.sectionLabel;
+        break;
+      }
+      cursor = nextCursor + 1;
+    }
+    let foundSentenceIdx: number | undefined;
+    let cosyMismatchLine: string | undefined;
+    let cleanMismatchLine: string | undefined;
+    const maxCheck = Math.min(cosySentences.length, cleanSentences.length);
+    for (let j = 0; j < maxCheck; j += 1) {
+      if (
+        cosySentences[j]?.key !== cleanSentences[j]?.key ||
+        cosySentences[j]?.raw !== cleanSentences[j]?.raw
+      ) {
+        foundSentenceIdx = j + 1;
+        cosyMismatchLine = cosySentences[j]?.raw;
+        cleanMismatchLine = cleanSentences[j]?.raw;
+        break;
+      }
+    }
+    firstMismatch = {
+      ...rawFirstMismatch,
+      ...(foundSectionIdx !== undefined ? { sectionIndex: foundSectionIdx } : {}),
+      ...(foundSectionLabel ? { sectionLabel: foundSectionLabel } : {}),
+      ...(foundSentenceIdx !== undefined ? { sentenceIndex: foundSentenceIdx } : {}),
+      ...(cosyMismatchLine ? { cosyLine: truncateQuote(cosyMismatchLine, 120) } : {}),
+      ...(cleanMismatchLine ? { cleanLine: truncateQuote(cleanMismatchLine, 120) } : {}),
+    };
+  }
 
   const invalidInstructions: Array<{ sectionLabel: string; code: string; instruction: string }> =
     [];
@@ -1981,10 +2043,27 @@ export function validateTwoFileNarrationConsistency(
       cleanMetadataLeaks.push(`${pat.label}: "${truncateQuote(m, 64)}"`);
     }
   }
-  const forbiddenCosyTags = (cosyCombinedSpoken.match(COSY_FORBIDDEN_INLINE_TAG_RE) ?? []).slice(
-    0,
-    5,
-  );
+  const nonHeaderCosyLines = unwrappedCosy
+    .split('\n')
+    .filter((line) => {
+      const t = line.trim();
+      if (!t) return false;
+      if (
+        COSY_SECTION_HEADER_RE.test(t) ||
+        /^(?:Instruction|Section|Code|Speaker|Speed)\s*:/i.test(t)
+      ) {
+        return false;
+      }
+      if (/^(?:B-ROLL|Visual\s+Cue|Director\s+Cue)\s*:/i.test(t)) return false;
+      return true;
+    })
+    .join('\n');
+  const forbiddenCosyTags = Array.from(
+    new Set([
+      ...(cosyCombinedSpoken.match(COSY_FORBIDDEN_INLINE_TAG_RE) ?? []),
+      ...(nonHeaderCosyLines.match(COSY_FORBIDDEN_INLINE_TAG_RE) ?? []),
+    ]),
+  ).slice(0, 6);
 
   // Exact multiset + LCS alignment for missing, extra, and out-of-order sentences
   const cleanCounts = new Map<string, number>();
@@ -2157,13 +2236,22 @@ export function validateTwoFileNarrationConsistency(
   }
 
   if (sections.length > 0 && cleanExactNorm.length > 0 && !exactOrderedMatch && firstMismatch) {
+    const locParts = [
+      firstMismatch.sectionIndex
+        ? `Section ${firstMismatch.sectionIndex}${firstMismatch.sectionLabel ? ` (${firstMismatch.sectionLabel})` : ''}`
+        : '',
+      firstMismatch.sentenceIndex ? `Sentence #${firstMismatch.sentenceIndex}` : '',
+    ]
+      .filter(Boolean)
+      .join(' · ');
     issues.push({
       id: 'exact-text-mismatch',
       severity: 'critical',
-      titleFa: `عدم تطابق دقیق کاراکتربه‌کاراکتر متن گفتاری دو فایل (آفست ${firstMismatch.offset})`,
+      titleFa: `عدم تطابق دقیق کاراکتربه‌کاراکتر متن گفتاری دو فایل (آفست ${firstMismatch.offset}${locParts ? ` — ${locParts}` : ''})`,
       detailFa:
         'متن گفتاری `Text to synthesize:` و `clean_tts_script.txt` باید پس از حذف فقط تگ‌های مجاز CosyVoice (`[breath]`, `[laughter]`, `<strong>`, `<laughter>`) و نرمال‌سازی فاصله‌ها دقیقاً برابر و هم‌ترتیب باشد (حروف بزرگ/کوچک، اعداد و علائم نگارشی هم باید کاملاً یکسان باشد).',
       examples: [
+        ...(locParts ? [locParts] : []),
         firstMismatch.reason,
         `CosyVoice: "${firstMismatch.cosySnippet}"`,
         `Clean TTS: "${firstMismatch.cleanSnippet}"`,

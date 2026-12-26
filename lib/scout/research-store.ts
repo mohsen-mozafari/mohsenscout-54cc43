@@ -16,6 +16,7 @@ import { URL } from './urls';
 import { defaultOptions, type Options, type Video } from './youtube';
 import type { ExternalResearchSession, ProjectStudioPrefs } from './research-types';
 import { extractLegacyResearchMapFromSection } from './legacy-ai-migration';
+import { usePipelineRuntime } from './pipeline-runtime-store';
 import { mergeProjectResearchSessions } from './research-quality-helpers';
 import type { ChannelDataset } from './vendor/tubescope/types';
 import {
@@ -295,7 +296,7 @@ const projectStudioPrefsSchema: z.ZodType<ProjectStudioPrefs> = z.object({
     .enum(['auto', 'defies_expectations', 'worlds_beyond_earth', 'cosmic_mysteries'])
     .optional(),
   narrativeMode: z.enum(['auto', 'investigation', 'mechanism_scale']).optional(),
-  productionLevel: z.enum(['standard', 'signature', 'discovery_update']).optional(),
+  productionLevel: z.enum(['auto', 'standard', 'signature', 'discovery_update']).optional(),
   persianStyle: z.enum(['natural', 'faithful']).optional(),
   customFocus: z.string().optional(),
   selectedAngle: z.string().optional(),
@@ -310,10 +311,40 @@ const projectStudioPrefsSchema: z.ZodType<ProjectStudioPrefs> = z.object({
 });
 
 const PROJECT_LIVE_CACHE_MAX = 15;
-const RESEARCH_SESSIONS_MAX = 15;
-const PROJECT_STUDIO_PREFS_MAX = 30;
+const RESEARCH_SESSIONS_MAX = 40;
+const PROJECT_STUDIO_PREFS_MAX = 80;
 const RADAR_HISTORY_MAX = 600;
 const RADAR_HISTORY_MIN_GAP_MS = 15 * 60_000;
+
+function trimMapPreferActiveProjects<T>(
+  map: Record<string, T>,
+  projects: ResearchProject[],
+  max: number,
+  getRecency: (value: T) => number,
+  kindLabel: string,
+  pinnedProjectId?: string | null,
+): Record<string, T> {
+  const entries = Object.entries(map);
+  if (entries.length <= max) return map;
+  const activeIds = new Set(projects.map((p) => p.id));
+  entries.sort((a, b) => {
+    const aRank = a[0] === pinnedProjectId ? 2 : activeIds.has(a[0]) ? 1 : 0;
+    const bRank = b[0] === pinnedProjectId ? 2 : activeIds.has(b[0]) ? 1 : 0;
+    if (aRank !== bRank) return bRank - aRank;
+    return getRecency(b[1]) - getRecency(a[1]);
+  });
+  const kept = entries.slice(0, max);
+  const dropped = entries.slice(max);
+  const droppedActive = dropped.filter(([id]) => activeIds.has(id));
+  if (droppedActive.length > 0) {
+    recordDiagnostic(
+      'storage',
+      'warning',
+      `${kindLabel} limit (${max}) evicted ${droppedActive.length} active project entry(ies)`,
+    );
+  }
+  return Object.fromEntries(kept);
+}
 
 function readVideoViews(video: Video): number | null {
   const raw = video.stats.find((item) => item.label === 'views')?.count;
@@ -1069,19 +1100,18 @@ export function replayPreReadyMutations(
             ? nextMap[m.projectId]
             : undefined;
           nextMap[m.projectId] = mergeProjectResearchSessions(prev, m.session);
-          const entries = Object.entries(nextMap);
-          if (entries.length > RESEARCH_SESSIONS_MAX) {
-            entries.sort(
-              (a, b) => (Date.parse(b[1].completedAt) || 0) - (Date.parse(a[1].completedAt) || 0),
-            );
-            state = {
-              ...state,
-              researchSessionsByProject: Object.fromEntries(
-                entries.slice(0, RESEARCH_SESSIONS_MAX),
-              ),
-            };
-            break;
-          }
+          const trimmedMap = trimMapPreferActiveProjects(
+            nextMap,
+            state.projects,
+            RESEARCH_SESSIONS_MAX,
+            (s) => Date.parse(s.completedAt) || 0,
+            'researchSessionsByProject',
+          );
+          state = {
+            ...state,
+            researchSessionsByProject: trimmedMap,
+          };
+          break;
         }
         state = { ...state, researchSessionsByProject: nextMap };
         break;
@@ -1104,18 +1134,14 @@ export function replayPreReadyMutations(
           ...m.patch,
           updatedAt: m.updatedAt,
         };
-        const entries = Object.entries(nextMap);
-        if (entries.length > PROJECT_STUDIO_PREFS_MAX) {
-          entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
-          state = {
-            ...state,
-            projectStudioPrefsByProject: Object.fromEntries(
-              entries.slice(0, PROJECT_STUDIO_PREFS_MAX),
-            ),
-          };
-          break;
-        }
-        state = { ...state, projectStudioPrefsByProject: nextMap };
+        const trimmedPrefs = trimMapPreferActiveProjects(
+          nextMap,
+          state.projects,
+          PROJECT_STUDIO_PREFS_MAX,
+          (p) => p.updatedAt,
+          'projectStudioPrefsByProject',
+        );
+        state = { ...state, projectStudioPrefsByProject: trimmedPrefs };
         break;
       }
       case 'setSavedVideo': {
@@ -1892,17 +1918,17 @@ export const useResearch = create<ResearchStore>((set, get) => ({
         ? nextMap[projectId]
         : undefined;
       nextMap[projectId] = mergeProjectResearchSessions(prev, session);
-      const entries = Object.entries(nextMap);
-      if (entries.length > RESEARCH_SESSIONS_MAX) {
-        entries.sort(
-          (a, b) => (Date.parse(b[1].completedAt) || 0) - (Date.parse(a[1].completedAt) || 0),
-        );
-        set({
-          researchSessionsByProject: Object.fromEntries(entries.slice(0, RESEARCH_SESSIONS_MAX)),
-        });
-        persist(get(), 'search');
-        return;
-      }
+      const trimmedMap = trimMapPreferActiveProjects(
+        nextMap,
+        get().projects,
+        RESEARCH_SESSIONS_MAX,
+        (s) => Date.parse(s.completedAt) || 0,
+        'researchSessionsByProject',
+        projectId,
+      );
+      set({ researchSessionsByProject: trimmedMap });
+      persist(get(), 'search');
+      return;
     }
     set({ researchSessionsByProject: nextMap });
     persist(get(), 'search');
@@ -1989,16 +2015,15 @@ export const useResearch = create<ResearchStore>((set, get) => ({
       ...patch,
       updatedAt,
     };
-    const entries = Object.entries(nextMap);
-    if (entries.length > PROJECT_STUDIO_PREFS_MAX) {
-      entries.sort((a, b) => b[1].updatedAt - a[1].updatedAt);
-      set({
-        projectStudioPrefsByProject: Object.fromEntries(entries.slice(0, PROJECT_STUDIO_PREFS_MAX)),
-      });
-      persist(get(), 'search');
-      return;
-    }
-    set({ projectStudioPrefsByProject: nextMap });
+    const trimmedPrefs = trimMapPreferActiveProjects(
+      nextMap,
+      get().projects,
+      PROJECT_STUDIO_PREFS_MAX,
+      (p) => p.updatedAt,
+      'projectStudioPrefsByProject',
+      projectId,
+    );
+    set({ projectStudioPrefsByProject: trimmedPrefs });
     persist(get(), 'search');
   },
 
@@ -2076,6 +2101,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
   },
 
   deleteProject(projectId) {
+    usePipelineRuntime.getState().resetProjectRuntime(projectId);
     recordPreReadyMutation(get().ready, { section: 'projects', op: 'deleteProject', projectId });
     const currentCache = get().projectLiveCache;
     const currentSessions = get().researchSessionsByProject;
@@ -2097,7 +2123,7 @@ export const useResearch = create<ResearchStore>((set, get) => ({
         projectStudioPrefsByProject: nextPrefs,
       });
       persist(get(), 'projects', true);
-      persist(get(), 'search');
+      persist(get(), 'search', true);
       return;
     }
     set({ projects: get().projects.filter((p) => p.id !== projectId) });

@@ -66,11 +66,17 @@ const INSTITUTIONAL_HOST_PATTERNS: ReadonlyArray<RegExp> = [
 ];
 
 function extractNormalizedHostname(domain?: string, url?: string): string {
-  const rawDomain = (domain ?? '').trim().toLowerCase().replace(/^www\./, '');
+  const rawDomain = (domain ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/^www\./, '');
   if (rawDomain && /^[a-z0-9.-]+\.[a-z]{2,}$/.test(rawDomain)) return rawDomain;
   if (!url) return '';
   try {
-    return new URL(url).hostname.trim().toLowerCase().replace(/^www\./, '');
+    return new URL(url).hostname
+      .trim()
+      .toLowerCase()
+      .replace(/^www\./, '');
   } catch {
     return '';
   }
@@ -134,9 +140,13 @@ export function evaluateEpistemicHealth(
     score += Math.min(30, sources.length * 8);
     if (peerReviewedCount > 0) {
       score += 22;
-      strengthsFa.push(`${peerReviewedCount} منبع داوری‌شده (دارای DOI یا دامنه علمی معتبر) ثبت شده است.`);
+      strengthsFa.push(
+        `${peerReviewedCount} منبع داوری‌شده (دارای DOI یا دامنه علمی معتبر) ثبت شده است.`,
+      );
     } else {
-      issuesFa.push('هیچ منبع داوری‌شده با DOI/دامنه علمی معتبر ثبت نشده؛ برای ادعاهای اصلی لازم است.');
+      issuesFa.push(
+        'هیچ منبع داوری‌شده با DOI/دامنه علمی معتبر ثبت نشده؛ برای ادعاهای اصلی لازم است.',
+      );
     }
     if (unverifiedPeerClaims > 0) {
       score -= Math.min(12, unverifiedPeerClaims * 4);
@@ -146,7 +156,9 @@ export function evaluateEpistemicHealth(
     }
     if (institutionalCount > 0) {
       score += 18;
-      strengthsFa.push(`${institutionalCount} منبع رسمی/علمی (NASA/ESA/STScI/مؤسسات جهانی/دانشگاهی) دارید.`);
+      strengthsFa.push(
+        `${institutionalCount} منبع رسمی/علمی (NASA/ESA/STScI/مؤسسات جهانی/دانشگاهی) دارید.`,
+      );
     } else {
       issuesFa.push('منبع رسمی نهادی (NASA/ESA/STScI/ژورنال معتبر) دیده نمی‌شود.');
     }
@@ -166,7 +178,9 @@ export function evaluateEpistemicHealth(
     }
     if (withCaveatsCount > 0) {
       score += 10;
-      strengthsFa.push(`برای ${withCaveatsCount} منبع، محدودیت/تردید علمی مشخص (caveats) ثبت شده است.`);
+      strengthsFa.push(
+        `برای ${withCaveatsCount} منبع، محدودیت/تردید علمی مشخص (caveats) ثبت شده است.`,
+      );
     } else {
       issuesFa.push('برای منابع فعلی هیچ caveat یا محدودیت علمی دقیق ثبت نشده است.');
     }
@@ -196,10 +210,14 @@ function classifyPillarForText(text: string): {
   labelFa: string;
 } {
   const lower = text.toLowerCase();
-  if (/exoplanet|moon|europa|titan|enceladus|mars|venus|ocean|atmosphere|habitab|biosign/.test(lower)) {
+  if (
+    /exoplanet|moon|europa|titan|enceladus|mars|venus|ocean|atmosphere|habitab|biosign/.test(lower)
+  ) {
     return { id: 'worlds_beyond_earth', labelFa: 'جهان‌های فراتر از زمین' };
   }
-  if (/mystery|signal|wow|frb|oumuamua|fermi|dyson|tabby|anomaly|unknown|life|alien|seti/.test(lower)) {
+  if (
+    /mystery|signal|wow|frb|oumuamua|fermi|dyson|tabby|anomaly|unknown|life|alien|seti/.test(lower)
+  ) {
     return { id: 'cosmic_mysteries', labelFa: 'معماهای کیهانی و شواهد جدید' };
   }
   return { id: 'defies_expectations', labelFa: 'جهان فراتر از انتظار' };
@@ -216,21 +234,36 @@ export function proposeViralAnglesFromSnapshot(params: {
   if (!synth) return proposals;
 
   const evidenceBase =
-    params.epistemic.peerReviewedCount > 0
-      ? 22
-      : params.epistemic.institutionalCount > 0
-        ? 18
-        : 11;
+    params.epistemic.peerReviewedCount > 0 ? 22 : params.epistemic.institutionalCount > 0 ? 18 : 11;
 
   for (const vid of synth.corroboratedVideos.slice(0, 3)) {
     const pillar = classifyPillarForText(`${params.topic} ${vid.title}`);
-    const curiosity = Math.min(20, Math.round(10 + vid.engines.length * 3 + (vid.coherenceScore >= 70 ? 2 : 0)));
-    const story = vid.momentumScore && vid.momentumScore >= 60 ? 18 : vid.momentumScore && vid.momentumScore >= 35 ? 15 : 12;
-    const angleScore = Math.min(10, 5 + (vid.engines.length >= 2 ? 3 : 1) + (vid.title.includes('?') ? 2 : 1));
-    const visual2D = /scale|orbit|layer|black hole|wave|field|ocean|atmosphere|spectrum|signal|star/i.test(`${params.topic} ${vid.title}`) ? 9 : 6;
+    const curiosity = Math.min(
+      20,
+      Math.round(10 + vid.engines.length * 3 + (vid.coherenceScore >= 70 ? 2 : 0)),
+    );
+    const story =
+      vid.momentumScore && vid.momentumScore >= 60
+        ? 18
+        : vid.momentumScore && vid.momentumScore >= 35
+          ? 15
+          : 12;
+    const angleScore = Math.min(
+      10,
+      5 + (vid.engines.length >= 2 ? 3 : 1) + (vid.title.includes('?') ? 2 : 1),
+    );
+    const visual2D =
+      /scale|orbit|layer|black hole|wave|field|ocean|atmosphere|spectrum|signal|star/i.test(
+        `${params.topic} ${vid.title}`,
+      )
+        ? 9
+        : 6;
     const evergreen = /202[0-9]|today|breaking|yesterday|this week/i.test(vid.title) ? 6 : 9;
     const solo = 4;
-    const total = Math.min(100, evidenceBase + curiosity + story + angleScore + visual2D + evergreen + solo);
+    const total = Math.min(
+      100,
+      evidenceBase + curiosity + story + angleScore + visual2D + evergreen + solo,
+    );
     proposals.push({
       title: `How We Actually Know: ${vid.title}`,
       pillarId: pillar.id,
@@ -251,7 +284,10 @@ export function proposeViralAnglesFromSnapshot(params: {
     const visual2D = /why|how|size|far|deep|orbit|inside|looks like|sound/i.test(cleanQ) ? 8 : 6;
     const evergreen = /202[0-9]|today|now|this week/i.test(cleanQ) ? 6 : 9;
     const solo = 4;
-    const total = Math.min(100, evidenceBase + curiosity + story + angleScore + visual2D + evergreen + solo);
+    const total = Math.min(
+      100,
+      evidenceBase + curiosity + story + angleScore + visual2D + evergreen + solo,
+    );
     proposals.push({
       title: `Audience Question Angle: ${cleanQ.slice(0, 72)}`,
       pillarId: pillar.id,
@@ -359,7 +395,9 @@ export function buildExternalAiCrossExamPrompt(params: {
         `Viewers expressed these common misconceptions in comments: ${params.synthesis.audienceSignals.misconceptions
           .slice(0, 3)
           .map((m) => `"${m}"`)
-          .join(' | ')}. Identify the strongest physics counter-evidence and empirical demonstrations to debunk them clearly.`,
+          .join(
+            ' | ',
+          )}. Identify the strongest physics counter-evidence and empirical demonstrations to debunk them clearly.`,
       );
     }
     if (params.synthesis.audienceSignals?.skepticChallenges?.length > 0) {

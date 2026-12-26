@@ -585,9 +585,15 @@ void test('Internal Brain deeply integrates Channel Identity V2.1, cross-tab sig
   });
   assert.equal(alignedBrain.channelIdentity.pillarPinnedMismatch, false);
   assert.equal(alignedBrain.channelIdentity.narrativeModeMismatch, false);
-  assert.ok(alignedBrain.channelIdentity.editorialFitScore > mismatchedBrain.channelIdentity.editorialFitScore);
+  assert.ok(
+    alignedBrain.channelIdentity.editorialFitScore >
+      mismatchedBrain.channelIdentity.editorialFitScore,
+  );
   assert.ok(alignedBrain.channelIdentity.recommendedCosyCodes.includes('N'));
-  assert.ok(alignedBrain.channelIdentity.stageVerdictFa.includes('مرحله ۳') || alignedBrain.channelIdentity.stageVerdictFa.length > 20);
+  assert.ok(
+    alignedBrain.channelIdentity.stageVerdictFa.includes('مرحله ۳') ||
+      alignedBrain.channelIdentity.stageVerdictFa.length > 20,
+  );
 });
 
 void test('Embedded 16-axis semantic brain engine stems astrophysics morphology, disambiguates homonyms, and classifies comments', () => {
@@ -707,7 +713,10 @@ void test('Smart studio auto-settings preserve research fingerprint, respect pro
   });
 
   // In research mode, stale manualTopic must NOT leak into profile or warnings
-  assert.equal(assessment.channelIdentity.editorialWarningsFa.some((w) => w.includes('شورتس')), true);
+  assert.equal(
+    assessment.channelIdentity.editorialWarningsFa.some((w) => w.includes('شورتس')),
+    true,
+  );
 
   const smartRec = recommendSmartStudioSettings({
     topic: 'Breaking 2026 JWST Discovery of K2-18b Spectrum',
@@ -867,7 +876,10 @@ void test('Coordinator single-engine channelAnalyzer retry harvests snapshot tar
     },
   });
 
-  assert.ok(seenChannels.length >= 1, 'Expected snapshot channel harvesting on single-engine retry');
+  assert.ok(
+    seenChannels.length >= 1,
+    'Expected snapshot channel harvesting on single-engine retry',
+  );
   assert.ok(seenIntelIds.includes('vid_new_enrich_2'));
   assert.equal(seenIntelIds.includes('vid_k218b_01'), false);
   assert.equal(res.statuses.channelAnalyzer, 'complete');
@@ -884,5 +896,3 @@ void test('Research tab shows ONE minimal Internal Brain box with only project r
   assert.match(cardSrc, /مغز داخلی · آمادگی \{brainAssessment\.readinessScore\}٪/);
   assert.match(studioSrc, /تنظیم خودکار هوشمند \(مغز داخلی\)/);
 });
-
-

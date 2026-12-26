@@ -30,6 +30,7 @@ export interface ScriptAuditPackageMeta {
   acceptedRequestIds: string[];
   fileName: string;
   fingerprint: string;
+  scriptContentHash?: string;
 }
 
 export interface ExternalScriptAuditState {
@@ -230,7 +231,11 @@ export const usePipelineRuntime = create<PipelineRuntimeStore>((set) => ({
     });
   },
   resetProjectRuntime: (projectId) => {
-    cancelPipelineRun(projectId);
+    // Invalidate token BEFORE aborting so async AbortError handlers never save ghost sessions after deleteProject.
+    activeRunTokens.delete(projectId);
+    const controller = activeControllers.get(projectId);
+    activeControllers.delete(projectId);
+    controller?.abort();
     set((state) => {
       if (!(projectId in state.byProject)) return state;
       const next = { ...state.byProject };

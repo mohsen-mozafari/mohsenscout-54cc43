@@ -926,11 +926,50 @@ export function mergeProjectResearchSessions(
     claimMap.set(fc.claim.trim().toLowerCase(), fc);
   }
 
+  const mergedRejectedMap = new Map<
+    string,
+    ExternalResearchSession['audit']['rejectedItems'][number]
+  >();
+  if (isRecurationAdditive) {
+    for (const r of prev.audit.rejectedItems ?? []) {
+      const rk = (r.idOrHandle || r.label).trim().toLowerCase();
+      if (rk) mergedRejectedMap.set(rk, r);
+    }
+  }
+  for (const r of next.audit.rejectedItems ?? []) {
+    const rk = (r.idOrHandle || r.label).trim().toLowerCase();
+    if (rk) mergedRejectedMap.set(rk, r);
+  }
+
+  const mergeStringList = (prevList?: string[], nextList?: string[]) =>
+    isRecurationAdditive
+      ? Array.from(new Set([...(prevList ?? []), ...(nextList ?? [])]))
+      : nextList;
+
+  const mergedCandidateAngles = (() => {
+    if (!isRecurationAdditive) return next.audit.candidateAngles;
+    const seen = new Set<string>();
+    const combined: NonNullable<ExternalResearchSession['audit']['candidateAngles']> = [];
+    for (const angle of [
+      ...(next.audit.candidateAngles ?? []),
+      ...(prev.audit.candidateAngles ?? []),
+    ]) {
+      const key = angle.title.trim().toLowerCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      combined.push(angle);
+    }
+    return combined.length > 0 ? combined : undefined;
+  })();
+
   const mergedAudit = {
     ...prev.audit,
     ...next.audit,
     acceptedVideos: [...videoMap.values()],
     acceptedChannels: [...chMap.values()],
+    rejectedItems: isRecurationAdditive
+      ? [...mergedRejectedMap.values()]
+      : next.audit.rejectedItems,
     webFindings: [...wfMap.values()],
     factClaims:
       claimMap.size > 0
@@ -938,6 +977,21 @@ export function mergeProjectResearchSessions(
         : isCurationRefresh && !isRecurationAdditive
           ? []
           : prev.audit.factClaims,
+    crossEngineInsights: mergeStringList(
+      prev.audit.crossEngineInsights,
+      next.audit.crossEngineInsights,
+    ),
+    channelInsights: mergeStringList(prev.audit.channelInsights, next.audit.channelInsights),
+    titleAndHookSignals: mergeStringList(
+      prev.audit.titleAndHookSignals,
+      next.audit.titleAndHookSignals,
+    ),
+    scienceGaps: mergeStringList(prev.audit.scienceGaps, next.audit.scienceGaps),
+    productionResearchNeeds: mergeStringList(
+      prev.audit.productionResearchNeeds,
+      next.audit.productionResearchNeeds,
+    ),
+    candidateAngles: mergedCandidateAngles,
     episodeBrief: next.audit.episodeBrief ?? prev.audit.episodeBrief,
     completenessNoteFa: next.audit.completenessNoteFa || prev.audit.completenessNoteFa,
   };
@@ -969,7 +1023,9 @@ export function mergeProjectResearchSessions(
     },
   ];
 
-  const mergedYtAccepted = mergedAudit.acceptedVideos.filter((v) => v.tab === 'youtubeSearch').length;
+  const mergedYtAccepted = mergedAudit.acceptedVideos.filter(
+    (v) => v.tab === 'youtubeSearch',
+  ).length;
   const mergedRadarAccepted = mergedAudit.acceptedVideos.filter(
     (v) => v.tab === 'opportunityRadar',
   ).length;
@@ -1009,7 +1065,11 @@ export function mergeProjectResearchSessions(
     ),
     channelsAccepted: isCurationRefresh
       ? mergedChannelsAccepted
-      : Math.max(mergedChannelsAccepted, prev.counts.channelsAccepted, next.counts.channelsAccepted),
+      : Math.max(
+          mergedChannelsAccepted,
+          prev.counts.channelsAccepted,
+          next.counts.channelsAccepted,
+        ),
     webSources: mergedSources.length,
     externalSourcesAccepted: mergedSources.length,
   };
@@ -1026,8 +1086,8 @@ export function mergeProjectResearchSessions(
     (mergedSnapshot?.channelAnalyzer.includedCount ?? 0);
   const snapshotCollectedAtChanged = Boolean(
     next.researchSnapshot?.collectedAt &&
-      prev.researchSnapshot?.collectedAt &&
-      next.researchSnapshot.collectedAt !== prev.researchSnapshot.collectedAt,
+    prev.researchSnapshot?.collectedAt &&
+    next.researchSnapshot.collectedAt !== prev.researchSnapshot.collectedAt,
   );
   const hasPriorCuration =
     prev.workflowState === 'curation_response_validated' ||

@@ -948,8 +948,10 @@ void test('Prompt Builder — flags Blackhole-style missing data gaps, empty pro
     tone: 'scientific',
   });
   assert.equal(large.isEmpty, false);
-  assert.equal(large.isLarge, true);
-  assert.ok(large.charCount >= LARGE_PROMPT_CHAR_LIMIT);
+  assert.equal(large.isLarge, large.charCount >= LARGE_PROMPT_CHAR_LIMIT);
+  assert.ok(large.charCount < LARGE_PROMPT_CHAR_LIMIT);
+  assert.ok(large.charCount < hugeSummary.length);
+  assert.ok(large.prompt.includes('Big story'));
 });
 
 void test('Prompt Builder — enriches offline from Space News, Content Gaps, YouTube Policy, Radar, Python Scout, and Channel Analyzer with zero API calls', () => {

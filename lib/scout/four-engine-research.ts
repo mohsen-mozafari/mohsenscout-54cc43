@@ -323,91 +323,93 @@ function mapChannelAnalyses(
   limit: number,
 ): ChannelAnalyzerEngineRecord[] {
   return (analyses ?? [])
-    .filter((audit): audit is ChannelAnalysis => Boolean(audit && audit.dataset && audit.dataset.channel))
+    .filter((audit): audit is ChannelAnalysis =>
+      Boolean(audit && audit.dataset && audit.dataset.channel),
+    )
     .slice(0, limit)
     .map((audit) => {
-    const ch = audit.dataset.channel;
-    const sortedCandidates = [...(audit.candidates ?? [])].sort(
-      (a, b) =>
-        (b.row.peerOutlierScore ?? b.row.outlierScore ?? -1) -
-        (a.row.peerOutlierScore ?? a.row.outlierScore ?? -1),
-    );
-    const topOutliers = sortedCandidates.slice(0, MAX_CHANNEL_OUTLIERS_IN_SNAPSHOT).map((c) => ({
-      videoId: c.row.videoId,
-      title: c.row.title,
-      url: `https://www.youtube.com/watch?v=${c.row.videoId}`,
-      views: c.row.viewsAvailable === false ? null : finiteOrNull(c.row.viewCount),
-      likes: c.row.likesAvailable === false ? null : finiteOrNull(c.row.likeCount),
-      comments: c.row.commentsAvailable === false ? null : finiteOrNull(c.row.commentCount),
-      viewsPerDay: roundOrNull(c.row.viewsPerDay, 1),
-      outlierScore: roundOrNull(c.row.outlierScore, 2),
-      peerOutlierScore: roundOrNull(c.row.peerOutlierScore, 2),
-      baselineKind: c.baselineKind ?? c.row.peerBaselineKind ?? null,
-      momentumScore: roundOrNull(c.momentumScore, 1),
-      band: c.band ?? null,
-      contentType: c.contentType ?? null,
-      duration: formatDurationSeconds(c.row.durationSeconds),
-      titleFormat: c.titleFormat ?? null,
-      publishedAt: c.row.publishedAt || null,
-    }));
-    const analyzedVideos = audit.candidates
-      .slice(0, MAX_CHANNEL_ANALYZED_VIDEOS_IN_SNAPSHOT)
-      .map((c) => {
-        const contentType: 'Long' | 'Short' = c.contentType === 'short' ? 'Short' : 'Long';
-        return {
-          videoId: c.row.videoId,
-          title: c.row.title,
-          publishedAt: c.row.publishedAt || '',
-          durationSeconds: finiteOrNull(c.row.durationSeconds) ?? 0,
-          viewCount: finiteOrNull(c.row.viewCount) ?? 0,
-          viewsPerDay: roundOrNull(c.row.viewsPerDay, 1) ?? 0,
-          outlierRatio: roundOrNull(c.row.peerOutlierScore ?? c.row.outlierScore, 2) ?? 0,
-          contentType,
-        };
-      });
-    const totalAnalyzedAvailable = audit.candidates.length;
-    const recordsIncluded = analyzedVideos.length;
-    const recordsOmitted = Math.max(0, totalAnalyzedAvailable - recordsIncluded);
-    return {
-      channelId: audit.channelId,
-      title: ch.title,
-      subscriberCount:
-        ch.subscriberCountAvailable === false ? null : finiteOrNull(ch.subscriberCount),
-      medianViews: finiteOrNull(audit.dataset.summary.medianViews),
-      meanViews: finiteOrNull(audit.dataset.summary.meanViews),
-      uploadsPerMonth: roundOrNull(audit.uploadsPerMonth, 2),
-      sampleSize: audit.dataset.summary.videoCount,
-      sampleConfidence: audit.sampleConfidence,
-      viewsSkew: roundOrNull(audit.viewsSkew, 2),
-      consistencyCV: roundOrNull(audit.consistencyCV, 2),
-      durationSplit: {
-        shortCount: audit.durationSplit.shorts.count,
-        longCount: audit.durationSplit.long.count,
-        shortMedianViews: finiteOrNull(audit.durationSplit.shorts.medianViews),
-        longMedianViews: finiteOrNull(audit.durationSplit.long.medianViews),
-      },
-      bestTimes: audit.bestTimes.slice(0, 4).map((t) => ({
-        day: t.day,
-        hourUtc: t.hourUtc,
-        medianViews: Math.round(t.medianViews),
-      })),
-      winningTitleWords: audit.winningTitleWords.slice(0, 10).map((w) => w.word),
-      winningTitleWordsLong: audit.winningTitleWordsLong.slice(0, 8).map((w) => w.word),
-      winningTitleWordsShort: audit.winningTitleWordsShort.slice(0, 8).map((w) => w.word),
-      titlePatterns: audit.titlePatterns.slice(0, 6),
-      titlePhrases: audit.titlePhrases.slice(0, 6),
-      topTags: audit.topTags.slice(0, 10).map((t) => t.tag),
-      topOutliers,
-      analyzedVideos,
-      recordsIncluded,
-      recordsOmitted,
-      sampleScopeNote:
-        recordsOmitted > 0
-          ? `Included ${recordsIncluded} of ${totalAnalyzedAvailable} analyzed uploads (${recordsOmitted} omitted beyond 200-row cap); ${topOutliers.length} ranked topOutliers highlighted.`
-          : `Included all ${recordsIncluded} analyzed upload(s); ${topOutliers.length} ranked topOutliers highlighted.`,
-      retrievedAt,
-    };
-  });
+      const ch = audit.dataset.channel;
+      const sortedCandidates = [...(audit.candidates ?? [])].sort(
+        (a, b) =>
+          (b.row.peerOutlierScore ?? b.row.outlierScore ?? -1) -
+          (a.row.peerOutlierScore ?? a.row.outlierScore ?? -1),
+      );
+      const topOutliers = sortedCandidates.slice(0, MAX_CHANNEL_OUTLIERS_IN_SNAPSHOT).map((c) => ({
+        videoId: c.row.videoId,
+        title: c.row.title,
+        url: `https://www.youtube.com/watch?v=${c.row.videoId}`,
+        views: c.row.viewsAvailable === false ? null : finiteOrNull(c.row.viewCount),
+        likes: c.row.likesAvailable === false ? null : finiteOrNull(c.row.likeCount),
+        comments: c.row.commentsAvailable === false ? null : finiteOrNull(c.row.commentCount),
+        viewsPerDay: roundOrNull(c.row.viewsPerDay, 1),
+        outlierScore: roundOrNull(c.row.outlierScore, 2),
+        peerOutlierScore: roundOrNull(c.row.peerOutlierScore, 2),
+        baselineKind: c.baselineKind ?? c.row.peerBaselineKind ?? null,
+        momentumScore: roundOrNull(c.momentumScore, 1),
+        band: c.band ?? null,
+        contentType: c.contentType ?? null,
+        duration: formatDurationSeconds(c.row.durationSeconds),
+        titleFormat: c.titleFormat ?? null,
+        publishedAt: c.row.publishedAt || null,
+      }));
+      const analyzedVideos = audit.candidates
+        .slice(0, MAX_CHANNEL_ANALYZED_VIDEOS_IN_SNAPSHOT)
+        .map((c) => {
+          const contentType: 'Long' | 'Short' = c.contentType === 'short' ? 'Short' : 'Long';
+          return {
+            videoId: c.row.videoId,
+            title: c.row.title,
+            publishedAt: c.row.publishedAt || '',
+            durationSeconds: finiteOrNull(c.row.durationSeconds) ?? 0,
+            viewCount: finiteOrNull(c.row.viewCount) ?? 0,
+            viewsPerDay: roundOrNull(c.row.viewsPerDay, 1) ?? 0,
+            outlierRatio: roundOrNull(c.row.peerOutlierScore ?? c.row.outlierScore, 2) ?? 0,
+            contentType,
+          };
+        });
+      const totalAnalyzedAvailable = audit.candidates.length;
+      const recordsIncluded = analyzedVideos.length;
+      const recordsOmitted = Math.max(0, totalAnalyzedAvailable - recordsIncluded);
+      return {
+        channelId: audit.channelId,
+        title: ch.title,
+        subscriberCount:
+          ch.subscriberCountAvailable === false ? null : finiteOrNull(ch.subscriberCount),
+        medianViews: finiteOrNull(audit.dataset.summary.medianViews),
+        meanViews: finiteOrNull(audit.dataset.summary.meanViews),
+        uploadsPerMonth: roundOrNull(audit.uploadsPerMonth, 2),
+        sampleSize: audit.dataset.summary.videoCount,
+        sampleConfidence: audit.sampleConfidence,
+        viewsSkew: roundOrNull(audit.viewsSkew, 2),
+        consistencyCV: roundOrNull(audit.consistencyCV, 2),
+        durationSplit: {
+          shortCount: audit.durationSplit.shorts.count,
+          longCount: audit.durationSplit.long.count,
+          shortMedianViews: finiteOrNull(audit.durationSplit.shorts.medianViews),
+          longMedianViews: finiteOrNull(audit.durationSplit.long.medianViews),
+        },
+        bestTimes: audit.bestTimes.slice(0, 4).map((t) => ({
+          day: t.day,
+          hourUtc: t.hourUtc,
+          medianViews: Math.round(t.medianViews),
+        })),
+        winningTitleWords: audit.winningTitleWords.slice(0, 10).map((w) => w.word),
+        winningTitleWordsLong: audit.winningTitleWordsLong.slice(0, 8).map((w) => w.word),
+        winningTitleWordsShort: audit.winningTitleWordsShort.slice(0, 8).map((w) => w.word),
+        titlePatterns: audit.titlePatterns.slice(0, 6),
+        titlePhrases: audit.titlePhrases.slice(0, 6),
+        topTags: audit.topTags.slice(0, 10).map((t) => t.tag),
+        topOutliers,
+        analyzedVideos,
+        recordsIncluded,
+        recordsOmitted,
+        sampleScopeNote:
+          recordsOmitted > 0
+            ? `Included ${recordsIncluded} of ${totalAnalyzedAvailable} analyzed uploads (${recordsOmitted} omitted beyond 200-row cap); ${topOutliers.length} ranked topOutliers highlighted.`
+            : `Included all ${recordsIncluded} analyzed upload(s); ${topOutliers.length} ranked topOutliers highlighted.`,
+        retrievedAt,
+      };
+    });
 }
 
 const RADAR_METHODOLOGY =
@@ -1118,6 +1120,10 @@ export interface FormatFourEngineSnapshotPromptOptions {
    * while preserving every summary metric and verified URL provenance.
    */
   compactForScriptPrompt?: boolean;
+  /**
+   * Even tighter caps when total assembled prompt still exceeds budget at standard compaction.
+   */
+  tightCompact?: boolean;
   acceptedVideoIds?: ReadonlySet<string>;
   acceptedChannelIds?: ReadonlySet<string>;
 }
@@ -1126,7 +1132,8 @@ export function formatFourEngineSnapshotForPrompt(
   snapshot: FourEngineResearchSnapshot,
   options: FormatFourEngineSnapshotPromptOptions = {},
 ): string[] {
-  const compact = Boolean(options.compactForScriptPrompt);
+  const compact = Boolean(options.compactForScriptPrompt || options.tightCompact);
+  const tight = Boolean(options.tightCompact);
   const ytRuns = snapshot.youtubeSearch.runs;
   const radarRuns = snapshot.opportunityRadar.runs;
   const pyRuns = snapshot.pythonScout.runs;
@@ -1161,7 +1168,7 @@ export function formatFourEngineSnapshotForPrompt(
   if (snapshot.youtubeSearch.selectionRule) {
     lines.push(`- Selection rule: ${snapshot.youtubeSearch.selectionRule}`);
   }
-  const ytPerRunCap = compact ? 8 : Number.POSITIVE_INFINITY;
+  const ytPerRunCap = tight ? 4 : compact ? 8 : Number.POSITIVE_INFINITY;
   if (ytRuns && ytRuns.length > 1) {
     for (const run of ytRuns) {
       lines.push(
@@ -1173,7 +1180,12 @@ export function formatFourEngineSnapshotForPrompt(
         );
         continue;
       }
-      const { shown, omitted } = capList(run.records, (r) => r.videoId, options.acceptedVideoIds, ytPerRunCap);
+      const { shown, omitted } = capList(
+        run.records,
+        (r) => r.videoId,
+        options.acceptedVideoIds,
+        ytPerRunCap,
+      );
       for (const r of shown) {
         const velBits = [
           r.viewsPerDay !== null && r.viewsPerDay !== undefined
@@ -1188,7 +1200,9 @@ export function formatFourEngineSnapshotForPrompt(
         );
       }
       if (omitted > 0) {
-        lines.push(`  * _(+${omitted} additional lower-priority records retained in curated/session store)_`);
+        lines.push(
+          `  * _(+${omitted} additional lower-priority records retained in curated/session store)_`,
+        );
       }
     }
   } else if (snapshot.youtubeSearch.records.length > 0) {
@@ -1199,7 +1213,7 @@ export function formatFourEngineSnapshotForPrompt(
       snapshot.youtubeSearch.records,
       (r) => r.videoId,
       options.acceptedVideoIds,
-      compact ? 12 : Number.POSITIVE_INFINITY,
+      tight ? 4 : compact ? 12 : Number.POSITIVE_INFINITY,
     );
     for (const r of shown) {
       const velBits = [
@@ -1263,7 +1277,7 @@ export function formatFourEngineSnapshotForPrompt(
         run.records,
         (r) => r.videoId,
         options.acceptedVideoIds,
-        compact ? 8 : Number.POSITIVE_INFINITY,
+        tight ? 4 : compact ? 8 : Number.POSITIVE_INFINITY,
       );
       for (const r of shown) {
         renderRadarRecordLine(r, '  * ');
@@ -1281,7 +1295,7 @@ export function formatFourEngineSnapshotForPrompt(
         snapshot.opportunityRadar.records,
         (r) => r.videoId,
         options.acceptedVideoIds,
-        compact ? 12 : Number.POSITIVE_INFINITY,
+        tight ? 4 : compact ? 12 : Number.POSITIVE_INFINITY,
       );
       for (const r of shown) {
         renderRadarRecordLine(r, '- ');
@@ -1318,7 +1332,11 @@ export function formatFourEngineSnapshotForPrompt(
       `- Warnings: ${englishDiagnosticList(snapshot.pythonScout.warnings.slice(0, 4)).join(' ; ')}`,
     );
   }
-  const renderPythonRows = (rows: ReadonlyArray<Record<string, unknown>>, prefix: string, maxRows = Number.POSITIVE_INFINITY) => {
+  const renderPythonRows = (
+    rows: ReadonlyArray<Record<string, unknown>>,
+    prefix: string,
+    maxRows = Number.POSITIVE_INFINITY,
+  ) => {
     const slice = rows.slice(0, maxRows);
     const cellLimit = compact ? 180 : 600;
     for (const row of slice) {
@@ -1329,7 +1347,9 @@ export function formatFourEngineSnapshotForPrompt(
       lines.push(`${prefix}${pairs.join(' | ')}`);
     }
     if (rows.length > slice.length) {
-      lines.push(`${prefix}_(+${rows.length - slice.length} additional Python Scout rows retained in session store)_`);
+      lines.push(
+        `${prefix}_(+${rows.length - slice.length} additional Python Scout rows retained in session store)_`,
+      );
     }
   };
   if (pyRuns && pyRuns.length > 1) {
@@ -1338,7 +1358,7 @@ export function formatFourEngineSnapshotForPrompt(
         `- **Python Run #${run.runIndex}** (topic: "${run.topic}"${formatOptionsInline(run.options)} | status: ${run.status}, ${run.fromCache ? 'CACHED' : 'LIVE'}${run.executionSource === 'user_override' ? ', USER_OVERRIDE' : ''}, retrieved: ${run.retrievedAt}, ${run.includedCount}/${run.totalAvailable} rows):`,
       );
       if (run.records.length > 0) {
-        renderPythonRows(run.records, '  * ', compact ? 8 : Number.POSITIVE_INFINITY);
+        renderPythonRows(run.records, '  * ', tight ? 4 : compact ? 8 : Number.POSITIVE_INFINITY);
       } else {
         lines.push(
           `  * No rows${run.skippedReason ? ` (${englishSkippedReason(run.skippedReason)})` : run.error ? ` (${englishDiagnosticText(run.error)})` : ''}.`,
@@ -1346,7 +1366,11 @@ export function formatFourEngineSnapshotForPrompt(
       }
     }
   } else if (snapshot.pythonScout.records.length > 0) {
-    renderPythonRows(snapshot.pythonScout.records, '- ', compact ? 12 : Number.POSITIVE_INFINITY);
+    renderPythonRows(
+      snapshot.pythonScout.records,
+      '- ',
+      tight ? 6 : compact ? 12 : Number.POSITIVE_INFINITY,
+    );
   } else {
     lines.push('- No Python Scout rows collected.');
   }
@@ -1361,7 +1385,7 @@ export function formatFourEngineSnapshotForPrompt(
     );
   }
   if (snapshot.channelAnalyzer.channels.length > 0) {
-    const channelCap = compact ? 6 : Number.POSITIVE_INFINITY;
+    const channelCap = tight ? 3 : compact ? 6 : Number.POSITIVE_INFINITY;
     const { shown: shownChannels, omitted: omittedChannels } = capList(
       snapshot.channelAnalyzer.channels,
       (c) => c.channelId,
@@ -1407,7 +1431,7 @@ export function formatFourEngineSnapshotForPrompt(
       );
       if (ch.topOutliers.length > 0) {
         lines.push('  * Top Outlier Videos:');
-        for (const o of ch.topOutliers.slice(0, compact ? 5 : ch.topOutliers.length)) {
+        for (const o of ch.topOutliers.slice(0, tight ? 3 : compact ? 5 : ch.topOutliers.length)) {
           lines.push(
             `    - **${o.title}** (\`${o.videoId}\`)${o.contentType || o.duration ? ` [${[o.contentType, o.duration].filter(Boolean).join(' · ')}]` : ''} | Views: ${fmtNum(o.views)} | Likes: ${fmtNum(o.likes)} | Comments: ${fmtNum(o.comments)} | Views/Day: ${fmtDec(o.viewsPerDay, 1)} | Outlier: ${fmtDec(o.outlierScore, 2)}x | PeerOutlier: ${fmtDec(o.peerOutlierScore, 2)}x | Momentum: ${fmtDec(o.momentumScore, 1)} | Band: ${o.band ?? 'n/a'} | Date: ${o.publishedAt ?? 'n/a'} | ${o.url}`,
           );
@@ -1417,7 +1441,7 @@ export function formatFourEngineSnapshotForPrompt(
         const topIds = new Set(ch.topOutliers.map((o) => o.videoId));
         const extraVideos = ch.analyzedVideos.filter((v) => !topIds.has(v.videoId));
         if (extraVideos.length > 0) {
-          const extraCap = compact ? 10 : 60;
+          const extraCap = tight ? 2 : compact ? 10 : 60;
           lines.push(
             `  * Additional Analyzed Channel Uploads (${extraVideos.length} compact baseline rows):`,
           );
@@ -1435,7 +1459,9 @@ export function formatFourEngineSnapshotForPrompt(
       }
     }
     if (omittedChannels > 0) {
-      lines.push(`- _(+${omittedChannels} additional benchmark channels retained in snapshot JSON)_`);
+      lines.push(
+        `- _(+${omittedChannels} additional benchmark channels retained in snapshot JSON)_`,
+      );
     }
   } else {
     lines.push('- No Channel Analyzer records collected.');
@@ -1446,7 +1472,7 @@ export function formatFourEngineSnapshotForPrompt(
       '',
       `#### D2. Strategic Video Intelligence (Chapters, Captions vs. Description, Top Comments)`,
     );
-    const viExcerptLimit = compact ? 220 : 420;
+    const viExcerptLimit = tight ? 140 : compact ? 220 : 420;
     for (const vi of snapshot.videoIntelligence.records) {
       lines.push(
         `- **${vi.title}** (\`${vi.videoId}\` · ${vi.channel}) | Transcript Source: \`${vi.transcriptSource}\`${vi.transcriptSource === 'captions' ? ` (~${vi.wordCount} words)` : ' (captions unavailable — description is NOT treated as spoken transcript)'}`,
@@ -1469,7 +1495,9 @@ export function formatFourEngineSnapshotForPrompt(
         );
       }
       if (vi.transcriptSource === 'captions' && vi.transcriptExcerpt) {
-        lines.push(`  * Spoken Transcript Excerpt: "${vi.transcriptExcerpt.slice(0, viExcerptLimit)}"`);
+        lines.push(
+          `  * Spoken Transcript Excerpt: "${vi.transcriptExcerpt.slice(0, viExcerptLimit)}"`,
+        );
       }
       if (vi.transcriptSource !== 'captions' && vi.description) {
         lines.push(`  * Video Description Snippet: ${vi.description.slice(0, viExcerptLimit)}`);

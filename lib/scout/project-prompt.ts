@@ -1156,6 +1156,7 @@ function formatEnrichedDataPacket(params: {
   workflow?: PromptWorkflow;
   capturedAtMs: number;
   capturedAtIso: string;
+  compactBudgetLevel?: 0 | 1 | 2;
 }): string {
   const {
     project,
@@ -1176,7 +1177,31 @@ function formatEnrichedDataPacket(params: {
     workflow = 'single',
     capturedAtMs,
     capturedAtIso,
+    compactBudgetLevel = 0,
   } = params;
+  const maxStoryBodyCharsBudget =
+    compactBudgetLevel >= 2 ? 280 : compactBudgetLevel === 1 ? 650 : MAX_STORY_BODY_CHARS;
+  const maxVideoDescCharsBudget =
+    compactBudgetLevel >= 2 ? 140 : compactBudgetLevel === 1 ? 450 : MAX_VIDEO_DESCRIPTION_CHARS;
+  const maxTranscriptCharsBudget =
+    compactBudgetLevel >= 2 ? 200 : compactBudgetLevel === 1 ? 450 : 900;
+  const maxAllowlistCount = compactBudgetLevel >= 2 ? 10 : compactBudgetLevel === 1 ? 24 : 60;
+  const maxRejectedCount =
+    compactBudgetLevel >= 2 ? 6 : compactBudgetLevel === 1 ? 15 : Number.POSITIVE_INFINITY;
+  const maxStageASignals = compactBudgetLevel >= 2 ? 4 : 8;
+  const maxExternalSourcesCount =
+    compactBudgetLevel >= 2 ? 10 : compactBudgetLevel === 1 ? 24 : Number.POSITIVE_INFINITY;
+  const maxOfflineMatchedStories =
+    compactBudgetLevel >= 2 ? 3 : compactBudgetLevel === 1 ? 5 : Number.POSITIVE_INFINITY;
+  const maxOfflineCandidates =
+    compactBudgetLevel >= 2 ? 4 : compactBudgetLevel === 1 ? 8 : Number.POSITIVE_INFINITY;
+  const maxAttachedStoriesCount =
+    compactBudgetLevel >= 2 ? 2 : compactBudgetLevel === 1 ? 5 : Number.POSITIVE_INFINITY;
+  const maxAttachedVideosCount =
+    compactBudgetLevel >= 2 ? 2 : compactBudgetLevel === 1 ? 8 : Number.POSITIVE_INFINITY;
+  const maxStorySummaryCharsBudget =
+    compactBudgetLevel >= 2 ? 140 : compactBudgetLevel === 1 ? 340 : Number.POSITIVE_INFINITY;
+  const maxGlossaryEntries = compactBudgetLevel >= 2 ? 6 : compactBudgetLevel === 1 ? 12 : 25;
 
   const uniqueOutlets = [...new Set(stories.map((s) => s.source.trim()).filter(Boolean))];
   const uniqueChannels = [...new Set(videos.map((v) => v.channel.trim()).filter(Boolean))];
@@ -1309,7 +1334,7 @@ function formatEnrichedDataPacket(params: {
       `- **Live In-App Research Sweep:** Topic query "${liveResearchSummary.topicQuery}" · ${liveResearchSummary.liveNewsCount} live science feed hit(s) · ${liveResearchSummary.fullArticlesCount} full article(s) downloaded · ${liveResearchSummary.transcriptCount} video transcript(s) · ${liveResearchSummary.chapterVideoCount} chapter map(s) · ${liveResearchSummary.commentVideoCount} audience comment thread(s).`,
     );
   }
-  if (!isManualPacket) {
+  if (!isManualPacket && compactBudgetLevel < 2) {
     lines.push(
       '',
       '### In-App Data Packet Glossary & Reliability Limits (Read Before Citing)',
@@ -1470,8 +1495,13 @@ function formatEnrichedDataPacket(params: {
   }
   if (allowlistedUrls.length > 0 && !(researchSession?.researchSnapshot && !isManualMode)) {
     lines.push('', '### Verified URL Allowlist (ONLY Links Provided in This Packet)');
-    for (const entry of allowlistedUrls.slice(0, 60)) {
+    for (const entry of allowlistedUrls.slice(0, maxAllowlistCount)) {
       lines.push(`- ${entry}`);
+    }
+    if (allowlistedUrls.length > maxAllowlistCount) {
+      lines.push(
+        `- _(+${allowlistedUrls.length - maxAllowlistCount} additional URLs omitted for budget compaction)_`,
+      );
     }
   }
 
@@ -1512,7 +1542,7 @@ function formatEnrichedDataPacket(params: {
 
       if (plan.youtubeDiscoveryEvidence && plan.youtubeDiscoveryEvidence.length > 0) {
         lines.push('- **Stage A External YouTube Discovery Signals (ai_reported_unverified):**');
-        for (const ev of plan.youtubeDiscoveryEvidence.slice(0, 8)) {
+        for (const ev of plan.youtubeDiscoveryEvidence.slice(0, maxStageASignals)) {
           lines.push(
             `  * "${ev.title}"${ev.channel ? ` (${ev.channel})` : ''}${ev.url ? ` — ${ev.url}` : ''} | ${ev.notes} [ai_reported_unverified]`,
           );
@@ -1520,13 +1550,13 @@ function formatEnrichedDataPacket(params: {
       }
       if (plan.trendSignals && plan.trendSignals.length > 0) {
         lines.push('- **Stage A Trend Signals (ai_reported_unverified):**');
-        for (const sig of plan.trendSignals) {
+        for (const sig of plan.trendSignals.slice(0, maxStageASignals)) {
           lines.push(`  * ${sig} [ai_reported_unverified]`);
         }
       }
       if (plan.channelCandidates && plan.channelCandidates.length > 0) {
         lines.push('- **Stage A Channel Candidates (ai_reported_unverified):**');
-        for (const ch of plan.channelCandidates) {
+        for (const ch of plan.channelCandidates.slice(0, maxStageASignals)) {
           lines.push(
             `  * ${ch.target}${ch.title ? ` ("${ch.title}")` : ''}${ch.confidence ? ` [confidence=${ch.confidence}]` : ''} — ${ch.rationale} [ai_reported_unverified]`,
           );
@@ -1534,7 +1564,7 @@ function formatEnrichedDataPacket(params: {
       }
       if (plan.webDiscoverySignals && plan.webDiscoverySignals.length > 0) {
         lines.push('- **Stage A External Web Discovery Signals (ai_reported_unverified):**');
-        for (const ws of plan.webDiscoverySignals) {
+        for (const ws of plan.webDiscoverySignals.slice(0, maxStageASignals)) {
           lines.push(
             `  * **${ws.title}**${ws.publisher ? ` (${ws.publisher}${ws.publishedAt ? `, ${ws.publishedAt}` : ''})` : ws.publishedAt ? ` (${ws.publishedAt})` : ''}: ${ws.summary}${ws.caveats ? ` (Caveat: ${ws.caveats})` : ''}${ws.url ? ` | ${ws.url}` : ''} [ai_reported_unverified]`,
           );
@@ -1646,6 +1676,7 @@ function formatEnrichedDataPacket(params: {
           '- **Metric Semantics Rule:** Keep `viewsPerDay`, `momentumScore`, `viewsPerSub`, `relativeToMedian`, and `channelMedianViews` strictly distinct; treat `n/a` as missing data (NEVER zero or guessed).',
           ...formatFourEngineSnapshotForPrompt(snap, {
             compactForScriptPrompt: true,
+            tightCompact: compactBudgetLevel >= 2,
             acceptedVideoIds,
             acceptedChannelIds,
           }),
@@ -1658,7 +1689,8 @@ function formatEnrichedDataPacket(params: {
       '',
       '#### E. External Web Sources & Curated Findings (AI-reported — not independently verified by app)',
     );
-    for (const wf of researchSession.audit.webFindings) {
+    const visibleWebFindings = researchSession.audit.webFindings.slice(0, maxExternalSourcesCount);
+    for (const wf of visibleWebFindings) {
       const label = wf.epistemicStatus;
       const peerNote =
         wf.isPreprint === true
@@ -1681,11 +1713,12 @@ function formatEnrichedDataPacket(params: {
       );
     }
     if (researchSession.externalSources.length > 0) {
+      const visibleExternal = researchSession.externalSources.slice(0, maxExternalSourcesCount);
       lines.push(
         '',
         '- **External Source Registry (AI-reported, not independently verified by app):**',
       );
-      for (const src of researchSession.externalSources) {
+      for (const src of visibleExternal) {
         const statusTag = src.isPreprint
           ? 'PREPRINT'
           : src.peerReviewed
@@ -1701,6 +1734,11 @@ function formatEnrichedDataPacket(params: {
         ].filter(Boolean);
         lines.push(
           `  * **${src.title}** [${metaParts.join(' · ')}]${src.publisher ? ` — ${src.publisher}` : ''}${src.supportsClaim ? ` | Supports: ${src.supportsClaim}` : ''}${src.caveats ? ` | Caveat: ${src.caveats}` : ''} | ${src.url}`,
+        );
+      }
+      if (researchSession.externalSources.length > visibleExternal.length) {
+        lines.push(
+          `  * _(+${researchSession.externalSources.length - visibleExternal.length} lower-priority external source rows omitted for prompt budget)_`,
         );
       }
     }
@@ -1823,14 +1861,20 @@ function formatEnrichedDataPacket(params: {
         const medLabel =
           c.medianViews != null ? `median ${c.medianViews.toLocaleString()} views` : 'median n/a';
         lines.push(
-          `  * **${c.title}** (${subsLabel} · ${medLabel}) — Winning words: ${c.winningTitleWords.slice(0, 6).join(', ') || 'n/a'} — ${c.reason}`,
+          `  * **${c.title}** (${subsLabel} · ${medLabel}) — Winning words: ${(c.winningTitleWords ?? []).slice(0, 6).join(', ') || 'n/a'} — ${c.reason}`,
         );
       }
     }
     if (researchSession.audit.rejectedItems.length > 0) {
+      const visibleRejected = researchSession.audit.rejectedItems.slice(0, maxRejectedCount);
       lines.push('', '- **Filtered Noise & Rejected Items to Avoid:**');
-      for (const r of researchSession.audit.rejectedItems) {
+      for (const r of visibleRejected) {
         lines.push(`  * Rejected [${r.tab}] "${r.label}" — ${r.reason}`);
+      }
+      if (researchSession.audit.rejectedItems.length > visibleRejected.length) {
+        lines.push(
+          `  * _(+${researchSession.audit.rejectedItems.length - visibleRejected.length} additional rejected items tracked in store)_`,
+        );
       }
     }
 
@@ -1850,18 +1894,28 @@ function formatEnrichedDataPacket(params: {
     }
     lines.push('', '#### G. Reference URL Registry');
     if (localVerifiedUrls.size > 0 || aiReportedUrls.size > 0) {
+      const localCap = compactBudgetLevel >= 2 ? 4 : maxAllowlistCount;
+      const aiCap = compactBudgetLevel >= 2 ? 6 : maxAllowlistCount;
       if (localVerifiedUrls.size > 0) {
+        const localUrlList = Array.from(localVerifiedUrls);
         lines.push('- **Local Verified Snapshot URLs (`local_verified`):**');
-        for (const u of localVerifiedUrls) {
+        for (const u of localUrlList.slice(0, localCap)) {
           lines.push(`  * ${u}`);
+        }
+        if (localUrlList.length > localCap) {
+          lines.push(`  * _(+${localUrlList.length - localCap} snapshot URLs omitted for budget)_`);
         }
       }
       if (aiReportedUrls.size > 0) {
+        const aiUrlList = Array.from(aiReportedUrls);
         lines.push(
           '- **AI-Reported External URLs (`ai_reported_unverified` — Verify Independently):**',
         );
-        for (const u of aiReportedUrls) {
+        for (const u of aiUrlList.slice(0, aiCap)) {
           lines.push(`  * ${u}`);
+        }
+        if (aiUrlList.length > aiCap) {
+          lines.push(`  * _(+${aiUrlList.length - aiCap} external URLs omitted for budget)_`);
         }
       }
     } else {
@@ -1954,8 +2008,9 @@ function formatEnrichedDataPacket(params: {
   }
 
   if (stories.length > 0) {
+    const visibleStories = stories.slice(0, maxAttachedStoriesCount);
     lines.push('', '### Attached News & Research Articles');
-    for (const story of stories) {
+    for (const story of visibleStories) {
       const ann = annotations[`story:${story.id}`];
       const cleanQuotes = (ann?.quotes ?? []).map((q) => q.trim()).filter(Boolean);
       const published =
@@ -1969,13 +2024,16 @@ function formatEnrichedDataPacket(params: {
       );
       lines.push(`- **URL:** ${story.url}`);
       if (story.summary.trim()) {
-        lines.push(`- **Summary:** ${story.summary.trim()}`);
+        const trimmedSummary = Number.isFinite(maxStorySummaryCharsBudget)
+          ? trimCleanly(story.summary, maxStorySummaryCharsBudget).text
+          : story.summary.trim();
+        lines.push(`- **Summary:** ${trimmedSummary}`);
       }
       const cached = cachedArticles?.[story.id];
       const fullTextRaw =
         cached && cached.paragraphs.length > 0 ? cached.paragraphs.join('\n\n') : story.body.trim();
       if (fullTextRaw.length > story.summary.trim().length + 60) {
-        const trimmed = trimCleanly(fullTextRaw, MAX_STORY_BODY_CHARS);
+        const trimmed = trimCleanly(fullTextRaw, maxStoryBodyCharsBudget);
         lines.push(
           `- **Article Excerpt (${cached?.paragraphs.length ? 'cached offline full text' : 'feed body'}${trimmed.truncated ? ', trimmed' : ''}):**\n${trimmed.text}`,
         );
@@ -1988,11 +2046,18 @@ function formatEnrichedDataPacket(params: {
         for (const quote of cleanQuotes) lines.push(`  > "${quote}"`);
       }
     }
+    if (stories.length > visibleStories.length) {
+      lines.push(
+        '',
+        `- _(+${stories.length - visibleStories.length} additional attached story item(s) omitted for prompt budget compaction)_`,
+      );
+    }
   }
 
   if (videos.length > 0) {
+    const visibleVideos = videos.slice(0, maxAttachedVideosCount);
     lines.push('', '### Attached Reference YouTube Videos');
-    for (const video of videos) {
+    for (const video of visibleVideos) {
       const ann = annotations[`video:${video.id}`];
       const notes = timestampNotes[video.id] ?? [];
       const transcript = videoTranscripts?.[video.id];
@@ -2031,7 +2096,7 @@ function formatEnrichedDataPacket(params: {
       }
       lines.push(`- **URL:** ${videoUrl}`);
       if (video.description.trim()) {
-        const trimmedDesc = trimCleanly(video.description, MAX_VIDEO_DESCRIPTION_CHARS);
+        const trimmedDesc = trimCleanly(video.description, maxVideoDescCharsBudget);
         lines.push(
           `- **YouTube Description${trimmedDesc.truncated ? ' (trimmed)' : ''}:**\n${trimmedDesc.text}`,
         );
@@ -2044,19 +2109,23 @@ function formatEnrichedDataPacket(params: {
         );
       }
       if (transcript?.excerpt) {
+        const trimmedTr = trimCleanly(transcript.excerpt, maxTranscriptCharsBudget);
         lines.push(
-          `- **Extracted Spoken Transcript Excerpt (~${transcript.wordCount} words total):**\n${transcript.excerpt}`,
+          `- **Extracted Spoken Transcript Excerpt (~${transcript.wordCount} words total):**\n${trimmedTr.text}`,
         );
       }
       if (transcript && transcript.chapters.length > 0) {
         lines.push(`- **Extracted Video Chapters (${transcript.chapters.length}):**`);
-        for (const ch of transcript.chapters.slice(0, 14)) {
+        for (const ch of transcript.chapters.slice(0, compactBudgetLevel >= 2 ? 6 : 14)) {
           lines.push(`  - \`${ch.timestamp}\` ${ch.title}`);
         }
       }
       if (transcript && transcript.topComments.length > 0) {
         lines.push('- **Top Viewer Comments (Audience Questions & Objections):**');
-        for (const cm of transcript.topComments) {
+        for (const cm of transcript.topComments.slice(
+          0,
+          compactBudgetLevel >= 2 ? 2 : transcript.topComments.length,
+        )) {
           lines.push(`  - "${cm}"`);
         }
       }
@@ -2074,6 +2143,12 @@ function formatEnrichedDataPacket(params: {
         }
       }
     }
+    if (videos.length > visibleVideos.length) {
+      lines.push(
+        '',
+        `- _(+${videos.length - visibleVideos.length} additional reference video(s) omitted for prompt budget compaction)_`,
+      );
+    }
   }
 
   if (offlineIntel && includeOfflineNewsIntel) {
@@ -2085,7 +2160,7 @@ function formatEnrichedDataPacket(params: {
           ? '### Auto-Matched Space & Official Science News (Live Search + App Cache — Supplementary Research)'
           : '### Auto-Matched Offline Space News (Zero-Quota App Cache — Supplementary Research)',
       );
-      for (const match of offlineIntel.matchedSpaceStories) {
+      for (const match of offlineIntel.matchedSpaceStories.slice(0, maxOfflineMatchedStories)) {
         const s = match.story;
         const pub =
           typeof s.date === 'number' && Number.isFinite(s.date)
@@ -2189,7 +2264,7 @@ function formatEnrichedDataPacket(params: {
         }
         if (r.topCandidates.length > 0) {
           lines.push('- **Top Radar Outliers & Velocity Leaders:**');
-          for (const c of r.topCandidates) {
+          for (const c of r.topCandidates.slice(0, maxOfflineCandidates)) {
             const metricsBits: string[] = [];
             if (c.band) metricsBits.push(c.band.toUpperCase());
             if (c.momentumScore !== null) metricsBits.push(`score ${c.momentumScore}`);
@@ -2254,7 +2329,7 @@ function formatEnrichedDataPacket(params: {
           '',
           `### Python Scout Breakout Leaderboard (Direct Topic Match · Topic: "${py.topic}" · ${py.rowCount} rows · ${py.savedAtIso})`,
         );
-        for (const row of py.topRows) {
+        for (const row of py.topRows.slice(0, maxOfflineCandidates)) {
           const bits: string[] = [];
           if (row.format) bits.push(row.format);
           if (row.views !== null) bits.push(`${formatCompactNumber(row.views)} views`);
@@ -2387,7 +2462,7 @@ function formatEnrichedDataPacket(params: {
 
   if (matchedGlossary.length > 0) {
     lines.push('', '### Preferred English Terminology (Keep Consistent)');
-    for (const entry of matchedGlossary.slice(0, 25)) {
+    for (const entry of matchedGlossary.slice(0, maxGlossaryEntries)) {
       lines.push(`- **${entry.source.trim()}**`);
     }
   }
@@ -2612,13 +2687,13 @@ function buildHumanEnglishAndViralRules(
         ? [
             '  - **Short Beat Map (Word Budgets):** `30-45s` = **75–115 words** (0–3s Hook: 12–18w → Escalation: 30–48w → Twist/Proof: 22–32w → Seamless Loop Ending: 10–16w) | `45-60s` = **115–155 words** (0–3s Hook: 14–20w → Setup/Evidence: 45–60w → Re-Hook + Twist: 38–50w → Seamless Loop Ending: 16–24w).',
             '  - **Value-Proof & Baton Passing:** Deliver the first visual/factual proof inside the opening 3 seconds; every sentence hands tension directly to the next.',
-            '  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Pair every spoken beat with one clean 2D motion/diagram cue labeled `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST\'S CONCEPT]` inside Director/Visual Cue columns ONLY (NEVER inside spoken narration text or `Text to synthesize:`).',
+            "  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Pair every spoken beat with one clean 2D motion/diagram cue labeled `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` inside Director/Visual Cue columns ONLY (NEVER inside spoken narration text or `Text to synthesize:`).",
           ]
         : [
             '  - **Act Beat Map (Word Budgets):** `8-10m` = **1,200–1,550 words** (Act 1 Hook/Promise: 120–160w → Act 2 Baseline Evidence: 320–420w → Act 3 Escalation/Conflict: 360–460w → Act 4 Midpoint Flip/Payoff: 260–340w → Act 5 Resolution/Next Mystery: 140–170w) | `12-15m` = **1,800–2,300 words** (Act 1: 160–210w → Act 2: 450–580w → Act 3: 540–690w → Act 4: 430–560w → Act 5: 220–260w) | `18-25m` = **2,700–3,800 words** (Act 1: 220–300w → Act 2: 680–950w → Act 3: 820–1,150w → Act 4: 660–920w → Act 5: 320–480w).',
             '  - **0–15s Value-Proof:** Confirm the Title/Thumbnail promise within 5 seconds, then drop ONE concrete verified observation, number, or visual contrast by second 15 so the viewer trusts the episode immediately.',
             '  - **Baton Passing Between Sections:** Never dead-stop after answering a sub-question — close each act with the single exception, measurement gap, or physical paradox that pulls the viewer directly into the next section.',
-            '  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Design each section alongside its Cavalry/Natron 2D visual beat and sound transition, explicitly tagging visual overlays/director notes with `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST\'S CONCEPT]` — NEVER insert these bracket tags inside spoken narration (`clean_tts_script.txt` or `Text to synthesize:`).',
+            "  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Design each section alongside its Cavalry/Natron 2D visual beat and sound transition, explicitly tagging visual overlays/director notes with `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` — NEVER insert these bracket tags inside spoken narration (`clean_tts_script.txt` or `Text to synthesize:`).",
           ]),
       includeCosyVoicePlan
         ? '  - **Strict File Separation:** `[B-ROLL]`/`[SFX]`/`[EVIDENCE OVERLAY]` stay inside the Director Cue Map / Audit Summary; Thumbnail+Title+Hook, timestamped `[COSYVOICE X]` + verbatim `Instruction:` lines, and Description/Chapters/Tags/Hashtags belong in **`cosyvoice_production_script.txt`**; **`clean_tts_script.txt`** contains PURE spoken narration ONLY.'
@@ -3102,10 +3177,10 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const snapForCount = researchSession?.researchSnapshot;
   const hasFourEngineSnapshot = Boolean(
     snapForCount &&
-      (snapForCount.youtubeSearch.records.length > 0 ||
-        snapForCount.opportunityRadar.records.length > 0 ||
-        snapForCount.pythonScout.records.length > 0 ||
-        snapForCount.channelAnalyzer.channels.length > 0),
+    (snapForCount.youtubeSearch.records.length > 0 ||
+      snapForCount.opportunityRadar.records.length > 0 ||
+      snapForCount.pythonScout.records.length > 0 ||
+      snapForCount.channelAnalyzer.channels.length > 0),
   );
   const suppressAutoDiscoveryFeeds = !isManualMode && hasFourEngineSnapshot;
   // Keep explicitly attached project items (stories/videos/articles/transcripts) so
@@ -3349,7 +3424,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     workflow,
   });
 
-  const dataPacket = formatEnrichedDataPacket({
+  const packetBaseInput = {
     project: effectiveProject,
     stories: effectiveStories,
     videos: effectiveVideos,
@@ -3368,6 +3443,10 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     workflow,
     capturedAtMs,
     capturedAtIso: audit.capturedAtIso,
+  };
+  let dataPacket = formatEnrichedDataPacket({
+    ...packetBaseInput,
+    compactBudgetLevel: 0,
   });
 
   const hasBriefYoutubeVideo = Boolean(
@@ -3508,7 +3587,30 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     section6Header,
   ];
 
-  let prompt = sections.join('\n\n');
+  const buildAssembledPrompt = (packetBody: string): string => {
+    const hdr = isManualMode
+      ? `# 6. CREATOR-SUPPLIED TOPIC BRIEF (MANUAL MODE — SNAPSHOT: ${audit.capturedAtIso})\n${packetBody}`
+      : hasAiReportedExternal
+        ? `# 6. PROJECT DATA PACKET (MIXED PROVENANCE: LOCAL + AI-REPORTED UNVERIFIED — SNAPSHOT: ${audit.capturedAtIso})${liveGateBanner ? `\n\n${liveGateBanner}` : ''}\n${packetBody}`
+        : `# 6. VERIFIED PROJECT DATA PACKET (SNAPSHOT: ${audit.capturedAtIso})${liveGateBanner ? `\n\n${liveGateBanner}` : ''}\n${packetBody}`;
+    return [...sections.slice(0, -1), hdr].join('\n\n');
+  };
+
+  let prompt = buildAssembledPrompt(dataPacket);
+  if (prompt.length > LARGE_PROMPT_CHAR_LIMIT) {
+    dataPacket = formatEnrichedDataPacket({
+      ...packetBaseInput,
+      compactBudgetLevel: 1,
+    });
+    prompt = buildAssembledPrompt(dataPacket);
+    if (prompt.length > LARGE_PROMPT_CHAR_LIMIT + 4_000) {
+      dataPacket = formatEnrichedDataPacket({
+        ...packetBaseInput,
+        compactBudgetLevel: 2,
+      });
+      prompt = buildAssembledPrompt(dataPacket);
+    }
+  }
   if (prompt.length > LARGE_PROMPT_CHAR_LIMIT) {
     const tailReminder = [
       '## CRITICAL TAIL REMINDER (LONG PROMPT ANTI-DRIFT ANCHOR)',

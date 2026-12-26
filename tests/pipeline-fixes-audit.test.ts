@@ -307,10 +307,7 @@ void test('Stage A regression: normalizes screenshot-style channelCandidates ali
   assert.equal(result.plan.channelCandidates?.length, 4);
   assert.equal(result.plan.channelCandidates?.[0]?.target, 'UC7_gcs09iThXybpVgjHZ_7g');
   assert.equal(result.plan.channelCandidates?.[1]?.target, '@cleoabram');
-  assert.equal(
-    result.plan.channelCandidates?.[2]?.target,
-    'https://www.youtube.com/@CrashCourse',
-  );
+  assert.equal(result.plan.channelCandidates?.[2]?.target, 'https://www.youtube.com/@CrashCourse');
   assert.equal(result.plan.trendSignals?.length, 3);
   assert.match(result.plan.trendSignals?.[0] ?? '', /Plume detection controversy/);
   assert.match(result.warnings.join(' '), /No private Studio metrics available/);

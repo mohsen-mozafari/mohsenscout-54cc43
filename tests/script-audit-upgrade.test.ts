@@ -50,7 +50,10 @@ void test('two-file buildScriptAuditRequestPackage emits ONLY raw scripts + 12-d
 
   // Separate raw file blocks injected cleanly
   assert.match(pkg.content, /File 1 — Clean TTS Narration \(`clean_tts_script\.txt`\)/);
-  assert.match(pkg.content, /File 2 — CosyVoice 3 Timed Production Script \(`cosyvoice_production_script\.txt`\)/);
+  assert.match(
+    pkg.content,
+    /File 2 — CosyVoice 3 Timed Production Script \(`cosyvoice_production_script\.txt`\)/,
+  );
   assert.ok(pkg.content.includes(cleanScript));
   assert.ok(pkg.content.includes('Extra drift sentence.'));
 
@@ -227,6 +230,10 @@ void test('final prompt strengthens Inauthentic Content and WP:AISIGNS humanizat
     );
     assert.match(built.prompt, /WP:AISIGNS/, `Missing WP:AISIGNS in ${workflow}`);
     assert.match(built.prompt, /Inauthentic Content/, `Missing Inauthentic Content in ${workflow}`);
-    assert.match(built.prompt, /negative parallelisms/i, `Missing negative parallelisms in ${workflow}`);
+    assert.match(
+      built.prompt,
+      /negative parallelisms/i,
+      `Missing negative parallelisms in ${workflow}`,
+    );
   }
 });

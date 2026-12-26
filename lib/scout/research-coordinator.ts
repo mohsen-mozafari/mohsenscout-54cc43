@@ -48,6 +48,10 @@ import { fetchYouTubeTranscriptAndChapters } from './youtube-transcripts';
  * supports subset retries (`onlyEngines`), and preserves full records for manual export.
  */
 
+function pythonRowKey(row: Record<string, unknown>): string {
+  return extractVideoIdFromPythonRow(row) ?? JSON.stringify(row.Title ?? row.title ?? row);
+}
+
 export interface CoordinatorChannelDiscovery {
   targets: string[];
   backupTargets: string[];
@@ -66,7 +70,9 @@ export function estimateCoordinatorQuotaUnits(
 ): CoordinatorQuotaEstimate {
   const ytPrimaryActive = Boolean(plan.youtubeSearch.query.trim());
   const radarPrimaryActive = Boolean(plan.opportunityRadar.query.trim());
-  const pyPrimaryActive = Boolean(isAndroid && plan.pythonScout.enabled && plan.pythonScout.topic.trim());
+  const pyPrimaryActive = Boolean(
+    isAndroid && plan.pythonScout.enabled && plan.pythonScout.topic.trim(),
+  );
 
   const ytFanOutCount = ytPrimaryActive
     ? (plan.queryFanOut?.youtubeSearch ?? []).filter((item) => item.query.trim()).slice(0, 2).length
@@ -531,7 +537,9 @@ async function defaultRunRadarSearch(
       }
     } catch (subErr: unknown) {
       const subMsg = subErr instanceof Error ? subErr.message : String(subErr);
-      onWarning?.(`دریافت تعداد سابسکرایبر کانال‌ها در رادار ناموفق بود (viewsPerSub ممکن است null شود): ${subMsg}`);
+      onWarning?.(
+        `دریافت تعداد سابسکرایبر کانال‌ها در رادار ناموفق بود (viewsPerSub ممکن است null شود): ${subMsg}`,
+      );
       subscriberCounts = {};
     }
   }
@@ -827,7 +835,9 @@ export async function runFourLocalEnginesFromPlan(params: {
                   });
                 } catch (fanErr: unknown) {
                   const fanErrMsg = fanErr instanceof Error ? fanErr.message : String(fanErr);
-                  warnings.push(`YouTube Search fan-out (${fanItem.angle}) ناموفق بود: ${fanErrMsg}`);
+                  warnings.push(
+                    `YouTube Search fan-out (${fanItem.angle}) ناموفق بود: ${fanErrMsg}`,
+                  );
                   executionLog.push({
                     engineId: 'youtubeSearch',
                     runId: `${runId}_fan_${fanIdx}`,
@@ -952,7 +962,12 @@ export async function runFourLocalEnginesFromPlan(params: {
             const firstCandidates = asyncResults.radarAnalysis?.candidates ?? [];
             for (const c of firstCandidates) {
               if (!c?.video?.id) continue;
-              recordQueryFanOutHit(radarCorroboration, c.video.id, radarQueryCheck.query, 'primary');
+              recordQueryFanOutHit(
+                radarCorroboration,
+                c.video.id,
+                radarQueryCheck.query,
+                'primary',
+              );
             }
             // Optional AI-authored Query Fan-Out (verbatim only — ZERO offline query rewriting/generation)
             const radarFanOutItems = (plan.queryFanOut?.opportunityRadar ?? [])
@@ -990,7 +1005,12 @@ export async function runFourLocalEnginesFromPlan(params: {
                   const extraCandidates = extraPass.value?.candidates ?? [];
                   for (const c of extraCandidates) {
                     if (!c?.video?.id) continue;
-                    recordQueryFanOutHit(radarCorroboration, c.video.id, fanItem.query, fanItem.angle);
+                    recordQueryFanOutHit(
+                      radarCorroboration,
+                      c.video.id,
+                      fanItem.query,
+                      fanItem.angle,
+                    );
                     const prevCand = candMap.get(c.video.id);
                     if (!prevCand || (c.momentumScore ?? -1) > (prevCand.momentumScore ?? -1)) {
                       candMap.set(c.video.id, c);
@@ -1008,7 +1028,9 @@ export async function runFourLocalEnginesFromPlan(params: {
                   });
                 } catch (fanErr: unknown) {
                   const fanErrMsg = fanErr instanceof Error ? fanErr.message : String(fanErr);
-                  warnings.push(`Opportunity Radar fan-out (${fanItem.angle}) ناموفق بود: ${fanErrMsg}`);
+                  warnings.push(
+                    `Opportunity Radar fan-out (${fanItem.angle}) ناموفق بود: ${fanErrMsg}`,
+                  );
                   executionLog.push({
                     engineId: 'opportunityRadar',
                     runId: `${runId}_fan_${fanIdx}`,
@@ -1247,12 +1269,6 @@ export async function runFourLocalEnginesFromPlan(params: {
     for (const ch of params.existingSnapshot?.channelAnalyzer.channels ?? []) {
       existingChannelMap.set(ch.channelId.trim().toLowerCase(), ch);
     }
-    const isExplicitSingleRetry =
-      params.onlyEngines?.length === 1 && params.onlyEngines[0] === 'channelAnalyzer';
-    const hasNewFollowupTargets =
-      !isExplicitSingleRetry &&
-      (plan.channelAnalyzerTargets ?? []).some((t) => !existingChannelMap.has(t.trim().toLowerCase())) &&
-      existingChannelMap.size > 0;
 
     channelDiscovery = discoverTopChannelsFromLocalData({
       ytVideos: asyncResults.ytVideos,
@@ -1263,6 +1279,9 @@ export async function runFourLocalEnginesFromPlan(params: {
       topic: params.topic,
       maxTotal: Math.max(3, Math.min(10, plan.channelAnalyzerTargets.length)),
     });
+    const hasNewFollowupTargets =
+      existingChannelMap.size > 0 &&
+      channelDiscovery.targets.some((t) => !existingChannelMap.has(t.trim().toLowerCase()));
 
     if (!hasYtKey) {
       asyncResults.channelSkippedReason = 'YouTube Data API key is not configured.';
@@ -1577,7 +1596,11 @@ export async function runFourLocalEnginesFromPlan(params: {
     ? (() => {
         const prevChs = prev?.channelAnalyzer.channels ?? [];
         const newChIds = new Set(freshSnapshot.channelAnalyzer.channels.map((c) => c.channelId));
-        if (params.onlyEngines && params.onlyEngines.includes('channelAnalyzer') && prevChs.length > 0) {
+        if (
+          params.onlyEngines &&
+          params.onlyEngines.includes('channelAnalyzer') &&
+          prevChs.length > 0
+        ) {
           const combined = [
             ...freshSnapshot.channelAnalyzer.channels,
             ...prevChs.filter((c) => !newChIds.has(c.channelId)),
@@ -1591,7 +1614,7 @@ export async function runFourLocalEnginesFromPlan(params: {
         }
         return freshSnapshot.channelAnalyzer;
       })()
-    : prev?.channelAnalyzer ?? freshSnapshot.channelAnalyzer;
+    : (prev?.channelAnalyzer ?? freshSnapshot.channelAnalyzer);
 
   const mergedYoutubeSearch = shouldRun('youtubeSearch')
     ? (() => {
@@ -1611,7 +1634,7 @@ export async function runFourLocalEnginesFromPlan(params: {
         }
         return freshSnapshot.youtubeSearch;
       })()
-    : prev?.youtubeSearch ?? freshSnapshot.youtubeSearch;
+    : (prev?.youtubeSearch ?? freshSnapshot.youtubeSearch);
 
   const mergedOpportunityRadar = shouldRun('opportunityRadar')
     ? (() => {
@@ -1625,23 +1648,24 @@ export async function runFourLocalEnginesFromPlan(params: {
             ...freshSnapshot.opportunityRadar,
             records: combined,
             includedCount: combined.length,
-            totalAvailable: Math.max(freshSnapshot.opportunityRadar.totalAvailable, combined.length),
+            totalAvailable: Math.max(
+              freshSnapshot.opportunityRadar.totalAvailable,
+              combined.length,
+            ),
             status: combined.length > 0 ? ('ok' as const) : freshSnapshot.opportunityRadar.status,
           };
         }
         return freshSnapshot.opportunityRadar;
       })()
-    : prev?.opportunityRadar ?? freshSnapshot.opportunityRadar;
+    : (prev?.opportunityRadar ?? freshSnapshot.opportunityRadar);
 
   const mergedPythonScout = shouldRun('pythonScout')
     ? (() => {
         if (params.onlyEngines && prev?.pythonScout.records.length) {
-          const rowKey = (row: Record<string, unknown>) =>
-            extractVideoIdFromPythonRow(row) ?? JSON.stringify(row.Title ?? row.title ?? row);
-          const seen = new Set(freshSnapshot.pythonScout.records.map(rowKey));
+          const seen = new Set(freshSnapshot.pythonScout.records.map(pythonRowKey));
           const combined = [
             ...freshSnapshot.pythonScout.records,
-            ...prev.pythonScout.records.filter((r) => !seen.has(rowKey(r))),
+            ...prev.pythonScout.records.filter((r) => !seen.has(pythonRowKey(r))),
           ].slice(0, 200);
           return {
             ...freshSnapshot.pythonScout,
@@ -1653,14 +1677,14 @@ export async function runFourLocalEnginesFromPlan(params: {
         }
         return freshSnapshot.pythonScout;
       })()
-    : prev?.pythonScout ?? freshSnapshot.pythonScout;
+    : (prev?.pythonScout ?? freshSnapshot.pythonScout);
 
   const mergedVideoIntelligence = (() => {
     const prevIntel = prev?.videoIntelligence;
     if (!params.onlyEngines || !prevIntel || prevIntel.records.length === 0) {
       return videoIntelRecords.length > 0
         ? freshSnapshot.videoIntelligence
-        : prevIntel ?? freshSnapshot.videoIntelligence;
+        : (prevIntel ?? freshSnapshot.videoIntelligence);
     }
     const seenIds = new Set(freshSnapshot.videoIntelligence?.records.map((r) => r.videoId) ?? []);
     const combinedRecords = [
@@ -1729,7 +1753,9 @@ export function evaluateLocalCompletenessGate(params: {
       (snap.pythonScout.skippedReason.includes('فقط روی نسخه اندروید') ||
         /only available on.*android/i.test(snap.pythonScout.skippedReason)))
       ? false
-      : snap?.pythonScout.status === 'ok' || snap?.pythonScout.status === 'failed');
+      : snap?.pythonScout.status === 'ok' ||
+        snap?.pythonScout.status === 'failed' ||
+        snap?.pythonScout.status === 'empty');
 
   const hasApiKey = params.hasYouTubeApiKey ?? true;
   const quotaLimited =
@@ -2100,7 +2126,8 @@ export function evaluateLocalCompletenessGate(params: {
       gapId: 'gap_pending_recuration',
       severity: 'blocker',
       category: 'curation',
-      detail: 'New local engine snapshot data was collected after Stage B curation; re-run Stage B curation.',
+      detail:
+        'New local engine snapshot data was collected after Stage B curation; re-run Stage B curation.',
       detailFa:
         session?.pendingRecurationReasonFa ??
         'پس از آخرین ممیزی، داده‌های جدیدی وارد Snapshot شده است و بازممیزی Stage B الزامی است.',

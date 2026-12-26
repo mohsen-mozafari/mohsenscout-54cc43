@@ -264,7 +264,10 @@ function isPlainRecord(value: unknown): value is Record<string, unknown> {
   return Boolean(value && typeof value === 'object' && !Array.isArray(value));
 }
 
-function pickFirstString(obj: Record<string, unknown>, keys: readonly string[]): string | undefined {
+function pickFirstString(
+  obj: Record<string, unknown>,
+  keys: readonly string[],
+): string | undefined {
   for (const key of keys) {
     const val = obj[key];
     if (typeof val === 'string' && val.trim().length > 0) return val.trim();
@@ -442,13 +445,7 @@ const channelTargetSchema = z.preprocess(
   ]),
 );
 
-const QUERY_FANOUT_ANGLE_VALUES = [
-  'science',
-  'debate',
-  'viral',
-  'mechanism',
-  'custom',
-] as const;
+const QUERY_FANOUT_ANGLE_VALUES = ['science', 'debate', 'viral', 'mechanism', 'custom'] as const;
 
 function coerceQueryFanOutAngle(value: unknown): (typeof QUERY_FANOUT_ANGLE_VALUES)[number] {
   if (typeof value !== 'string') return 'custom';
@@ -992,50 +989,57 @@ const followupResponseSchema = z.object({
   completenessNoteFa: z.string().optional(),
 });
 
-const scriptAuditCategorySchema = z.preprocess((raw) => {
-  if (typeof raw !== 'string') return 'human';
-  const normalized = raw.trim().toLowerCase();
-  if (
-    normalized === 'human' ||
-    normalized === 'rhythm' ||
-    normalized === 'epistemic' ||
-    normalized === 'cosyvoice' ||
-    normalized === 'structure'
-  ) {
-    return normalized;
-  }
-  if (/policy|monet|youtube|inauthentic|disclosure|fact|science|claim/.test(normalized)) {
-    return 'epistemic';
-  }
-  if (/tts|voice|audio|prosod|sibilan|phonem|chunk|parity|align/.test(normalized)) {
-    return 'cosyvoice';
-  }
-  if (/pace|pacing|hook|retention|cadence|burst|flow|sentence/.test(normalized)) {
-    return 'rhythm';
-  }
-  if (/layout|format|section|header|seo|tag|chapter|file/.test(normalized)) {
-    return 'structure';
-  }
-  return 'human';
-}, z.enum(['human', 'rhythm', 'epistemic', 'cosyvoice', 'structure']));
+const scriptAuditCategorySchema = z.preprocess(
+  (raw) => {
+    if (typeof raw !== 'string') return 'human';
+    const normalized = raw.trim().toLowerCase();
+    if (
+      normalized === 'human' ||
+      normalized === 'rhythm' ||
+      normalized === 'epistemic' ||
+      normalized === 'cosyvoice' ||
+      normalized === 'structure'
+    ) {
+      return normalized;
+    }
+    if (/policy|monet|youtube|inauthentic|disclosure|fact|science|claim/.test(normalized)) {
+      return 'epistemic';
+    }
+    if (/tts|voice|audio|prosod|sibilan|phonem|chunk|parity|align/.test(normalized)) {
+      return 'cosyvoice';
+    }
+    if (/pace|pacing|hook|retention|cadence|burst|flow|sentence/.test(normalized)) {
+      return 'rhythm';
+    }
+    if (/layout|format|section|header|seo|tag|chapter|file/.test(normalized)) {
+      return 'structure';
+    }
+    return 'human';
+  },
+  z.enum(['human', 'rhythm', 'epistemic', 'cosyvoice', 'structure']),
+);
 
-const scriptAuditSeveritySchema = z.preprocess((raw) => {
-  if (typeof raw !== 'string') return 'warning';
-  const normalized = raw.trim().toLowerCase();
-  if (normalized === 'critical' || normalized === 'high' || normalized === 'error') {
-    return 'critical';
-  }
-  if (normalized === 'info' || normalized === 'low' || normalized === 'suggestion') {
-    return 'info';
-  }
-  return 'warning';
-}, z.enum(['critical', 'warning', 'info']));
+const scriptAuditSeveritySchema = z.preprocess(
+  (raw) => {
+    if (typeof raw !== 'string') return 'warning';
+    const normalized = raw.trim().toLowerCase();
+    if (normalized === 'critical' || normalized === 'high' || normalized === 'error') {
+      return 'critical';
+    }
+    if (normalized === 'info' || normalized === 'low' || normalized === 'suggestion') {
+      return 'info';
+    }
+    return 'warning';
+  },
+  z.enum(['critical', 'warning', 'info']),
+);
 
 const scriptAuditResponseSchema = z.object({
   packageType: z.literal(PACKAGE_TYPE_RESPONSE),
   schemaVersion: z.string().min(1),
   requestId: z.string().min(3),
   projectFingerprint: z.string().min(3),
+  auditedContentHash: z.string().optional(),
   roundIndex: z.number().int().positive().optional(),
   stage: z.literal('script_audit'),
   overallScore: z.number().min(0).max(100),
@@ -1044,7 +1048,9 @@ const scriptAuditResponseSchema = z.object({
   epistemicScore: z.number().min(0).max(100),
   ttsScore: z.number().min(0).max(100),
   policyRiskScore: z.number().min(0).max(100).optional(),
+  policySafetyScore: z.number().min(0).max(100).optional(),
   detectionRiskScore: z.number().min(0).max(100).optional(),
+  humanAuthenticityScore: z.number().min(0).max(100).optional(),
   parityScore: z.number().min(0).max(100).optional(),
   dimensionScores: z.record(z.string(), z.number().min(0).max(100)).optional(),
   postProductionNotes: z.array(resilientStringSchema).optional(),
@@ -1207,22 +1213,21 @@ function normalizeWebSources(
 
     const preprintHost = Boolean(
       domain &&
-        ([
-          'arxiv.org',
-          'biorxiv.org',
-          'medrxiv.org',
-          'chemrxiv.org',
-          'ssrn.com',
-          'researchsquare.com',
-          'eartharxiv.org',
-          'preprints.org',
-          'zenodo.org',
-        ].some((host) => domain === host || domain.endsWith(`.${host}`)) ||
-          ((domain === 'osf.io' || domain.endsWith('.osf.io')) &&
-            pathname.startsWith('/preprints/'))),
+      ([
+        'arxiv.org',
+        'biorxiv.org',
+        'medrxiv.org',
+        'chemrxiv.org',
+        'ssrn.com',
+        'researchsquare.com',
+        'eartharxiv.org',
+        'preprints.org',
+        'zenodo.org',
+      ].some((host) => domain === host || domain.endsWith(`.${host}`)) ||
+        ((domain === 'osf.io' || domain.endsWith('.osf.io')) &&
+          pathname.startsWith('/preprints/'))),
     );
-    const isPreprint =
-      Boolean(src.isPreprint) || src.sourceType === 'preprint' || preprintHost;
+    const isPreprint = Boolean(src.isPreprint) || src.sourceType === 'preprint' || preprintHost;
     let peerReviewed = Boolean(src.peerReviewed);
     if (isPreprint && peerReviewed) {
       peerReviewed = false;
@@ -1991,7 +1996,21 @@ export function validateAndImportCurationResponse(params: {
       : undefined,
     qualityPassed: parsed.data.qualityPassed,
     completenessNoteFa: parsed.data.completenessNote ?? parsed.data.completenessNoteFa ?? '',
-    refinementNeeded: parsed.data.refinementNeeded,
+    refinementNeeded: (() => {
+      if (
+        parsed.data.qualityPassed &&
+        parsed.data.refinementNeeded &&
+        !parsed.data.followupPlan &&
+        (parsed.data.missingRequirements?.length ?? 0) === 0 &&
+        unresolvedClaimRefsCount === 0
+      ) {
+        warnings.push(
+          'فیلد refinementNeeded به‌طور خودکار با qualityPassed=true هم‌تراز (false) شد.',
+        );
+        return false;
+      }
+      return parsed.data.refinementNeeded;
+    })(),
     followupPlan: parsed.data.followupPlan
       ? {
           reasonFa: parsed.data.followupPlan.reason ?? parsed.data.followupPlan.reasonFa ?? '',
@@ -2050,7 +2069,23 @@ export function validateAndImportFollowupResponse(params: {
   if (envCheck.errors.length > 0) {
     return { ok: false, externalSources: [], errors: envCheck.errors, warnings: envCheck.warnings };
   }
-  const parsed = followupResponseSchema.safeParse(extracted.data);
+  let droppedBlankGapTemplates = 0;
+  const sanitizedFollowupData: Record<string, unknown> = { ...extracted.data };
+  if (Array.isArray(sanitizedFollowupData.gapProgress)) {
+    const filteredGapProgress = sanitizedFollowupData.gapProgress.filter((item: unknown) => {
+      if (typeof item !== 'object' || item === null || Array.isArray(item)) return true;
+      const entry = item as Record<string, unknown>;
+      const status = typeof entry.status === 'string' ? entry.status.trim() : '';
+      const summary = typeof entry.summary === 'string' ? entry.summary.trim() : '';
+      if (!status && !summary) {
+        droppedBlankGapTemplates += 1;
+        return false;
+      }
+      return true;
+    });
+    sanitizedFollowupData.gapProgress = filteredGapProgress;
+  }
+  const parsed = followupResponseSchema.safeParse(sanitizedFollowupData);
   if (!parsed.success) {
     return {
       ok: false,
@@ -2060,6 +2095,9 @@ export function validateAndImportFollowupResponse(params: {
     };
   }
   const warnings = [...envCheck.warnings, ...(parsed.data.warnings ?? [])];
+  if (droppedBlankGapTemplates > 0) {
+    warnings.push(`${droppedBlankGapTemplates} ردیف خالیِ قالبِ gapProgress نادیده گرفته شد.`);
+  }
 
   // BUG-05: Enforce valid English query tokens on non-empty follow-up queries too
   const followupQueryErrors: string[] = [];
@@ -2116,8 +2154,8 @@ export function validateAndImportFollowupResponse(params: {
   const hasGapProgress = (parsed.data.gapProgress?.length ?? 0) > 0;
   const hasStructuredPatch = Boolean(
     (parsed.data.factClaims?.length ?? 0) > 0 ||
-      (parsed.data.rejectedRecords?.length ?? 0) > 0 ||
-      parsed.data.episodeBrief,
+    (parsed.data.rejectedRecords?.length ?? 0) > 0 ||
+    parsed.data.episodeBrief,
   );
 
   if (
@@ -2198,7 +2236,11 @@ export function validateAndImportFollowupResponse(params: {
     if (src.arxivId) knownEvidenceIds.add(src.arxivId);
   }
 
-  const shouldValidateRefs = Boolean(params.snapshot || (params.existingExternalSources?.length ?? 0) > 0 || externalSources.length > 0);
+  const shouldValidateRefs = Boolean(
+    params.snapshot ||
+    (params.existingExternalSources?.length ?? 0) > 0 ||
+    externalSources.length > 0,
+  );
   const validatedFactClaims: FactClaimEntry[] | undefined = parsed.data.factClaims?.map((claim) => {
     const unresolvedEvidenceRefs: string[] = [];
     if (shouldValidateRefs) {
@@ -2242,7 +2284,9 @@ export function validateAndImportFollowupResponse(params: {
               : chIds.has(r.recordId);
       if (!valid) {
         invalidRefsRejected += 1;
-        warnings.push(`شناسه ناموجود در rejectedRecords تکمیلی (${r.engineId}) رد شد: ${r.recordId}`);
+        warnings.push(
+          `شناسه ناموجود در rejectedRecords تکمیلی (${r.engineId}) رد شد: ${r.recordId}`,
+        );
         continue;
       }
     }
@@ -2306,6 +2350,9 @@ export function validateAndImportScriptAuditResponse(params: {
   const warnings = [...envCheck.warnings, ...(parsed.data.warnings ?? [])];
   const consistencyErrors: string[] = [];
   const criticalIssuesCount = parsed.data.issues.filter((i) => i.severity === 'critical').length;
+  const effectivePolicyScore = parsed.data.policyRiskScore ?? parsed.data.policySafetyScore;
+  const effectiveDetectionScore =
+    parsed.data.detectionRiskScore ?? parsed.data.humanAuthenticityScore;
   const subscoreAvg =
     (parsed.data.humanScore +
       parsed.data.rhythmScore +
@@ -2313,13 +2360,19 @@ export function validateAndImportScriptAuditResponse(params: {
       parsed.data.ttsScore) /
     4;
   if (
-    typeof parsed.data.policyRiskScore === 'number' &&
+    typeof effectivePolicyScore === 'number' &&
     parsed.data.overallScore >= 90 &&
-    parsed.data.policyRiskScore < 50
+    effectivePolicyScore < 50
   ) {
-    consistencyErrors.push(
-      `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با امتیاز ریسک پالیسی پایین (${parsed.data.policyRiskScore}) هم‌خوانی ندارد.`,
-    );
+    if (criticalIssuesCount > 0) {
+      consistencyErrors.push(
+        `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با امتیاز ایمنی پالیسی پایین (${effectivePolicyScore}) و وجود خطای بحرانی هم‌خوانی ندارد.`,
+      );
+    } else {
+      warnings.push(
+        `هشدار مقیاس امتیاز پالیسی: امتیاز کل ${parsed.data.overallScore} است ولی policyRiskScore=${effectivePolicyScore} گزارش شده (اگر AI به اشتباه مقیاس «ریسک کمتر = عدد کمتر» را نوشته، ایمنی پالیسی بالاست؛ طبق قرارداد ۱۰۰ یعنی کاملاً ایمن).`,
+      );
+    }
   }
   if (criticalIssuesCount > 0 && !(parsed.data.fixPromptEn ?? '').trim()) {
     consistencyErrors.push(
@@ -2339,18 +2392,65 @@ export function validateAndImportScriptAuditResponse(params: {
       `هشدار: با وجود ${criticalIssuesCount} خطای بحرانی، امتیاز کل (${parsed.data.overallScore}) بسیار بالا گزارش شده است.`,
     );
   }
+  if (
+    parsed.data.overallScore >= 90 &&
+    ((typeof effectiveDetectionScore === 'number' && effectiveDetectionScore < 50) ||
+      (typeof parsed.data.parityScore === 'number' && parsed.data.parityScore < 80) ||
+      parsed.data.humanScore < 60)
+  ) {
+    warnings.push(
+      `عدم توازن زیرمعیارها: امتیاز کل ${parsed.data.overallScore} بالاست اما یکی از شاخص‌های انسانی/تشخیص/هم‌ترازی پایین گزارش شده است.`,
+    );
+  }
 
-  const issues: ExternalScriptAuditIssue[] = parsed.data.issues.map((issue, idx) => ({
-    id: issue.id?.trim() || `issue_${idx + 1}`,
-    severity: issue.severity,
-    category: issue.category,
-    titleFa: issue.title ?? issue.titleFa ?? `Issue ${idx + 1}`,
-    detailFa: issue.detail ?? issue.detailFa ?? '',
-    lineOrSegment: issue.lineOrSegment,
-    excerpt: issue.excerpt,
-    suggestedFix: issue.suggestedFix,
-    decision: 'pending',
-  }));
+  const EXPECTED_12D_KEYS = [
+    'perplexityNaturalness',
+    'burstinessMacroCadence',
+    'structuralAntiFingerprint',
+    'humanCreatorVoice',
+    'antiTemplateMonetization',
+    'disclosureAndLicensing',
+    'epistemicAndShowHowWeKnow',
+    'acousticProsodyCosyVoice',
+    'twoFileParityCleanliness',
+    'hookAndRetentionEnergy',
+    'seoSpokenHierarchy',
+    'factAndUnitRigor',
+  ] as const;
+  if (!parsed.data.dimensionScores || Object.keys(parsed.data.dimensionScores).length === 0) {
+    warnings.push('مدل ۱۲ بُعد کامل (dimensionScores) را برنگرداند؛ فقط ۵ معیار پایه ثبت شد.');
+  } else {
+    const missingDims = EXPECTED_12D_KEYS.filter(
+      (k) => typeof parsed.data.dimensionScores?.[k] !== 'number',
+    );
+    if (missingDims.length > 0) {
+      warnings.push(
+        `${missingDims.length} بُعد از روبریک ۱۲گانه در خروجی AI ناقص بود: ${missingDims.slice(0, 4).join(', ')}`,
+      );
+    }
+  }
+
+  const issues: ExternalScriptAuditIssue[] = parsed.data.issues.map((issue, idx) => {
+    const rawTitleEn =
+      issue.title?.trim() && !/[\u0600-\u06FF]/.test(issue.title) ? issue.title.trim() : undefined;
+    const rawDetailEn =
+      issue.detail?.trim() && !/[\u0600-\u06FF]/.test(issue.detail)
+        ? issue.detail.trim()
+        : undefined;
+    return {
+      id: issue.id?.trim() || `issue_${idx + 1}`,
+      severity: issue.severity,
+      category: issue.category,
+      titleFa: issue.title ?? issue.titleFa ?? `Issue ${idx + 1}`,
+      detailFa: issue.detail ?? issue.detailFa ?? '',
+      ...(rawTitleEn ? { titleEn: rawTitleEn } : {}),
+      ...(rawDetailEn ? { detailEn: rawDetailEn } : {}),
+      lineOrSegment: issue.lineOrSegment,
+      excerpt: issue.excerpt,
+      suggestedFix: issue.suggestedFix,
+      decision: 'pending',
+    };
+  });
 
   return {
     ok: true,
@@ -2358,17 +2458,20 @@ export function validateAndImportScriptAuditResponse(params: {
     result: {
       requestId: parsed.data.requestId,
       projectFingerprint: parsed.data.projectFingerprint,
+      ...(parsed.data.auditedContentHash?.trim()
+        ? { auditedContentHash: parsed.data.auditedContentHash.trim() }
+        : {}),
       ...(typeof parsed.data.roundIndex === 'number' ? { roundIndex: parsed.data.roundIndex } : {}),
       overallScore: parsed.data.overallScore,
       humanScore: parsed.data.humanScore,
       rhythmScore: parsed.data.rhythmScore,
       epistemicScore: parsed.data.epistemicScore,
       ttsScore: parsed.data.ttsScore,
-      ...(typeof parsed.data.policyRiskScore === 'number'
-        ? { policyRiskScore: parsed.data.policyRiskScore }
+      ...(typeof effectivePolicyScore === 'number'
+        ? { policyRiskScore: effectivePolicyScore }
         : {}),
-      ...(typeof parsed.data.detectionRiskScore === 'number'
-        ? { detectionRiskScore: parsed.data.detectionRiskScore }
+      ...(typeof effectiveDetectionScore === 'number'
+        ? { detectionRiskScore: effectiveDetectionScore }
         : {}),
       ...(typeof parsed.data.parityScore === 'number'
         ? { parityScore: parsed.data.parityScore }
@@ -2385,6 +2488,7 @@ export function validateAndImportScriptAuditResponse(params: {
       ...(parsed.data.correctionSummary?.trim()
         ? { correctionSummary: parsed.data.correctionSummary.trim() }
         : {}),
+      ...(warnings.length > 0 ? { warnings } : {}),
       verdictLabelFa: parsed.data.verdictLabel ?? parsed.data.verdictLabelFa ?? '',
       summaryFa: parsed.data.summary ?? parsed.data.summaryFa ?? '',
       issues,

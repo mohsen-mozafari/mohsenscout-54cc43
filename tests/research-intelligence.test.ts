@@ -250,7 +250,10 @@ function makeSession(overrides: Partial<ExternalResearchSession> = {}): External
         {
           claim: 'Europa harbors a global salty subsurface ocean beneath its ice shell.',
           epistemicStatus: 'measured',
-          evidenceRefs: ['https://nature.example.org/europa-ocean', 'https://science.nasa.gov/europa'],
+          evidenceRefs: [
+            'https://nature.example.org/europa-ocean',
+            'https://science.nasa.gov/europa',
+          ],
         },
         {
           claim: 'Active plumes erupt continuously every orbit.',
@@ -332,10 +335,15 @@ void test('hard boundary: zero internal news or 5th-engine fetchers inside resea
     'lib/scout/research-coordinator.ts',
     'components/scout/ManualResearchPipelineCard.tsx',
   ];
-  const forbidden = /api\.arxiv\.org|api\.crossref\.org|api\.openalex\.org|useNews|NewsDesk|fetchSpaceNews|youtube-news/i;
+  const forbidden =
+    /api\.arxiv\.org|api\.crossref\.org|api\.openalex\.org|useNews|NewsDesk|fetchSpaceNews|youtube-news/i;
   for (const rel of files) {
     const content = fs.readFileSync(path.join(process.cwd(), rel), 'utf8');
-    assert.equal(forbidden.test(content), false, `Forbidden internal news/API reference found in ${rel}`);
+    assert.equal(
+      forbidden.test(content),
+      false,
+      `Forbidden internal news/API reference found in ${rel}`,
+    );
   }
 });
 
@@ -497,16 +505,30 @@ void test('discovery import preserves optional AI-authored queryFanOut verbatim'
     projectFingerprint: pkg.metadata.projectFingerprint,
     stage: 'discovery',
     roundIndex: 1,
-    youtubeSearch: { query: 'europa ocean plume', days: 0, count: 20, order: 'relevance', duration: 'medium', language: 'en', region: '' },
-    opportunityRadar: { query: 'europa clipper', days: 365, count: 20, order: 'viewCount', duration: 'any', language: 'en', region: '' },
+    youtubeSearch: {
+      query: 'europa ocean plume',
+      days: 0,
+      count: 20,
+      order: 'relevance',
+      duration: 'medium',
+      language: 'en',
+      region: '',
+    },
+    opportunityRadar: {
+      query: 'europa clipper',
+      days: 365,
+      count: 20,
+      order: 'viewCount',
+      duration: 'any',
+      language: 'en',
+      region: '',
+    },
     queryFanOut: {
       youtubeSearch: [
         { angle: 'science', query: 'europa plume spectroscopy paper' },
         { angle: 'debate', query: 'are europa plumes real controversy' },
       ],
-      opportunityRadar: [
-        { angle: 'viral', query: 'europa ice shell breakthrough' },
-      ],
+      opportunityRadar: [{ angle: 'viral', query: 'europa ice shell breakthrough' }],
     },
     channelAnalyzerTargets: [],
   };
@@ -546,8 +568,10 @@ void test('coordinator runs AI-supplied queryFanOut verbatim, deduplicates, and 
     deps: {
       runYouTubeSearch: async (q) => {
         ytCalls.push(q);
-        if (q === 'europa ocean plume') return [makeVideo('shared_1', 'Shared Video'), makeVideo('p_1', 'Primary Only')];
-        if (q === 'europa plume spectroscopy') return [makeVideo('shared_1', 'Shared Video'), makeVideo('s_1', 'Science Video')];
+        if (q === 'europa ocean plume')
+          return [makeVideo('shared_1', 'Shared Video'), makeVideo('p_1', 'Primary Only')];
+        if (q === 'europa plume spectroscopy')
+          return [makeVideo('shared_1', 'Shared Video'), makeVideo('s_1', 'Science Video')];
         return [makeVideo('d_1', 'Debate Video')];
       },
       runRadarSearch: async (q): Promise<OpportunityAnalysis> => {
@@ -561,7 +585,11 @@ void test('coordinator runs AI-supplied queryFanOut verbatim, deduplicates, and 
     },
   });
 
-  assert.deepEqual(ytCalls, ['europa ocean plume', 'europa plume spectroscopy', 'europa plume skepticism']);
+  assert.deepEqual(ytCalls, [
+    'europa ocean plume',
+    'europa plume spectroscopy',
+    'europa plume skepticism',
+  ]);
   assert.deepEqual(radarCalls, ['europa clipper anomaly', 'europa ocean breakout']);
   assert.equal(result.snapshot.youtubeSearch.records.length, 4); // shared_1 deduplicated
   const shared = result.snapshot.youtubeSearch.records.find((r) => r.videoId === 'shared_1');

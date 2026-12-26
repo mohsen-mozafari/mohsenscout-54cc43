@@ -40,7 +40,10 @@ import { useConnection } from '@/lib/scout/connection';
 import { computeResearchIdentityFingerprintFromPrefs } from '@/lib/scout/external-research-package';
 import { useNews, useSaved } from '@/lib/scout/news-store';
 import { usePipelineRuntime } from '@/lib/scout/pipeline-runtime-store';
-import { assessWorkspaceBrainState } from '@/lib/scout/research-brain';
+import {
+  assessWorkspaceBrainState,
+  resolveActiveProjectTopicAndBrief,
+} from '@/lib/scout/research-brain';
 import { formatProjectMarkdown, useResearch } from '@/lib/scout/research-store';
 import { downloadProjectOfflinePack } from '@/lib/scout/storage-manager';
 import { faFont } from '@/lib/scout/theme';
@@ -267,15 +270,10 @@ export default function ProjectsScreen() {
     for (const p of projects) {
       const savedPrefs = projectStudioPrefsByProject[p.id];
       const savedSession = researchSessionsByProject[p.id];
-      const savedSourceMode = savedPrefs?.promptSourceMode ?? 'research';
-      const topicForFp = (
-        savedSourceMode === 'manual' ? savedPrefs?.manualTopic?.trim() || p.name : p.name
-      ).trim();
-      const briefForFp = (
-        savedSourceMode === 'manual'
-          ? savedPrefs?.manualBrief?.trim() || p.description?.trim() || ''
-          : p.description?.trim() || ''
-      ).trim();
+      const { topic: topicForFp, brief: briefForFp } = resolveActiveProjectTopicAndBrief(
+        p,
+        savedPrefs,
+      );
       const fp = computeResearchIdentityFingerprintFromPrefs({
         projectId: p.id,
         topic: topicForFp,
@@ -413,10 +411,7 @@ export default function ProjectsScreen() {
                       accessibilityRole="tab"
                       accessibilityState={{ selected: startManualMode }}
                       onPress={() => setStartManualMode(true)}
-                      style={[
-                        styles.modeSwitchItem,
-                        startManualMode && styles.modeSwitchItemAmber,
-                      ]}
+                      style={[styles.modeSwitchItem, startManualMode && styles.modeSwitchItemAmber]}
                     >
                       <Text
                         numberOfLines={1}
@@ -588,9 +583,7 @@ export default function ProjectsScreen() {
                           {/* Top Status + Quiet Utility Row */}
                           <View style={styles.projectTopRow}>
                             <View style={styles.projectStatusInline}>
-                              <View
-                                style={[styles.statusDot, { backgroundColor: statusColor }]}
-                              />
+                              <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
                               <Text
                                 numberOfLines={1}
                                 style={[
@@ -641,11 +634,7 @@ export default function ProjectsScreen() {
                                   onPress={() => void handleExportProject(project.id, true)}
                                   style={styles.quietIconBtn}
                                 >
-                                  <Share2
-                                    size={14}
-                                    color={palette.secondary}
-                                    strokeWidth={1.85}
-                                  />
+                                  <Share2 size={14} color={palette.secondary} strokeWidth={1.85} />
                                 </PressableFeedback>
                               )}
                               {confirmDeleteProjectId === project.id ? (
@@ -875,9 +864,7 @@ export default function ProjectsScreen() {
                       })}
                     </View>
                   </View>
-                  <View
-                    style={isWide ? styles.engineGroupDividerV : styles.engineGroupDividerH}
-                  />
+                  <View style={isWide ? styles.engineGroupDividerV : styles.engineGroupDividerH} />
                   <View style={[styles.engineGroupCol, isWide && { flex: 1.5 }]}>
                     <Text style={styles.engineGroupLabel}>4 Research Engines</Text>
                     <View style={styles.engineRowList}>

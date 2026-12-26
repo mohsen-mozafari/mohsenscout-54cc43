@@ -96,6 +96,8 @@ export interface ResolvedTwoFileAuditPair {
   cleanScriptText: string;
   cosyVoiceScriptText: string;
   hasBothFiles: boolean;
+  pairIssueKind?: 'both_cosy' | 'identical_duplicate' | 'missing_cosy_headers_in_box2';
+  pairErrorFa?: string;
 }
 
 /**
@@ -116,12 +118,44 @@ export function resolveTwoFileAuditPair(
   if (pairTrim && primaryTrim) {
     const primaryIsCosy = isLikelyCosyVoiceProductionScript(primaryTrim);
     const pairIsCosy = isLikelyCosyVoiceProductionScript(pairTrim);
+    const normalizedPrimary = primaryTrim.replace(/\s+/g, ' ');
+    const normalizedPair = pairTrim.replace(/\s+/g, ' ');
+    if (primaryIsCosy && pairIsCosy) {
+      return {
+        cleanScriptText: cleanPrimary.cleanText || primaryTrim,
+        cosyVoiceScriptText: pairTrim,
+        hasBothFiles: true,
+        pairIssueKind: 'both_cosy',
+        pairErrorFa:
+          'هر دو کادر دارای ساختار فایل تولیدی CosyVoice هستند! لطفاً در کادر اول فقط فایل تمیز TTS (`clean_tts_script.txt`) را قرار دهید.',
+      };
+    }
+    if (normalizedPrimary === normalizedPair) {
+      return {
+        cleanScriptText: cleanPrimary.cleanText || primaryTrim,
+        cosyVoiceScriptText: pairTrim,
+        hasBothFiles: true,
+        pairIssueKind: 'identical_duplicate',
+        pairErrorFa:
+          'متن کادر اول و کادر دوم دقیقاً یکسان است! در کادر اول فایل تمیز TTS و در کادر دوم فایل CosyVoice (با هدرهای `Instruction:` و `Text to synthesize:`) را قرار دهید.',
+      };
+    }
     if (primaryIsCosy && !pairIsCosy) {
       const cleanFromPair = extractCleanScriptFromAiOutput(pairTrim);
       return {
         cleanScriptText: cleanFromPair.cleanText || pairTrim,
         cosyVoiceScriptText: cosyPrimary.text || primaryTrim,
         hasBothFiles: true,
+      };
+    }
+    if (!pairIsCosy) {
+      return {
+        cleanScriptText: cleanPrimary.cleanText || primaryTrim,
+        cosyVoiceScriptText: pairTrim,
+        hasBothFiles: true,
+        pairIssueKind: 'missing_cosy_headers_in_box2',
+        pairErrorFa:
+          'کادر دوم (`CosyVoice`) هدرهای معتبر `Instruction:` و `Text to synthesize:` را ندارد. مطمئن شوید فایل کامل `cosyvoice_production_script.txt` را جای‌گذاری کرده‌اید.',
       };
     }
     return {
@@ -160,44 +194,69 @@ export function resolveTwoFileAuditPair(
 
 /**
  * BUG-32: Honors per-issue accept/reject decisions made by the creator inside
- * External Script Audit UI when building the final fix prompt for copy/download.
+ * External Script Audit UI when building the final fix prompt for copy/download,
+ * and embeds the current script files when provided for zero-context external AI turns.
  */
 export function buildFilteredExternalFixPrompt(
   audit: ExternalScriptAuditResult | null | undefined,
+  scripts?: { cleanScriptText?: string; cosyVoiceScriptText?: string },
 ): string {
   const basePrompt = audit?.fixPromptEn?.trim() ?? '';
   if (!audit || !basePrompt) return '';
   const hasDecisions = audit.issues.some(
     (iss) => iss.decision === 'accepted' || iss.decision === 'rejected',
   );
-  if (!hasDecisions) return basePrompt;
 
   const rejected = audit.issues.filter((iss) => iss.decision === 'rejected');
   const accepted = audit.issues.filter((iss) => iss.decision === 'accepted');
-  const active =
-    accepted.length > 0 ? accepted : audit.issues.filter((iss) => iss.decision !== 'rejected');
+  const active = hasDecisions
+    ? accepted.length > 0
+      ? accepted
+      : audit.issues.filter((iss) => iss.decision !== 'rejected')
+    : [];
 
-  if (active.length === 0) return '';
+  if (hasDecisions && active.length === 0) return '';
 
-  return [
-    'CREATOR ISSUE TRIAGE OVERRIDE (Apply ONLY Approved Issues Below):',
-    ...active.map((iss, idx) => {
-      const label = iss.titleEn || iss.titleFa;
-      const loc = iss.lineOrSegment ? ` @ ${iss.lineOrSegment}` : '';
-      const fix = iss.suggestedFix ? ` — Fix: ${iss.suggestedFix}` : '';
-      return `${idx + 1}. [${iss.severity.toUpperCase()} | ${iss.category}] ${label}${loc}${fix}`;
-    }),
-    ...(rejected.length > 0
-      ? [
-          '',
-          `DO NOT APPLY these ${rejected.length} creator-rejected issue(s): ${rejected
-            .map((r) => `"${r.titleEn || r.titleFa}"`)
-            .join(' ; ')}`,
-        ]
-      : []),
-    '',
-    '--- BASE EXTERNAL AUDIT INSTRUCTIONS ---',
-    basePrompt,
-  ].join('\n');
+  const headerParts = hasDecisions
+    ? [
+        accepted.length > 0
+          ? 'CREATOR ISSUE TRIAGE OVERRIDE (Apply ONLY Creator-Approved Issues Below):'
+          : 'CREATOR ISSUE TRIAGE OVERRIDE (Apply Remaining Unrejected Issues Below — Ignore Rejected Ones):',
+        ...active.map((iss, idx) => {
+          const label = iss.titleEn || iss.titleFa;
+          const loc = iss.lineOrSegment ? ` @ ${iss.lineOrSegment}` : '';
+          const fix = iss.suggestedFix ? ` — Fix: ${iss.suggestedFix}` : '';
+          const tag = iss.decision === 'accepted' ? 'APPROVED' : 'OPEN';
+          return `${idx + 1}. [${tag} | ${iss.severity.toUpperCase()} | ${iss.category}] ${label}${loc}${fix}`;
+        }),
+        ...(rejected.length > 0
+          ? [
+              '',
+              `DO NOT APPLY these ${rejected.length} creator-rejected issue(s): ${rejected
+                .map((r) => `"${r.titleEn || r.titleFa}"`)
+                .join(' ; ')}`,
+            ]
+          : []),
+        '',
+        '--- BASE EXTERNAL AUDIT INSTRUCTIONS ---',
+        basePrompt,
+      ]
+    : [basePrompt];
+
+  const cleanText = scripts?.cleanScriptText?.trim() ?? '';
+  const cosyText = scripts?.cosyVoiceScriptText?.trim() ?? '';
+  if (cleanText || cosyText) {
+    headerParts.push('');
+    headerParts.push('--- ATTACHED ACTIVE SCRIPT FILES TO REWRITE ---');
+    if (cleanText) {
+      headerParts.push('=== CLEAN TTS SCRIPT (`clean_tts_script.txt`) ===');
+      headerParts.push(cleanText);
+    }
+    if (cosyText) {
+      headerParts.push('=== COSYVOICE PRODUCTION SCRIPT (`cosyvoice_production_script.txt`) ===');
+      headerParts.push(cosyText);
+    }
+  }
+
+  return headerParts.join('\n');
 }
-

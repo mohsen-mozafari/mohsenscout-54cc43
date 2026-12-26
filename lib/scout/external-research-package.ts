@@ -9,15 +9,13 @@ import {
   getProductionLevelMeta,
   type ChannelPillarId,
   type NarrativeModeId,
+  type ProductionLevelChoice,
   type ProductionLevelId,
   type ResolvedChannelPillarId,
   type ResolvedNarrativeModeId,
 } from './channel-blueprint';
 import { formatFourEngineSnapshotForExternalAi } from './four-engine-research';
-import type {
-  ScriptAuditReport,
-  TwoFileNarrationConsistencyReport,
-} from './humanizer-audit';
+import type { ScriptAuditReport, TwoFileNarrationConsistencyReport } from './humanizer-audit';
 import {
   ENGINE_CATALOG_VERSION,
   formatEngineCatalogForPackage,
@@ -73,6 +71,18 @@ export function generateRequestId(stage: ExternalPackageStage, roundIndex = 1): 
   const ts = Date.now().toString(36);
   const rand = Math.random().toString(36).slice(2, 8);
   return `${prefix}_r${roundIndex}_${ts}_${rand}`;
+}
+
+export function computeScriptContentHash(cleanText: string, cosyText = ''): string {
+  const normClean = cleanText.replace(/\r\n?/g, '\n').trim();
+  const normCosy = cosyText.replace(/\r\n?/g, '\n').trim();
+  const raw = `sh1|${normClean.length}:${normClean}|${normCosy.length}:${normCosy}`;
+  let hash = 2166136261;
+  for (let i = 0; i < raw.length; i += 1) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `sh1_${(hash >>> 0).toString(16).padStart(8, '0')}`;
 }
 
 export const PROJECT_FINGERPRINT_VERSION = 'v2';
@@ -243,7 +253,8 @@ function resolveIdentityContext(params: {
 }) {
   const pillarSetting: ChannelPillarId = params.prefs?.pillar ?? 'auto';
   const narrativeSetting: NarrativeModeId = params.prefs?.narrativeMode ?? 'auto';
-  const productionLevel: ProductionLevelId = params.prefs?.productionLevel ?? 'standard';
+  const rawProd: ProductionLevelChoice = params.prefs?.productionLevel ?? 'standard';
+  const productionLevel: ProductionLevelId = rawProd === 'auto' ? 'standard' : rawProd;
   const corpus = [
     params.topic ?? '',
     params.brief ?? '',
@@ -696,28 +707,28 @@ export function buildCurationRequestPackage(params: {
         receivedCount: ytCount,
         relevantCount: 0,
         rejectedCount: 0,
-        note: 'Inspect all YouTube Search records above',
+        note: '',
       },
       {
         engineId: 'opportunityRadar',
         receivedCount: radarCount,
         relevantCount: 0,
         rejectedCount: 0,
-        note: 'Inspect all Opportunity Radar records above',
+        note: '',
       },
       {
         engineId: 'pythonScout',
         receivedCount: pyCount,
         relevantCount: 0,
         rejectedCount: 0,
-        note: 'Inspect all Python Scout records above',
+        note: '',
       },
       {
         engineId: 'channelAnalyzer',
         receivedCount: chCount,
         relevantCount: 0,
         rejectedCount: 0,
-        note: 'Inspect all Channel Analyzer channels/uploads above',
+        note: '',
       },
     ],
     selectedRecords: [],
@@ -972,11 +983,28 @@ export function buildFollowupRequestPackage(params: {
     caveats: s.caveats ?? '',
   }));
 
+  const ytIdsAll = snap?.youtubeSearch.records.map((r) => r.videoId) ?? [];
+  const radarIdsAll = snap?.opportunityRadar.records.map((r) => r.videoId) ?? [];
+  const pyRowKeysAll = (snap?.pythonScout.records ?? []).map((row, idx) => {
+    const vid = row['Video ID'] ?? row.video_id ?? row.videoId ?? row.id;
+    return typeof vid === 'string' && vid.trim() ? vid.trim() : `py_row_${idx + 1}`;
+  });
+  const chIdsAll = snap?.channelAnalyzer.channels.map((c) => c.channelId) ?? [];
+  const extUrlsAll = params.session.externalSources.map((s) => s.url);
+
   const existingIds = {
-    youtubeVideoIds: snap?.youtubeSearch.records.map((r) => r.videoId) ?? [],
-    radarVideoIds: snap?.opportunityRadar.records.map((r) => r.videoId) ?? [],
-    channelIds: snap?.channelAnalyzer.channels.map((c) => c.channelId) ?? [],
-    externalUrls: params.session.externalSources.map((s) => s.url),
+    existingIdTotals: {
+      youtubeVideoIds: ytIdsAll.length,
+      radarVideoIds: radarIdsAll.length,
+      pythonRowKeys: pyRowKeysAll.length,
+      channelIds: chIdsAll.length,
+      externalUrls: extUrlsAll.length,
+    },
+    youtubeVideoIds: ytIdsAll.slice(0, 60),
+    radarVideoIds: radarIdsAll.slice(0, 60),
+    pythonRowKeys: pyRowKeysAll.slice(0, 60),
+    channelIds: chIdsAll.slice(0, 60),
+    externalUrls: extUrlsAll.slice(0, 60),
   };
 
   const responseTemplate = {
@@ -1141,7 +1169,10 @@ export function buildFollowupRequestPackage(params: {
 }
 
 function stripPersianForEnglishLine(text: string): string {
-  return text.replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ').replace(/\s+/g, ' ').trim();
+  return text
+    .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
 }
 
 /**
@@ -1210,6 +1241,11 @@ export function buildScriptAuditRequestPackage(params: {
   const cleanTrimmed = params.cleanScriptText?.trim() ?? '';
   const cosyTrimmed = params.cosyVoiceScriptText?.trim() ?? '';
   const hasBothFiles = cleanTrimmed.length > 0 && cosyTrimmed.length > 0;
+  const scriptContentHash = computeScriptContentHash(
+    hasBothFiles ? cleanTrimmed : params.scriptText,
+    hasBothFiles ? cosyTrimmed : cosyTrimmed,
+  );
+  const envelopeWithHash = { ...envelope, scriptContentHash };
 
   const resolvedVariant =
     params.scriptVariant ??
@@ -1306,10 +1342,7 @@ export function buildScriptAuditRequestPackage(params: {
         '### File 2 — CosyVoice 3 Timed Production Script (`cosyvoice_production_script.txt`)',
         buildSafeCodeFence(cosyTrimmed, 'text'),
       ]
-    : [
-        '## Script to Audit',
-        buildSafeCodeFence(params.scriptText, 'text'),
-      ];
+    : ['## Script to Audit', buildSafeCodeFence(params.scriptText, 'text')];
 
   const deepAuditProtocol: string[] = [
     '## Independent External AI Deep Audit & Anti-Demonetization Protocol (ZERO Offline Bias)',
@@ -1324,7 +1357,7 @@ export function buildScriptAuditRequestPackage(params: {
     '- Write concise, factual summaries of what you actually checked inside `livePolicyChecks[]` (**NEVER fabricate URLs**). If web browsing is unavailable, explicitly put `"WEB SEARCH UNAVAILABLE - audited against embedded 2025/2026 baseline"` in `livePolicyChecks[]` AND `warnings[]`.',
     '',
     '### 2) 12-Dimension Deep Inspection Rubric (Score 0–100 Honestly — Never Rubber-Stamp)',
-    'Populate the top-level scores (`overallScore`, `humanScore`, `rhythmScore`, `epistemicScore`, `ttsScore`, `policyRiskScore` where 100 = safe, `detectionRiskScore` where 100 = indistinguishable from skilled human writer, `parityScore` where 100 = exact 1-to-1 match) AND all 12 keys inside `dimensionScores`:',
+    'Populate ALL top-level scores (ALWAYS use higher-is-better 0–100 scale: `100 = BEST/SAFEST`, `0 = WORST/HIGHEST RISK`: `overallScore`, `humanScore`, `rhythmScore`, `epistemicScore`, `ttsScore`, `policyRiskScore` where `100 = completely YPP-safe`, `detectionRiskScore` where `100 = indistinguishable from skilled human writer`, `parityScore` where `100 = exact 1-to-1 match`) AND ALL 12 keys inside `dimensionScores`:',
     '1. **`perplexityNaturalness` (Statistical Predictability):** Hunt overly safe, textbook-average phrasing and predictable next-sentence progressions. Reject superficial "synonym-swap" humanization — detectors catch robotic skeletons even with rare synonyms.',
     '2. **`burstinessMacroCadence` (Sentence & Paragraph Geometry):** Measure real variance manually. Flag uniform 15–20 word metronome phrasing or symmetric paragraph lengths. Demand jagged human pacing (sharp 3–6 word beats smashed beside flowing 24–36 word explanations).',
     '3. **`structuralAntiFingerprint` (Modern 2025/2026 `WP:AISIGNS` & RLHF Tells):** Ruthlessly catch ALL modern LLM signatures:',
@@ -1382,7 +1415,7 @@ export function buildScriptAuditRequestPackage(params: {
     '',
     '## Envelope (JSON)',
     '```json',
-    JSON.stringify(envelope, null, 2),
+    JSON.stringify(envelopeWithHash, null, 2),
     '```',
     '',
     buildFullIdentitySection({
@@ -1476,6 +1509,7 @@ export function buildScriptAuditRequestPackage(params: {
       packageVersion: RESEARCH_PACKAGE_VERSION,
       createdAt,
       byteSize: utf8ByteSize(content),
+      scriptContentHash,
     },
   };
 }

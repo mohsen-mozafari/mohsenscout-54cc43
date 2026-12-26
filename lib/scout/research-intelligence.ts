@@ -287,7 +287,9 @@ export function buildClaimEvidenceMatrix(
     }
     if (
       claim.epistemicStatus === 'measured' &&
-      srcList.some((s) => s.epistemicStatus === 'hypothesis' || s.epistemicStatus === 'open_question')
+      srcList.some(
+        (s) => s.epistemicStatus === 'hypothesis' || s.epistemicStatus === 'open_question',
+      )
     ) {
       contradictions.push('Claim labeled "measured" conflicts with source epistemic status.');
     }
@@ -307,7 +309,8 @@ export function buildClaimEvidenceMatrix(
         }
         if (
           overlap >= 0.5 &&
-          ((claim.epistemicStatus === 'measured' && other.raw.epistemicStatus === 'open_question') ||
+          ((claim.epistemicStatus === 'measured' &&
+            other.raw.epistemicStatus === 'open_question') ||
             (claim.epistemicStatus === 'measured' && other.raw.epistemicStatus === 'speculation'))
         ) {
           contradictions.push(
@@ -399,13 +402,25 @@ function classifyOpeningHook(rawHook: string): HookPatternKind {
   ) {
     return 'contrarian_claim';
   }
-  if (/\b\d+(?:[.,]\d+)?\s*(%|billion|million|thousand|years?|light[\s-]?years?|km|miles|x|times)\b/i.test(text)) {
+  if (
+    /\b\d+(?:[.,]\d+)?\s*(%|billion|million|thousand|years?|light[\s-]?years?|km|miles|x|times)\b/i.test(
+      text,
+    )
+  ) {
     return 'number_shock';
   }
-  if (/\b(secret|hidden|mystery|nobody|unexplained|strange|weird|bizarre|discovered|wait until)\b/i.test(text)) {
+  if (
+    /\b(secret|hidden|mystery|nobody|unexplained|strange|weird|bizarre|discovered|wait until)\b/i.test(
+      text,
+    )
+  ) {
     return 'mystery_tease';
   }
-  if (/\b(imagine|picture this|in \d{4}|on a |years ago|right now|deep inside|far beyond)\b/i.test(text)) {
+  if (
+    /\b(imagine|picture this|in \d{4}|on a |years ago|right now|deep inside|far beyond)\b/i.test(
+      text,
+    )
+  ) {
     return 'story_scene';
   }
   return 'direct_promise';
@@ -427,19 +442,22 @@ const COMMENT_PATTERNS: ReadonlyArray<{
     kind: 'objections_skepticism',
     labelEn: 'Objections & Skepticism',
     labelFa: 'اعتراض و تردید علمی',
-    regex: /\b(fake|wrong|clickbait|nonsense|disagree|source\??|proof\??|actually|misleading|incorrect|myth|doubt|skeptic|not true|cgi|ai slop)\b/i,
+    regex:
+      /\b(fake|wrong|clickbait|nonsense|disagree|source\??|proof\??|actually|misleading|incorrect|myth|doubt|skeptic|not true|cgi|ai slop)\b/i,
   },
   {
     kind: 'confusion_gaps',
     labelEn: 'Confusion & Missing Context',
     labelFa: 'ابهام و خلأ توضیح',
-    regex: /\b(confus\w*|didn't understand|don't understand|lost me|what does .* mean|hard to follow|too fast|skip|missed|explain|clarify)\b/i,
+    regex:
+      /\b(confus\w*|didn't understand|don't understand|lost me|what does .* mean|hard to follow|too fast|skip|missed|explain|clarify)\b/i,
   },
   {
     kind: 'requests',
     labelEn: 'Topic & Follow-up Requests',
     labelFa: 'درخواست موضوع بعدی',
-    regex: /\b(please make|make a video|next video|part 2|do a video|cover |can you talk about|would love to see|follow[- ]?up)\b/i,
+    regex:
+      /\b(please make|make a video|next video|part 2|do a video|cover |can you talk about|would love to see|follow[- ]?up)\b/i,
   },
 ];
 
@@ -664,7 +682,10 @@ export function buildCrossEpisodeMemory(params: {
     const pastTokens = tokenizeMeaningful(combinedPastText);
     const sharedTerms = currentTokens.filter((t) => pastTokens.includes(t));
     const jaccard = computeTokenJaccard(currentTokens, tokenizeMeaningful(sess.topic));
-    const overlapScore = Math.min(100, Math.round(Math.max(jaccard * 100, sharedTerms.length * 22)));
+    const overlapScore = Math.min(
+      100,
+      Math.round(Math.max(jaccard * 100, sharedTerms.length * 22)),
+    );
 
     if (sharedTerms.length >= 2 || overlapScore >= 40) {
       overlappingEpisodes.push({
@@ -876,8 +897,7 @@ export function formatHookCommentClustersForPackage(
     );
   }
   for (const h of report.hooks.slice(0, 4)) {
-    const metric =
-      h.viewsPerSub !== null ? ` [viewsPerSub=${h.viewsPerSub}]` : '';
+    const metric = h.viewsPerSub !== null ? ` [viewsPerSub=${h.viewsPerSub}]` : '';
     lines.push(
       `- Hook [${h.pattern}]${metric} "${cleanEnglishText(h.title, 90)}": "${cleanEnglishText(h.hookSnippet, 140)}"`,
     );
@@ -928,7 +948,9 @@ export function formatCrossEpisodeMemoryForPackage(
       .filter(Boolean)
       .slice(0, 6);
     if (cleanTitles.length > 0) {
-      lines.push(`- Prior episode titles to differentiate from: ${cleanTitles.map((t) => `"${t}"`).join(' | ')}`);
+      lines.push(
+        `- Prior episode titles to differentiate from: ${cleanTitles.map((t) => `"${t}"`).join(' | ')}`,
+      );
     }
   }
   if (memory.previouslyBenchmarkedChannels.length > 0) {
@@ -937,7 +959,9 @@ export function formatCrossEpisodeMemoryForPackage(
       .filter(Boolean)
       .slice(0, 8);
     if (cleanChannels.length > 0) {
-      lines.push(`- Previously benchmarked channels (seek fresh competitors too): ${cleanChannels.join(', ')}`);
+      lines.push(
+        `- Previously benchmarked channels (seek fresh competitors too): ${cleanChannels.join(', ')}`,
+      );
     }
   }
   return lines.join('\n');

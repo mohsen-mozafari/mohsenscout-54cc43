@@ -10,6 +10,7 @@ export type NarrativeModeId = 'auto' | 'investigation' | 'mechanism_scale';
 export type ResolvedNarrativeModeId = Exclude<NarrativeModeId, 'auto'>;
 
 export type ProductionLevelId = 'standard' | 'signature' | 'discovery_update';
+export type ProductionLevelChoice = 'auto' | ProductionLevelId;
 
 export type CosyVoiceInstructionCode =
   | 'A'
@@ -628,7 +629,8 @@ export function getNarrativeModeMeta(id: ResolvedNarrativeModeId): NarrativeMode
   return NARRATIVE_MODES.find((m) => m.id === id) ?? NARRATIVE_MODES[1];
 }
 
-export function getProductionLevelMeta(id: ProductionLevelId): ProductionLevelMeta {
+export function getProductionLevelMeta(id: ProductionLevelChoice): ProductionLevelMeta {
+  if (id === 'auto') return PRODUCTION_LEVELS[0];
   return PRODUCTION_LEVELS.find((l) => l.id === id) ?? PRODUCTION_LEVELS[0];
 }
 
@@ -1054,7 +1056,8 @@ export const SHARED_AI_CLICHE_RULES: readonly ClicheRule[] = [
   },
   {
     id: 'wp-aisigns-puffery',
-    label: 'WP:AISIGNS puffery (pivotal role / enduring legacy / stands as a testament / intricate interplay)',
+    label:
+      'WP:AISIGNS puffery (pivotal role / enduring legacy / stands as a testament / intricate interplay)',
     regex:
       /\b(?:stands?\s+as\s+a\s+(?:testament|beacon|reminder)|pivotal\s+role|enduring\s+legacy|serves?\s+as\s+a\s+(?:reminder|testament|catalyst|crucial)|underscore(?:s|d|ing)?\s+the\s+importance|paramount\s+importance|rich\s+tapestry|intricate\s+(?:interplay|dance|web))\b/gi,
     replacementEn: 'state the measurable result or physical mechanism plainly',
@@ -1185,7 +1188,7 @@ export function buildOptimizedCosyVoiceMasterText(): string {
     `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
     '- **Narrator Signature:** informed, curious, trustworthy, warm — one guide to one viewer. Connected phrasing, calmer explanations vs. brighter reveals, varied endings, thought-boundary pauses, accurate science terms/numbers/units, earned dry wit only, NEVER alter words.',
     '- **Cliché Replacements:** *"This changes everything"* -> *"The new measurements narrow the possibilities, but do not settle the question."* | *"Biggest mystery still ahead"* -> name the open question | *"Universe has a secret"* -> name the observation | *"Truth is more shocking"* -> state the finding and its limit.',
-    '- **Hard TTS Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Verified: `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300 words). Test special tokens separately in quantized GGUF/C++ builds. One-breath varied sentences, natural contractions (`it\'s`, `we\'re`, `that\'s`), zero fillers (`um`/`uh`), zero raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`), explain jargon on first use.',
+    "- **Hard TTS Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Verified: `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300 words). Test special tokens separately in quantized GGUF/C++ builds. One-breath varied sentences, natural contractions (`it's`, `we're`, `that's`), zero fillers (`um`/`uh`), zero raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`), explain jargon on first use.",
     '',
     '### Section-to-Code Selection Map',
     ...COSYVOICE_SECTION_MAP_EN.map((line) => `- ${line}`),

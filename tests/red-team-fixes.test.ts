@@ -1,14 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import AsyncStorage from '@react-native-async-storage/async-storage';
-import {
-  buildChannelAnalysis,
-  type ChannelAnalysis,
-} from '../lib/scout/channel-analysis';
-import {
-  computeChannelSummary,
-  computeVideoRows,
-} from '../lib/scout/vendor/tubescope/lib/metrics';
+import { buildChannelAnalysis, type ChannelAnalysis } from '../lib/scout/channel-analysis';
+import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
 import { getCosyVoiceInstruction } from '../lib/scout/channel-blueprint';
 import {
   hasValidEnglishSearchQuery,
@@ -99,7 +93,12 @@ function makeProject(id = 'proj_rt', name = 'K2-18b Biosignature Debate'): Resea
   };
 }
 
-function makeVideo(id: string, title: string, channel = 'NASA Goddard', channelId = 'UCnasa1'): Video {
+function makeVideo(
+  id: string,
+  title: string,
+  channel = 'NASA Goddard',
+  channelId = 'UCnasa1',
+): Video {
   return {
     id,
     title,
@@ -153,7 +152,12 @@ function makePlan(overrides: Partial<EngineExecutionPlan> = {}): EngineExecution
 
 function makeSnapshot(count = 6, prefix = 'rt_vid_'): FourEngineResearchSnapshot {
   const videos = Array.from({ length: count }, (_, idx) =>
-    makeVideo(`${prefix}${idx}`, `K2-18b JWST Spectrum Analysis #${idx}`, 'Space Scope', `UCchan${idx % 2}`),
+    makeVideo(
+      `${prefix}${idx}`,
+      `K2-18b JWST Spectrum Analysis #${idx}`,
+      'Space Scope',
+      `UCchan${idx % 2}`,
+    ),
   );
   const split = Math.ceil(count / 2);
   return buildFourEngineSnapshot({
@@ -570,24 +574,70 @@ void test('BUG-04 & BUG-05 & BUG-06: Discovery preserves English queries verbati
 
 // --- BUG-07, BUG-08, BUG-09, BUG-10 ---
 
+function makeChannelFixture(channelId: string, title: string): ChannelAnalysis {
+  const rows = computeVideoRows(
+    [
+      {
+        videoId: `ev_${channelId}`,
+        title: 'Existing video',
+        publishedAt: '2026-11-01T00:00:00Z',
+        viewCount: 50000,
+        likeCount: 2000,
+        commentCount: 100,
+        durationSeconds: 700,
+        definition: 'hd',
+        caption: true,
+        tags: [],
+        categoryId: '28',
+        thumbnail: '',
+      },
+    ],
+    new Date('2026-12-25T09:00:00Z'),
+  );
+  return buildChannelAnalysis({
+    generatedAt: '2026-12-25T09:00:00Z',
+    channel: {
+      id: channelId,
+      title,
+      description: '',
+      publishedAt: '2020-01-01T00:00:00Z',
+      subscriberCount: 50000,
+      totalViewCount: 1000000,
+      videoCount: 50,
+      uploadsPlaylistId: `UU${channelId.slice(2)}`,
+      thumbnail: '',
+    },
+    summary: computeChannelSummary(rows),
+    videos: rows,
+  });
+}
+
 void test('BUG-07: null/undefined tolerance in buildTopicSemanticProfile, buildFourEngineSnapshot channelAnalyses, and discoverTopChannelsFromLocalData', () => {
-  const profile = buildTopicSemanticProfile(null as unknown as string, undefined as unknown as string);
+  const profile = Reflect.apply(buildTopicSemanticProfile, undefined, [null, undefined]);
   assert.equal(typeof profile.rawTopic, 'string');
 
+  const nullItem: ChannelAnalysis = JSON.parse('null');
   const snapWithNullChannel = buildFourEngineSnapshot({
     topic: 'JWST K2-18b',
     youtubeVideos: [],
     radarVideos: [],
     pythonItems: [],
-    channelAnalyses: [null as unknown as ChannelAnalysis],
+    channelAnalyses: [nullItem],
   });
   assert.equal(snapWithNullChannel.channelAnalyzer.channels.length, 0);
 
+  const malformedVideo: Video = {
+    id: 'v1',
+    title: 'tmp',
+    channel: 'Chan A',
+    channelId: 'UCa1',
+    description: '',
+    stats: [],
+  };
+  Object.defineProperty(malformedVideo, 'title', { value: null });
+  const nullVideo: Video = JSON.parse('null');
   const discovered = discoverTopChannelsFromLocalData({
-    ytVideos: [
-      { id: 'v1', title: null as unknown as string, channel: 'Chan A', channelId: 'UCa1', stats: [] } as unknown as Video,
-      null as unknown as Video,
-    ],
+    ytVideos: [malformedVideo, nullVideo],
     radarAnalysis: null,
     pythonResponse: null,
     existingTargets: [],
@@ -618,43 +668,6 @@ void test('BUG-08 & BUG-09 & BUG-10: quota estimate covers fanOut, single-engine
   assert.ok(quota.totalEstimatedUnits > baseQuota.totalEstimatedUnits);
 
   // BUG-09: running ONLY opportunityRadar with blank youtubeSearch.query does NOT error out
-  const makeChannelFixture = (channelId: string, title: string): ChannelAnalysis => {
-    const rows = computeVideoRows(
-      [
-        {
-          videoId: `ev_${channelId}`,
-          title: 'Existing video',
-          publishedAt: '2026-11-01T00:00:00Z',
-          viewCount: 50000,
-          likeCount: 2000,
-          commentCount: 100,
-          durationSeconds: 700,
-          definition: 'hd',
-          caption: true,
-          tags: [],
-          categoryId: '28',
-          thumbnail: '',
-        },
-      ],
-      new Date('2026-12-25T09:00:00Z'),
-    );
-    return buildChannelAnalysis({
-      generatedAt: '2026-12-25T09:00:00Z',
-      channel: {
-        id: channelId,
-        title,
-        description: '',
-        publishedAt: '2020-01-01T00:00:00Z',
-        subscriberCount: 50000,
-        totalViewCount: 1000000,
-        videoCount: 50,
-        uploadsPlaylistId: `UU${channelId.slice(2)}`,
-        thumbnail: '',
-      },
-      summary: computeChannelSummary(rows),
-      videos: rows,
-    });
-  };
   const existingChannel = makeChannelFixture('UCexisting1', 'Existing Channel');
   const existingSnapshot = buildFourEngineSnapshot({
     topic: 'K2-18b',
@@ -678,12 +691,16 @@ void test('BUG-08 & BUG-09 & BUG-10: quota estimate covers fanOut, single-engine
   });
   assert.equal(radarOnlyRes.snapshot.opportunityRadar.status, 'ok');
   assert.ok(
-    radarOnlyRes.executionLog.some((e) => e.engineId === 'opportunityRadar' && e.status === 'complete'),
+    radarOnlyRes.executionLog.some(
+      (e) => e.engineId === 'opportunityRadar' && e.status === 'complete',
+    ),
   );
 
   // BUG-10: channelAnalyzer discovers up to 10 channels and skips already-fetched UCexisting1
   const fetchedChannelIds: string[] = [];
-  const tenTargets = Array.from({ length: 10 }, (_, idx) => (idx === 0 ? 'UCexisting1' : `UCnew_${idx}`));
+  const tenTargets = Array.from({ length: 10 }, (_, idx) =>
+    idx === 0 ? 'UCexisting1' : `UCnew_${idx}`,
+  );
   const chanPlan = makePlan({
     youtubeSearch: { ...makePlan().youtubeSearch, query: 'K2-18b JWST spectrum' },
     channelAnalyzerTargets: tenTargets,
@@ -745,7 +762,9 @@ void test('BUG-11: validateAndImportCurationResponse rejects spoofed engineCover
         evidenceRefs: ['https://www.nasa.gov/webb-k2-18b'],
       },
     ],
-    candidateAngles: [{ title: 'Angle', audienceHook: 'Hook', promise: 'Promise', unfairAdvantage: 'Adv' }],
+    candidateAngles: [
+      { title: 'Angle', audienceHook: 'Hook', promise: 'Promise', unfairAdvantage: 'Adv' },
+    ],
     engineCoverage: [
       // Spoofed: claims 10 relevant videos even though only 1 was selected!
       {
@@ -762,8 +781,20 @@ void test('BUG-11: validateAndImportCurationResponse rejects spoofed engineCover
         rejectedCount: snapshot.opportunityRadar.records.length,
         note: 'Rejected',
       },
-      { engineId: 'pythonScout', receivedCount: 0, relevantCount: 0, rejectedCount: 0, note: 'None' },
-      { engineId: 'channelAnalyzer', receivedCount: 0, relevantCount: 0, rejectedCount: 0, note: 'None' },
+      {
+        engineId: 'pythonScout',
+        receivedCount: 0,
+        relevantCount: 0,
+        rejectedCount: 0,
+        note: 'None',
+      },
+      {
+        engineId: 'channelAnalyzer',
+        receivedCount: 0,
+        relevantCount: 0,
+        rejectedCount: 0,
+        note: 'None',
+      },
     ],
     qualityPassed: true,
     refinementNeeded: false,
@@ -827,10 +858,34 @@ void test('BUG-12 & BUG-14: Stage B refresh clears retracted claims/sources/coun
     ],
     episodeBrief: prev.audit.episodeBrief,
     engineCoverage: [
-      { engineId: 'youtubeSearch', receivedCount: 3, relevantCount: 1, rejectedCount: 2, note: 'Refined' },
-      { engineId: 'opportunityRadar', receivedCount: 3, relevantCount: 0, rejectedCount: 3, note: 'Refined' },
-      { engineId: 'pythonScout', receivedCount: 0, relevantCount: 0, rejectedCount: 0, note: 'None' },
-      { engineId: 'channelAnalyzer', receivedCount: 0, relevantCount: 0, rejectedCount: 0, note: 'None' },
+      {
+        engineId: 'youtubeSearch',
+        receivedCount: 3,
+        relevantCount: 1,
+        rejectedCount: 2,
+        note: 'Refined',
+      },
+      {
+        engineId: 'opportunityRadar',
+        receivedCount: 3,
+        relevantCount: 0,
+        rejectedCount: 3,
+        note: 'Refined',
+      },
+      {
+        engineId: 'pythonScout',
+        receivedCount: 0,
+        relevantCount: 0,
+        rejectedCount: 0,
+        note: 'None',
+      },
+      {
+        engineId: 'channelAnalyzer',
+        receivedCount: 0,
+        relevantCount: 0,
+        rejectedCount: 0,
+        note: 'None',
+      },
     ],
     qualityPassed: false,
     refinementNeeded: true,
@@ -868,7 +923,10 @@ void test('BUG-12 & BUG-14: Stage B refresh clears retracted claims/sources/coun
     false,
   );
   assert.equal(merged.audit.factClaims?.[0]?.claimId, 'claim_new');
-  assert.equal(merged.audit.engineCoverage?.find((e) => e.engineId === 'youtubeSearch')?.relevantCount, 1);
+  assert.equal(
+    merged.audit.engineCoverage?.find((e) => e.engineId === 'youtubeSearch')?.relevantCount,
+    1,
+  );
   assert.equal(merged.curationRound, 2);
 });
 
@@ -1029,7 +1087,12 @@ void test('BUG-15 & BUG-16 & BUG-17: pendingRecuration blocks Gate/Guard/Stepper
 
 void test('BUG-18..22: buildProjectPrompt compacts snapshot, marks overlays non-spoken, registers webFindings URLs, strips Persian recuration banner, and filters Persian episode titles', () => {
   const manyVideos = Array.from({ length: 24 }, (_, idx) =>
-    makeVideo(`big_${idx}`, `K2-18b Detailed Spectral Video #${idx}`, 'Space Scope', `UCbig${idx % 3}`),
+    makeVideo(
+      `big_${idx}`,
+      `K2-18b Detailed Spectral Video #${idx}`,
+      'Space Scope',
+      `UCbig${idx % 3}`,
+    ),
   );
   const bigSnap = buildFourEngineSnapshot({
     topic: 'K2-18b Biosignature Debate',
@@ -1186,7 +1249,7 @@ void test('BUG-24..30: Humanizer/Viral/Epistemic/CosyVoice/TTS audits catch all 
 
   // BUG-27: Scrambled Instruction tokens rejected via ordered LCS check
   const canonical = getCosyVoiceInstruction('A').enInstruction;
-  const scrambled = canonical.split(/\s+/).reverse().join(' ');
+  const scrambled = canonical.split(/\s+/).toReversed().join(' ');
   const cosyScrambled = [
     '[00:00–00:12] [COSYVOICE A — Opening Hook]',
     `Instruction: ${scrambled}`,
@@ -1234,7 +1297,10 @@ void test('BUG-24..30: Humanizer/Viral/Epistemic/CosyVoice/TTS audits catch all 
 
 void test('BUG-31 & BUG-32 & BUG-33: resolveTwoFileAuditPair, filtered External Fix Prompt, and strengthened Viral/CTR script audit package', () => {
   // BUG-31: Broken Box 2 is NOT silently swapped into Clean
-  const pair = resolveTwoFileAuditPair('Pure clean script text here.', 'Broken cosy text missing headers');
+  const pair = resolveTwoFileAuditPair(
+    'Pure clean script text here.',
+    'Broken cosy text missing headers',
+  );
   assert.equal(pair.cleanScriptText, 'Pure clean script text here.');
   assert.equal(pair.cosyVoiceScriptText, 'Broken cosy text missing headers');
   assert.equal(pair.hasBothFiles, true);
@@ -1282,7 +1348,10 @@ void test('BUG-31 & BUG-32 & BUG-33: resolveTwoFileAuditPair, filtered External 
   resAudit.issues[1].decision = 'rejected';
   const filteredPrompt = buildFilteredExternalFixPrompt(resAudit);
   assert.match(filteredPrompt, /Fix throat-clearing opener/);
-  assert.match(filteredPrompt, /DO NOT APPLY these 1 creator-rejected issue\(s\): "Remove colloquial aside"/);
+  assert.match(
+    filteredPrompt,
+    /DO NOT APPLY these 1 creator-rejected issue\(s\): "Remove colloquial aside"/,
+  );
 
   // BUG-33: buildScriptAuditRequestPackage includes Viral Hook & CTR + Retention checklist & stays zero-Persian
   const pkg = buildScriptAuditRequestPackage({

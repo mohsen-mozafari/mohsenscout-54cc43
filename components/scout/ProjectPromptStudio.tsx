@@ -61,14 +61,17 @@ import {
   PRODUCTION_LEVELS,
   type ChannelPillarId,
   type NarrativeModeId,
+  type ProductionLevelChoice,
   type ProductionLevelId,
 } from '@/lib/scout/channel-blueprint';
 import { getCachedArticle } from '@/lib/scout/article-reader';
+import { getKey } from '@/lib/scout/connection';
 import type { Story } from '@/lib/scout/feed';
 import { validateAndImportScriptAuditResponse } from '@/lib/scout/external-research-import';
 import {
   buildScriptAuditRequestPackage,
   computeResearchIdentityFingerprintFromPrefs,
+  computeScriptContentHash,
   type CreatorSeedReference,
 } from '@/lib/scout/external-research-package';
 import {
@@ -117,6 +120,7 @@ import {
 import {
   assessWorkspaceBrainState,
   recommendSmartStudioSettings,
+  resolveActiveProjectTopicAndBrief,
 } from '@/lib/scout/research-brain';
 import { evaluateLocalCompletenessGate } from '@/lib/scout/research-coordinator';
 import { useResearch } from '@/lib/scout/research-store';
@@ -160,6 +164,33 @@ export interface ProjectPromptStudioProps {
   onSelectProject: (projectId: string) => void;
 }
 
+function patchStudioRuntime(
+  targetProjectId: string,
+  patch:
+    | Partial<typeof EMPTY_PIPELINE_RUNTIME>
+    | ((prev: typeof EMPTY_PIPELINE_RUNTIME) => Partial<typeof EMPTY_PIPELINE_RUNTIME>),
+) {
+  usePipelineRuntime.getState().patchProject(targetProjectId, patch);
+}
+
+function setProjectAuditPackageMeta(
+  targetProjectId: string,
+  updater: (prev: ScriptAuditPackageMeta | null) => ScriptAuditPackageMeta | null,
+) {
+  patchStudioRuntime(targetProjectId, (prev) => ({
+    scriptAuditPackageMeta: updater(prev.scriptAuditPackageMeta),
+  }));
+}
+
+function setProjectExternalAuditState(
+  targetProjectId: string,
+  updater: (prev: ExternalScriptAuditState | null) => ExternalScriptAuditState | null,
+) {
+  patchStudioRuntime(targetProjectId, (prev) => ({
+    externalScriptAudit: updater(prev.externalScriptAudit),
+  }));
+}
+
 export function ProjectPromptStudio({
   project,
   projects,
@@ -197,6 +228,7 @@ export function ProjectPromptStudio({
   const [copiedCosyId, setCopiedCosyId] = useState<string | null>(null);
   const [voiceSavedFlash, setVoiceSavedFlash] = useState(false);
   const [auditExpanded, setAuditExpanded] = useState(false);
+  const [hasYtKey, setHasYtKey] = useState(true);
   const [previewTab, setPreviewTab] = useState<PreviewTab>('main');
   const [cachedArticles, setCachedArticles] = useState<Record<string, CachedArticleSnippet>>({});
   const [videoTranscripts, setVideoTranscripts] = useState<Record<string, VideoTranscriptBundle>>(
@@ -293,7 +325,9 @@ export function ProjectPromptStudio({
     [promptSourceMode, mode, manualTopic, manualBrief, storedPrefs?.updatedAt],
   );
 
-  const projectRuntime = usePipelineRuntime((s) => s.byProject[project.id] ?? EMPTY_PIPELINE_RUNTIME);
+  const projectRuntime = usePipelineRuntime(
+    (s) => s.byProject[project.id] ?? EMPTY_PIPELINE_RUNTIME,
+  );
   const scriptCheckInput = projectRuntime.scriptCheckInput;
   const cosyPairInput = projectRuntime.cosyPairInput;
   const showCosyPairInput = projectRuntime.showCosyPairInput;
@@ -301,11 +335,6 @@ export function ProjectPromptStudio({
   const scriptAuditImportDraft = projectRuntime.scriptAuditImportDraft;
   const currentAuditPkgMeta = projectRuntime.scriptAuditPackageMeta;
   const currentExternalAuditState = projectRuntime.externalScriptAudit;
-
-  const patchStudioRuntime = (
-    targetProjectId: string,
-    patch: Partial<typeof EMPTY_PIPELINE_RUNTIME> | ((prev: typeof EMPTY_PIPELINE_RUNTIME) => Partial<typeof EMPTY_PIPELINE_RUNTIME>),
-  ) => usePipelineRuntime.getState().patchProject(targetProjectId, patch);
 
   const setPromptSourceMode = (value: PromptSourceMode) =>
     persistPrefs({ promptSourceMode: value });
@@ -322,7 +351,8 @@ export function ProjectPromptStudio({
   const setIncludeCosyVoicePlan = (value: boolean) => persistPrefs({ includeCosyVoicePlan: value });
   const setPillar = (value: ChannelPillarId) => persistPrefs({ pillar: value });
   const setNarrativeMode = (value: NarrativeModeId) => persistPrefs({ narrativeMode: value });
-  const setProductionLevel = (value: ProductionLevelId) => persistPrefs({ productionLevel: value });
+  const setProductionLevel = (value: ProductionLevelChoice) =>
+    persistPrefs({ productionLevel: value });
   const setPersianStyle = (value: PersianOutputStyle) => persistPrefs({ persianStyle: value });
   const setIncludeProjectLinksInManual = (value: boolean) =>
     persistPrefs({ includeProjectLinksInManual: value });
@@ -344,22 +374,11 @@ export function ProjectPromptStudio({
     }));
   const setScriptAuditImportDraft = (val: string) =>
     patchStudioRuntime(project.id, { scriptAuditImportDraft: val });
-  const setProjectAuditPackageMeta = (
-    targetProjectId: string,
-    updater: (prev: ScriptAuditPackageMeta | null) => ScriptAuditPackageMeta | null,
-  ) =>
-    patchStudioRuntime(targetProjectId, (prev) => ({
-      scriptAuditPackageMeta: updater(prev.scriptAuditPackageMeta),
-    }));
-  const setProjectExternalAuditState = (
-    targetProjectId: string,
-    updater: (prev: ExternalScriptAuditState | null) => ExternalScriptAuditState | null,
-  ) =>
-    patchStudioRuntime(targetProjectId, (prev) => ({
-      externalScriptAudit: updater(prev.externalScriptAudit),
-    }));
 
   const mountedRef = useRef(true);
+  const latestProjectIdRef = useRef(project.id);
+  const isSameActiveProject = (targetProjectId: string) =>
+    mountedRef.current && latestProjectIdRef.current === targetProjectId;
   const copiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const cosyCopiedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const voiceSavedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -369,6 +388,10 @@ export function ProjectPromptStudio({
   const stepIndicatorX = useSharedValue(0);
 
   useEffect(() => {
+    latestProjectIdRef.current = project.id;
+  }, [project.id]);
+
+  useEffect(() => {
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
@@ -376,15 +399,25 @@ export function ProjectPromptStudio({
       if (cosyCopiedTimerRef.current) clearTimeout(cosyCopiedTimerRef.current);
       if (voiceSavedTimerRef.current) clearTimeout(voiceSavedTimerRef.current);
     };
-  }, []);
+  }, [mountedRef]);
 
   useEffect(() => {
     let cancelled = false;
     void loadCreatorVoiceCard().then((loaded) => {
-      if (!cancelled && mountedRef.current) setVoiceCard(loaded);
+      if (!cancelled) setVoiceCard(loaded);
     });
     return () => {
       cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let active = true;
+    void getKey().then((k) => {
+      if (active) setHasYtKey(Boolean(k));
+    });
+    return () => {
+      active = false;
     };
   }, []);
 
@@ -418,11 +451,12 @@ export function ProjectPromptStudio({
       snapshot: snapData,
       session: researchSession,
       isAndroid: Platform.OS === 'android',
+      hasYouTubeApiKey: hasYtKey,
       quotaLimited: snapQuotaLimited,
       userOverride: researchSession.completenessOverride,
       currentFingerprint: researchFingerprint,
     });
-  }, [researchSession, researchFingerprint]);
+  }, [researchSession, researchFingerprint, hasYtKey]);
   const promptAuth = useMemo(
     () =>
       verifyPromptGenerationAuthorization({
@@ -441,6 +475,7 @@ export function ProjectPromptStudio({
         session: researchSession,
         currentFingerprint: researchFingerprint,
         isAndroid: Platform.OS === 'android',
+        hasYtKey,
         tabCaches: {
           lastSearch,
           lastRadar: lastRadarSearch,
@@ -454,6 +489,7 @@ export function ProjectPromptStudio({
       identityPrefsForFingerprint,
       researchSession,
       researchFingerprint,
+      hasYtKey,
       lastSearch,
       lastRadarSearch,
       lastPythonScout,
@@ -461,7 +497,9 @@ export function ProjectPromptStudio({
     ],
   );
 
-  const smartRecPrefs = autoSettingsEnabled ? brainState.recommendedSettings.recommendedPrefs : undefined;
+  const smartRecPrefs = autoSettingsEnabled
+    ? brainState.recommendedSettings.recommendedPrefs
+    : undefined;
   const tone: ProjectPromptTone = storedPrefs?.tone ?? smartRecPrefs?.tone ?? 'scientific';
   const audienceDepth: PromptAudienceDepth =
     storedPrefs?.audienceDepth ?? smartRecPrefs?.audienceDepth ?? 'broad';
@@ -477,8 +515,13 @@ export function ProjectPromptStudio({
     storedPrefs?.includeCosyVoicePlan ?? smartRecPrefs?.includeCosyVoicePlan ?? true;
   const pillar: ChannelPillarId = storedPrefs?.pillar ?? 'auto';
   const narrativeMode: NarrativeModeId = storedPrefs?.narrativeMode ?? 'auto';
-  const productionLevel: ProductionLevelId =
-    storedPrefs?.productionLevel ?? smartRecPrefs?.productionLevel ?? 'standard';
+  const productionLevelChoice: ProductionLevelChoice = storedPrefs?.productionLevel ?? 'auto';
+  const recommendedProdId: ProductionLevelId =
+    smartRecPrefs?.productionLevel && smartRecPrefs.productionLevel !== 'auto'
+      ? smartRecPrefs.productionLevel
+      : brainState.channelIdentity.productionLevel;
+  const resolvedProductionLevel: ProductionLevelId =
+    productionLevelChoice === 'auto' ? recommendedProdId : productionLevelChoice;
 
   const effectivePrefs: ProjectStudioPrefs = useMemo(
     () => ({
@@ -495,7 +538,7 @@ export function ProjectPromptStudio({
       includeCosyVoicePlan,
       pillar,
       narrativeMode,
-      productionLevel,
+      productionLevel: productionLevelChoice,
       persianStyle,
       includeProjectLinksInManual,
       autoSettingsEnabled,
@@ -523,7 +566,7 @@ export function ProjectPromptStudio({
       includeCosyVoicePlan,
       pillar,
       narrativeMode,
-      productionLevel,
+      productionLevelChoice,
       persianStyle,
       includeProjectLinksInManual,
       autoSettingsEnabled,
@@ -537,22 +580,23 @@ export function ProjectPromptStudio({
       manualBrief,
     ],
   );
+  const resolvedProjectCopy = useMemo(
+    () => resolveActiveProjectTopicAndBrief(project, effectivePrefs),
+    [project, effectivePrefs],
+  );
   const effectiveSmartRec = useMemo(
     () =>
       recommendSmartStudioSettings({
-        topic: isManualMode && manualTopic.trim() ? manualTopic : project.name,
-        brief: isManualMode && manualBrief.trim() ? manualBrief : (project.description ?? ''),
+        topic: resolvedProjectCopy.topic,
+        brief: resolvedProjectCopy.brief,
         prefs: effectivePrefs,
         channelIdentity: brainState.channelIdentity,
         synthesis: brainState.synthesis,
         semanticAxes: brainState.semanticAxes,
       }),
     [
-      isManualMode,
-      manualTopic,
-      manualBrief,
-      project.name,
-      project.description,
+      resolvedProjectCopy.topic,
+      resolvedProjectCopy.brief,
       effectivePrefs,
       brainState.channelIdentity,
       brainState.synthesis,
@@ -569,13 +613,38 @@ export function ProjectPromptStudio({
   const effectiveIncludeCosyVoicePlan = isFullProductionWorkflow ? true : includeCosyVoicePlan;
   const manualHasPersian = hasPersianScript(manualTopic) || hasPersianScript(manualBrief);
 
+  const effectivePairText = effectiveIncludeCosyVoicePlan ? cosyPairInput.trim() : '';
+  const currentScriptHash = useMemo(() => {
+    const trimmedMain = scriptCheckInput.trim();
+    if (!trimmedMain) return '';
+    const pair = resolveTwoFileAuditPair(trimmedMain, effectivePairText);
+    return computeScriptContentHash(
+      pair.hasBothFiles ? pair.cleanScriptText : trimmedMain,
+      pair.hasBothFiles ? pair.cosyVoiceScriptText : pair.cosyVoiceScriptText,
+    );
+  }, [scriptCheckInput, effectivePairText]);
+
   const activeExternalScriptAudit = currentExternalAuditState?.result ?? null;
+  const isExternalScriptAuditStale = Boolean(
+    activeExternalScriptAudit?.auditedContentHash &&
+    currentScriptHash &&
+    activeExternalScriptAudit.auditedContentHash !== currentScriptHash,
+  );
   const externalScriptAuditError = currentExternalAuditState?.error ?? '';
   const externalScriptAuditNotice = currentExternalAuditState?.notice ?? '';
-  const filteredExternalFixPrompt = useMemo(
-    () => buildFilteredExternalFixPrompt(activeExternalScriptAudit),
-    [activeExternalScriptAudit],
-  );
+  const filteredExternalFixPrompt = useMemo(() => {
+    const trimmedMain = scriptCheckInput.trim();
+    const resolved = trimmedMain ? resolveTwoFileAuditPair(trimmedMain, effectivePairText) : null;
+    return buildFilteredExternalFixPrompt(
+      activeExternalScriptAudit,
+      resolved
+        ? {
+            cleanScriptText: resolved.cleanScriptText || trimmedMain,
+            cosyVoiceScriptText: resolved.cosyVoiceScriptText || undefined,
+          }
+        : undefined,
+    );
+  }, [activeExternalScriptAudit, scriptCheckInput, effectivePairText]);
 
   const storiesToHydrate = useMemo(() => {
     const seen = new Set<string>();
@@ -622,7 +691,7 @@ export function ProjectPromptStudio({
           }
         }),
       );
-      if (!cancelled && mountedRef.current && Object.keys(next).length > 0) {
+      if (!cancelled && Object.keys(next).length > 0) {
         setCachedArticles((prev) => ({ ...prev, ...next }));
       }
     })();
@@ -650,7 +719,7 @@ export function ProjectPromptStudio({
           }
         }),
       );
-      if (!cancelled && mountedRef.current && Object.keys(next).length > 0) {
+      if (!cancelled && Object.keys(next).length > 0) {
         setVideoTranscripts((prev) => ({ ...prev, ...next }));
       }
     })();
@@ -723,7 +792,7 @@ export function ProjectPromptStudio({
         includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
         pillar,
         narrativeMode,
-        productionLevel,
+        productionLevel: resolvedProductionLevel,
         mode,
         tone,
         audienceDepth,
@@ -743,6 +812,7 @@ export function ProjectPromptStudio({
         manualBrief,
         includeProjectLinksInManual,
         previousEpisodeTitles,
+        currentFingerprint: researchFingerprint,
       }),
     [
       activeCachedArticles,
@@ -752,6 +822,7 @@ export function ProjectPromptStudio({
       customFocus,
       effectiveIncludeChannelIdentity,
       effectiveIncludeCosyVoicePlan,
+      researchFingerprint,
       researchSession,
       glossary,
       includeProjectLinksInManual,
@@ -763,7 +834,7 @@ export function ProjectPromptStudio({
       persianStyle,
       pillar,
       previousEpisodeTitles,
-      productionLevel,
+      resolvedProductionLevel,
       project,
       promptSourceMode,
       requireWebVerification,
@@ -831,7 +902,7 @@ export function ProjectPromptStudio({
         : target === 'persian'
           ? resolvedPersianPrompt
           : target === 'clean'
-            ? (cleanExtraction?.cleanText || scriptCheckInput.trim())
+            ? cleanExtraction?.cleanText || scriptCheckInput.trim()
             : target === 'cosyTimed'
               ? (cosyTimedExtraction?.text ?? '')
               : filteredExternalFixPrompt;
@@ -852,26 +923,30 @@ export function ProjectPromptStudio({
   };
 
   const handleCopyCosySnippet = async (id: string, text: string) => {
-    setCopyError('');
+    const targetProjectId = project.id;
+    setCopyError('', targetProjectId);
     try {
       await Clipboard.setStringAsync(text);
-      if (!mountedRef.current) return;
+      if (!isSameActiveProject(targetProjectId)) return;
       setCopiedCosyId(id);
       if (cosyCopiedTimerRef.current) clearTimeout(cosyCopiedTimerRef.current);
       cosyCopiedTimerRef.current = setTimeout(() => {
         if (mountedRef.current) setCopiedCosyId(null);
       }, 1800);
     } catch {
-      if (mountedRef.current) setCopyError('کپی دستور CosyVoice انجام نشد.');
+      if (mountedRef.current) {
+        setCopyError('کپی دستور CosyVoice انجام نشد.', targetProjectId);
+      }
     }
   };
 
   const handleDownloadTxt = async (
     kind: 'prompt' | 'persian' | 'clean' | 'cosyTimed' | 'identity' | 'cosyvoice' | 'fix',
   ) => {
-    setCopyError('');
+    const targetProjectId = project.id;
+    setCopyError('', targetProjectId);
     if ((kind === 'prompt' || kind === 'persian') && !promptAuth.authorized) {
-      setCopyError(promptAuth.reasonFa);
+      setCopyError(promptAuth.reasonFa, targetProjectId);
       return;
     }
     const content =
@@ -886,7 +961,7 @@ export function ProjectPromptStudio({
           : kind === 'cosyTimed'
             ? (cosyTimedExtraction?.text ?? '')
             : kind === 'clean'
-              ? (cleanExtraction?.cleanText || scriptCheckInput.trim())
+              ? cleanExtraction?.cleanText || scriptCheckInput.trim()
               : kind === 'persian'
                 ? resolvedPersianPrompt
                 : kind === 'fix'
@@ -922,68 +997,89 @@ export function ProjectPromptStudio({
           (Platform.OS === 'web'
             ? 'دانلود فایل .txt در این مرورگر انجام نشد.'
             : 'ذخیره فایل انجام نشد؛ متن کامل در کلیپ‌بورد کپی شد.'),
+        targetProjectId,
       );
     }
   };
 
   const handlePasteScriptFromClipboard = async () => {
-    setCopyError('');
+    const targetProjectId = project.id;
+    setCopyError('', targetProjectId);
     try {
       const clip = await Clipboard.getStringAsync();
-      if (!mountedRef.current) return;
       if (!clip.trim()) {
-        setCopyError('کلیپ‌بورد خالی است — اول خروجی انگلیسی AI را کپی کن.');
+        if (mountedRef.current) {
+          setCopyError('کلیپ‌بورد خالی است — اول خروجی انگلیسی AI را کپی کن.', targetProjectId);
+        }
         return;
       }
-      setScriptCheckSafCandidates(null);
-      setScriptCheckInput(clip);
+      if (isSameActiveProject(targetProjectId)) {
+        setScriptCheckSafCandidates(null);
+      }
+      patchStudioRuntime(targetProjectId, { scriptCheckInput: clip });
     } catch {
       if (mountedRef.current) {
-        setCopyError('خواندن کلیپ‌بورد در این مرورگر مجاز نیست؛ داخل کادر زیر Paste کن.');
+        setCopyError(
+          'خواندن کلیپ‌بورد در این مرورگر مجاز نیست؛ داخل کادر زیر Paste کن.',
+          targetProjectId,
+        );
       }
     }
   };
 
   const handlePastePairFromClipboard = async () => {
-    setCopyError('');
+    const targetProjectId = project.id;
+    setCopyError('', targetProjectId);
     try {
       const clip = await Clipboard.getStringAsync();
-      if (!mountedRef.current) return;
       if (!clip.trim()) {
-        setCopyError('کلیپ‌بورد خالی است.');
+        if (mountedRef.current) setCopyError('کلیپ‌بورد خالی است.', targetProjectId);
         return;
       }
-      setScriptCheckSafCandidates(null);
-      setCosyPairInput(clip);
-      setShowCosyPairInput(true);
+      if (isSameActiveProject(targetProjectId)) {
+        setScriptCheckSafCandidates(null);
+      }
+      patchStudioRuntime(targetProjectId, { cosyPairInput: clip, showCosyPairInput: true });
     } catch {
       if (mountedRef.current) {
-        setCopyError('خواندن کلیپ‌بورد در این مرورگر مجاز نیست؛ داخل کادر فایل جفت Paste کن.');
+        setCopyError(
+          'خواندن کلیپ‌بورد در این مرورگر مجاز نیست؛ داخل کادر فایل جفت Paste کن.',
+          targetProjectId,
+        );
       }
     }
   };
 
   const handleUploadScriptToTarget = async (target: 'primary' | 'pair') => {
-    setCopyError('');
+    const targetProjectId = project.id;
+    setCopyError('', targetProjectId);
     const picked = await pickUtf8TextFile();
-    if (!mountedRef.current || picked.cancelled) return;
+    if (picked.cancelled) return;
     if (picked.candidates && picked.candidates.length > 0) {
-      setScriptCheckSafCandidates({ target, candidates: picked.candidates });
+      if (isSameActiveProject(targetProjectId)) {
+        setScriptCheckSafCandidates({ target, candidates: picked.candidates });
+      }
       return;
     }
     if (picked.ok && picked.content) {
-      setScriptCheckSafCandidates(null);
-      if (target === 'pair') {
-        setCosyPairInput(picked.content);
-        setShowCosyPairInput(true);
-      } else {
-        setScriptCheckInput(picked.content);
+      if (isSameActiveProject(targetProjectId)) {
+        setScriptCheckSafCandidates(null);
+        resetFeedback();
       }
-      resetFeedback();
+      patchStudioRuntime(
+        targetProjectId,
+        target === 'pair'
+          ? { cosyPairInput: picked.content, showCosyPairInput: true }
+          : { scriptCheckInput: picked.content },
+      );
       return;
     }
-    setScriptCheckSafCandidates(null);
-    setCopyError(picked.error ?? 'خواندن فایل انتخاب‌شده انجام نشد.');
+    if (isSameActiveProject(targetProjectId)) {
+      setScriptCheckSafCandidates(null);
+    }
+    if (mountedRef.current) {
+      setCopyError(picked.error ?? 'خواندن فایل انتخاب‌شده انجام نشد.', targetProjectId);
+    }
   };
 
   const handleExportScriptAuditPackage = async (copyOnly = false) => {
@@ -997,18 +1093,26 @@ export function ProjectPromptStudio({
       }));
       return;
     }
-    const pairText = cosyPairInput.trim();
+    const pairText = effectiveIncludeCosyVoicePlan ? cosyPairInput.trim() : '';
     const resolvedPair = resolveTwoFileAuditPair(text, pairText);
+    if (resolvedPair.pairErrorFa) {
+      setProjectExternalAuditState(targetProjectId, (prev) => ({
+        result: prev?.result ?? null,
+        error: resolvedPair.pairErrorFa ?? '',
+        notice: '',
+      }));
+      return;
+    }
     const { cleanScriptText, cosyVoiceScriptText, hasBothFiles } = resolvedPair;
+    const contentHash = computeScriptContentHash(
+      hasBothFiles ? cleanScriptText : text,
+      hasBothFiles ? cosyVoiceScriptText : cosyVoiceScriptText,
+    );
     const auditPayloadText = hasBothFiles
       ? `${cleanScriptText}\n\n=== COSYVOICE PRODUCTION SCRIPT ===\n${cosyVoiceScriptText}`
       : text;
-    const unifiedAuditTopic = isManualMode
-      ? (manualTopic.trim() || project.name).trim()
-      : project.name.trim();
-    const unifiedAuditBrief = isManualMode
-      ? (manualBrief.trim() || project.description?.trim() || '').trim()
-      : (project.description ?? '').trim();
+    const unifiedAuditTopic = resolvedProjectCopy.topic;
+    const unifiedAuditBrief = resolvedProjectCopy.brief;
     const nextFingerprint = computeResearchIdentityFingerprintFromPrefs({
       projectId: targetProjectId,
       topic: unifiedAuditTopic,
@@ -1017,7 +1121,11 @@ export function ProjectPromptStudio({
     });
     const prevMeta = currentAuditPkgMeta;
     const reuseId =
-      prevMeta && prevMeta.fingerprint === nextFingerprint ? prevMeta.requestId : undefined;
+      prevMeta &&
+      prevMeta.fingerprint === nextFingerprint &&
+      prevMeta.scriptContentHash === contentHash
+        ? prevMeta.requestId
+        : undefined;
     const pkg = buildScriptAuditRequestPackage({
       projectId: targetProjectId,
       topic: unifiedAuditTopic,
@@ -1074,12 +1182,13 @@ export function ProjectPromptStudio({
         acceptedRequestIds,
         fileName: pkg.fileName,
         fingerprint: pkgFp,
+        scriptContentHash: pkg.metadata.scriptContentHash ?? contentHash,
       };
     });
     const bundleDesc = hasBothFiles
       ? 'هر ۲ فایل خام (Clean TTS + CosyVoice) + ممیزی ۱۲بعدی با جستجوی زنده AI خارجی (بدون بررسی آفلاین)'
       : 'اسکریپت خام + ممیزی ۱۲بعدی با جستجوی زنده AI خارجی (بدون بررسی آفلاین)';
-    setScriptAuditImportOpen(true);
+    patchStudioRuntime(targetProjectId, { scriptAuditImportOpen: true });
     if (copyOnly) {
       await Clipboard.setStringAsync(pkg.content);
       setProjectExternalAuditState(targetProjectId, (prev) => ({
@@ -1115,9 +1224,13 @@ export function ProjectPromptStudio({
     }
   };
 
-  const handleImportScriptAuditResponse = async (rawOverride?: string) => {
-    const targetProjectId = project.id;
-    const rawText = (rawOverride ?? scriptAuditImportDraft).trim();
+  const handleImportScriptAuditResponse = async (
+    rawOverride?: string,
+    targetProjectIdOverride?: string,
+  ) => {
+    const targetProjectId = targetProjectIdOverride ?? project.id;
+    const rt = usePipelineRuntime.getState().byProject[targetProjectId];
+    const rawText = (rawOverride ?? rt?.scriptAuditImportDraft ?? scriptAuditImportDraft).trim();
     if (!rawText) {
       setProjectExternalAuditState(targetProjectId, (prev) => ({
         result: prev?.result ?? null,
@@ -1126,19 +1239,13 @@ export function ProjectPromptStudio({
       }));
       return;
     }
-    const pkgMeta = usePipelineRuntime.getState().byProject[targetProjectId]?.scriptAuditPackageMeta;
-    const unifiedAuditTopic = isManualMode
-      ? (manualTopic.trim() || project.name).trim()
-      : project.name.trim();
-    const unifiedAuditBrief = isManualMode
-      ? (manualBrief.trim() || project.description?.trim() || '').trim()
-      : (project.description ?? '').trim();
+    const pkgMeta = rt?.scriptAuditPackageMeta;
     const expectedFingerprint =
       pkgMeta?.fingerprint ??
       computeResearchIdentityFingerprintFromPrefs({
         projectId: targetProjectId,
-        topic: unifiedAuditTopic,
-        brief: unifiedAuditBrief,
+        topic: resolvedProjectCopy.topic,
+        brief: resolvedProjectCopy.brief,
         prefs: effectivePrefs,
       });
     if (!pkgMeta?.requestId) {
@@ -1163,13 +1270,19 @@ export function ProjectPromptStudio({
       }));
       return;
     }
+    const importedResult = {
+      ...res.result,
+      ...(pkgMeta.scriptContentHash ? { auditedContentHash: pkgMeta.scriptContentHash } : {}),
+    };
     setProjectExternalAuditState(targetProjectId, () => ({
-      result: res.result ?? null,
+      result: importedResult,
       error: '',
-      notice: `پاسخ ممیزی Import شد (${res.result?.issues.length ?? 0} مورد بررسی‌شدنی).`,
+      notice: `پاسخ ممیزی Import شد (${importedResult.issues.length} مورد بررسی‌شدنی${res.warnings.length > 0 ? ` · ${res.warnings.length} هشدار` : ''}).`,
     }));
-    setScriptAuditImportDraft('');
-    setScriptAuditImportOpen(false);
+    patchStudioRuntime(targetProjectId, {
+      scriptAuditImportDraft: '',
+      scriptAuditImportOpen: false,
+    });
   };
 
   const handleToggleAuditIssueStatus = (issueId: string, decision: 'accepted' | 'rejected') => {
@@ -1196,27 +1309,27 @@ export function ProjectPromptStudio({
     const topicToTranslate = manualTopic;
     const briefToTranslate = manualBrief;
     setManualTranslateNote('');
-    setCopyError('');
+    setCopyError('', targetProjectId);
     setTranslatingManual(true);
     try {
       if (hasPersianScript(topicToTranslate)) {
         const enTopic = await translateToEnglishOnline(topicToTranslate);
-        if (mountedRef.current && enTopic.trim()) {
+        if (enTopic.trim()) {
           persistPrefs({ manualTopic: enTopic.trim() }, targetProjectId);
         }
       }
       if (hasPersianScript(briefToTranslate)) {
         const enBrief = await translateToEnglishOnline(briefToTranslate);
-        if (mountedRef.current && enBrief.trim()) {
+        if (enBrief.trim()) {
           persistPrefs({ manualBrief: enBrief.trim() }, targetProjectId);
         }
       }
-      if (mountedRef.current) {
+      if (isSameActiveProject(targetProjectId)) {
         setManualTranslateNote('موضوع/توضیحات با موتور داخلی به انگلیسی ترجمه شد.');
         resetFeedback();
       }
     } catch {
-      if (mountedRef.current) {
+      if (isSameActiveProject(targetProjectId)) {
         setManualTranslateNote(
           'ترجمه آنلاین در دسترس نبود؛ می‌توانید موضوع را مستقیم انگلیسی بنویسید.',
         );
@@ -1292,8 +1405,7 @@ export function ProjectPromptStudio({
     studioStep === 'workspace' ? 'settings' : studioStep;
 
   const stepPillWidth = stepBarWidth > 8 ? (stepBarWidth - 8) / 3 : 0;
-  const activeStepVisualIndex =
-    studioStep === 'research' ? 2 : studioStep === 'settings' ? 1 : 0;
+  const activeStepVisualIndex = studioStep === 'research' ? 2 : studioStep === 'settings' ? 1 : 0;
 
   useEffect(() => {
     if (stepPillWidth <= 0) return;
@@ -1576,7 +1688,6 @@ export function ProjectPromptStudio({
           session={researchSession}
           onSaveSession={(nextSession) => {
             setProjectResearchSession(project.id, nextSession);
-            setPreviewTab((cur) => (cur === 'check' ? 'main' : cur));
           }}
           onApplySmartSettings={(patch) => {
             persistPrefs(patch);
@@ -1762,8 +1873,10 @@ export function ProjectPromptStudio({
                     <Action
                       title="چسباندن"
                       onPress={() => {
+                        const targetProjectId = project.id;
                         void Clipboard.getStringAsync()
                           .then((clip) => {
+                            if (!isSameActiveProject(targetProjectId)) return;
                             if (!clip.trim()) {
                               setPhase1ImportNotice('کلیپ‌بورد خالی است.');
                               return;
@@ -1773,14 +1886,19 @@ export function ProjectPromptStudio({
                               `متن از کلیپ‌بورد چسبانده شد (${clip.length.toLocaleString()} کاراکتر).`,
                             );
                           })
-                          .catch(() => setPhase1ImportNotice('خواندن کلیپ‌بورد مجاز نیست.'));
+                          .catch(() => {
+                            if (isSameActiveProject(targetProjectId)) {
+                              setPhase1ImportNotice('خواندن کلیپ‌بورد مجاز نیست.');
+                            }
+                          });
                       }}
                     />
                     <Action
                       title="آپلود"
                       onPress={() => {
+                        const targetProjectId = project.id;
                         void pickUtf8TextFile().then((picked) => {
-                          if (!mountedRef.current || picked.cancelled) return;
+                          if (!isSameActiveProject(targetProjectId) || picked.cancelled) return;
                           if (picked.candidates && picked.candidates.length > 0) {
                             setPhase1SafCandidates(picked.candidates);
                             setPhase1ImportNotice('');
@@ -1823,8 +1941,9 @@ export function ProjectPromptStudio({
                             key={cand.uri}
                             accessibilityRole="button"
                             onPress={() => {
+                              const targetProjectId = project.id;
                               void readAndroidSafTextFile(cand.uri).then((loaded) => {
-                                if (!mountedRef.current) return;
+                                if (!isSameActiveProject(targetProjectId)) return;
                                 if (loaded.ok && loaded.content) {
                                   setPhase1SafCandidates(null);
                                   setPhase1RawInput(loaded.content);
@@ -2429,8 +2548,32 @@ export function ProjectPromptStudio({
               <View style={styles.group}>
                 <Text style={[styles.groupLabel, styles.faRtl]}>سطح پیچیدگی تولید (۲D)</Text>
                 <View style={styles.segmentTrack}>
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: productionLevelChoice === 'auto' }}
+                    onPress={() => {
+                      setProductionLevel('auto');
+                      persistPrefs({ productionLevel: 'auto' });
+                      resetFeedback();
+                    }}
+                    style={[
+                      styles.segmentOption,
+                      productionLevelChoice === 'auto' && styles.segmentOptionLive,
+                    ]}
+                  >
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.segmentOptionText,
+                        styles.faRtl,
+                        productionLevelChoice === 'auto' && styles.segmentOptionTextLive,
+                      ]}
+                    >
+                      خودکار
+                    </Text>
+                  </PressableFeedback>
                   {PRODUCTION_LEVELS.map((lv) => {
-                    const selected = productionLevel === lv.id;
+                    const selected = productionLevelChoice === lv.id;
                     return (
                       <PressableFeedback
                         key={lv.id}
@@ -3025,385 +3168,175 @@ export function ProjectPromptStudio({
             entering={FadeIn.duration(160)}
             style={isWideDesktop ? styles.desktopOutputScroll : undefined}
           >
-          {previewTab === 'check' ? (
-            <ScrollView
-              style={isWideDesktop ? styles.desktopOutputScroll : undefined}
-              contentContainerStyle={styles.checkerBody}
-              keyboardShouldPersistTaps="handled"
-            >
-              <Text style={[styles.toneHint, styles.faRtl]}>
-                ۱) متن خام اسکریپت TTS را در کادر اول (و در صورت داشتن نسخه CosyVoice 3، آن را در کادر
-                هم‌ترازی پایین) وارد کنید. ۲) بسته ممیزی انگلیسی را بدون هیچ بررسی آفلاینی برای هوش
-                مصنوعی خارجی دانلود یا کپی کنید (شامل ۱۲ بعد امتیازدهی، جستجوی زنده سیاست یوتیوب و
-                ضدتشخیص AI، و هم‌ترازی مستقیم دو فایل). ۳) پاسخ JSON را Import کنید و با حلقه پرامپت
-                اصلاح تا رسیدن به امتیاز ۱۰۰/۱۰۰ جلو بروید:
-              </Text>
-              <View style={styles.checkerActionsRow}>
-                <PressableFeedback
-                  accessibilityRole="button"
-                  onPress={() => void handlePasteScriptFromClipboard()}
-                  style={styles.lenChip}
-                >
-                  <Text style={[styles.lenText, styles.faRtl]}>
-                    {scriptCheckInput.trim().length > 0 ? 'چسباندن (جایگزینی)' : 'چسباندن'}
-                  </Text>
-                </PressableFeedback>
-                <PressableFeedback
-                  accessibilityRole="button"
-                  onPress={() => void handleUploadScriptToTarget('primary')}
-                  style={styles.lenChip}
-                >
-                  <Text style={[styles.lenText, styles.faRtl]}>آپلود</Text>
-                </PressableFeedback>
-                {scriptCheckInput.trim().length > 0 && (
-                  <>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      onPress={() => {
-                        setScriptCheckInput('');
-                        setScriptCheckSafCandidates(null);
-                        resetFeedback();
-                      }}
-                      style={styles.lenChip}
-                    >
-                      <Text style={[styles.lenText, styles.faRtl]}>پاک کردن متن</Text>
-                    </PressableFeedback>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      onPress={() => void handleExportScriptAuditPackage(true)}
-                      style={styles.lenChip}
-                    >
-                      <Text style={[styles.lenText, styles.faRtl]}>
-                        {cosyPairInput.trim().length > 0
-                          ? 'کپی بسته ممیزی AI (۲ فایل)'
-                          : 'کپی بسته ممیزی AI'}
-                      </Text>
-                    </PressableFeedback>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      onPress={() => void handleExportScriptAuditPackage(false)}
-                      style={[styles.lenChip, styles.lenChipActive]}
-                    >
-                      <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
-                        {cosyPairInput.trim().length > 0
-                          ? 'دریافت بسته ممیزی AI (۲ فایل)'
-                          : 'دریافت بسته ممیزی AI'}
-                      </Text>
-                    </PressableFeedback>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      onPress={() => setScriptAuditImportOpen((v) => !v)}
-                      style={styles.lenChip}
-                    >
-                      <Text style={[styles.lenText, styles.faRtl]}>Import پاسخ ممیزی</Text>
-                    </PressableFeedback>
-                    {cleanExtraction?.extracted && (
-                      <>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          onPress={() => void handleCopyText('clean')}
-                          style={[styles.lenChip, copiedTarget === 'clean' && styles.lenChipActive]}
-                        >
-                          <Text
-                            style={[
-                              styles.lenText,
-                              styles.faRtl,
-                              copiedTarget === 'clean' && styles.lenTextActive,
-                            ]}
-                          >
-                            {copiedTarget === 'clean' ? 'متن خالص کپی شد' : 'کپی متن خالص TTS'}
-                          </Text>
-                        </PressableFeedback>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          onPress={() => void handleDownloadTxt('clean')}
-                          style={styles.lenChip}
-                        >
-                          <Text style={[styles.lenText, styles.faRtl]}>
-                            {cosyTimedExtraction?.extracted ? 'دریافت Clean .txt' : 'دریافت .txt'}
-                          </Text>
-                        </PressableFeedback>
-                      </>
-                    )}
-                    {cosyTimedExtraction?.extracted && (
-                      <>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          onPress={() => void handleCopyText('cosyTimed')}
-                          style={[
-                            styles.lenChip,
-                            copiedTarget === 'cosyTimed' && styles.lenChipActive,
-                          ]}
-                        >
-                          <Text
-                            style={[
-                              styles.lenText,
-                              styles.faRtl,
-                              copiedTarget === 'cosyTimed' && styles.lenTextActive,
-                            ]}
-                          >
-                            {copiedTarget === 'cosyTimed'
-                              ? 'فایل CosyVoice کپی شد'
-                              : 'کپی فایل CosyVoice'}
-                          </Text>
-                        </PressableFeedback>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          onPress={() => void handleDownloadTxt('cosyTimed')}
-                          style={styles.lenChip}
-                        >
-                          <Text style={[styles.lenText, styles.faRtl]}>دریافت CosyVoice .txt</Text>
-                        </PressableFeedback>
-                      </>
-                    )}
-                  </>
-                )}
-              </View>
-              {scriptCheckSafCandidates?.target === 'primary' &&
-                scriptCheckSafCandidates.candidates.length > 0 && (
-                  <View style={{ gap: 6 }}>
-                    <Text style={[styles.toneHint, styles.faRtl]}>
-                      چند فایل در پوشه پیدا شد — فایل اسکریپت را انتخاب کنید:
+            {previewTab === 'check' ? (
+              <ScrollView
+                style={isWideDesktop ? styles.desktopOutputScroll : undefined}
+                contentContainerStyle={styles.checkerBody}
+                keyboardShouldPersistTaps="handled"
+              >
+                <Text style={[styles.toneHint, styles.faRtl]}>
+                  ۱) متن خام اسکریپت TTS را در کادر اول (و در صورت داشتن نسخه CosyVoice 3، آن را در
+                  کادر هم‌ترازی پایین) وارد کنید. ۲) بسته ممیزی انگلیسی را بدون هیچ بررسی آفلاینی برای
+                  هوش مصنوعی خارجی دانلود یا کپی کنید (شامل ۱۲ بعد امتیازدهی، جستجوی زنده سیاست
+                  یوتیوب و ضدتشخیص AI، و هم‌ترازی مستقیم دو فایل). ۳) پاسخ JSON را Import کنید و با
+                  حلقه پرامپت اصلاح تا رسیدن به امتیاز ۱۰۰/۱۰۰ جلو بروید:
+                </Text>
+                <View style={styles.checkerActionsRow}>
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    onPress={() => void handlePasteScriptFromClipboard()}
+                    style={styles.lenChip}
+                  >
+                    <Text style={[styles.lenText, styles.faRtl]}>
+                      {scriptCheckInput.trim().length > 0 ? 'چسباندن (جایگزینی)' : 'چسباندن'}
                     </Text>
-                    <View style={styles.checkerActionsRow}>
-                      {scriptCheckSafCandidates.candidates.slice(0, 8).map((cand) => (
-                        <PressableFeedback
-                          key={cand.uri}
-                          accessibilityRole="button"
-                          onPress={() => {
-                            void readAndroidSafTextFile(cand.uri).then((loaded) => {
-                              if (!mountedRef.current) return;
-                              if (loaded.ok && loaded.content) {
-                                setScriptCheckSafCandidates(null);
-                                setScriptCheckInput(loaded.content);
-                                resetFeedback();
-                                return;
-                              }
-                              setCopyError(loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.');
-                            });
-                          }}
-                          style={styles.lenChip}
-                        >
-                          <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
-                        </PressableFeedback>
-                      ))}
-                    </View>
-                  </View>
-                )}
-              <TextInput
-                value={scriptCheckInput}
-                onChangeText={(val) => {
-                  setScriptCheckInput(val);
-                  resetFeedback();
-                }}
-                placeholder="Paste clean_tts_script.txt, cosyvoice_production_script.txt, or full AI output here..."
-                placeholderTextColor={palette.quiet}
-                multiline
-                textAlignVertical="top"
-                style={[
-                  styles.checkerInput,
-                  isWideDesktop && styles.checkerInputDesktop,
-                  styles.enLtr,
-                ]}
-              />
-              {effectiveIncludeCosyVoicePlan && (
-                <View style={{ gap: 6 }}>
-                  <View style={styles.checkerActionsRow}>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      accessibilityState={{ expanded: showCosyPairInput }}
-                      onPress={() => setShowCosyPairInput((prev) => !prev)}
-                      style={[
-                        styles.lenChip,
-                        (showCosyPairInput || cosyPairInput.trim().length > 0) &&
-                          styles.lenChipActive,
-                      ]}
-                    >
-                      <Text
-                        style={[
-                          styles.lenText,
-                          styles.faRtl,
-                          (showCosyPairInput || cosyPairInput.trim().length > 0) &&
-                            styles.lenTextActive,
-                        ]}
-                      >
-                        {showCosyPairInput
-                          ? 'بستن کادر فایل جفت (CosyVoice / Clean)'
-                          : 'چک هم‌ترازی دو فایل (جفت CosyVoice + Clean TTS)'}
-                      </Text>
-                    </PressableFeedback>
-                    {(showCosyPairInput || cosyPairInput.trim().length > 0) && (
-                      <>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          onPress={() => void handlePastePairFromClipboard()}
-                          style={styles.lenChip}
-                        >
-                          <Text style={[styles.lenText, styles.faRtl]}>چسباندن</Text>
-                        </PressableFeedback>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          onPress={() => void handleUploadScriptToTarget('pair')}
-                          style={styles.lenChip}
-                        >
-                          <Text style={[styles.lenText, styles.faRtl]}>آپلود</Text>
-                        </PressableFeedback>
-                      </>
-                    )}
-                    {cosyPairInput.trim().length > 0 && (
+                  </PressableFeedback>
+                  <PressableFeedback
+                    accessibilityRole="button"
+                    onPress={() => void handleUploadScriptToTarget('primary')}
+                    style={styles.lenChip}
+                  >
+                    <Text style={[styles.lenText, styles.faRtl]}>آپلود</Text>
+                  </PressableFeedback>
+                  {scriptCheckInput.trim().length > 0 && (
+                    <>
                       <PressableFeedback
                         accessibilityRole="button"
-                        onPress={() => setCosyPairInput('')}
+                        onPress={() => {
+                          setScriptCheckInput('');
+                          setScriptCheckSafCandidates(null);
+                          resetFeedback();
+                        }}
                         style={styles.lenChip}
                       >
-                        <Text style={[styles.lenText, styles.faRtl]}>پاک کردن فایل جفت</Text>
+                        <Text style={[styles.lenText, styles.faRtl]}>پاک کردن متن</Text>
                       </PressableFeedback>
-                    )}
-                  </View>
-                  {scriptCheckSafCandidates?.target === 'pair' &&
-                    scriptCheckSafCandidates.candidates.length > 0 && (
-                      <View style={{ gap: 6 }}>
-                        <Text style={[styles.toneHint, styles.faRtl]}>
-                          چند فایل در پوشه پیدا شد — فایل جفت را انتخاب کنید:
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        onPress={() => void handleExportScriptAuditPackage(true)}
+                        style={styles.lenChip}
+                      >
+                        <Text style={[styles.lenText, styles.faRtl]}>
+                          {effectivePairText.length > 0
+                            ? 'کپی بسته ممیزی AI (۲ فایل)'
+                            : 'کپی بسته ممیزی AI'}
                         </Text>
-                        <View style={styles.checkerActionsRow}>
-                          {scriptCheckSafCandidates.candidates.slice(0, 8).map((cand) => (
-                            <PressableFeedback
-                              key={cand.uri}
-                              accessibilityRole="button"
-                              onPress={() => {
-                                void readAndroidSafTextFile(cand.uri).then((loaded) => {
-                                  if (!mountedRef.current) return;
-                                  if (loaded.ok && loaded.content) {
-                                    setScriptCheckSafCandidates(null);
-                                    setCosyPairInput(loaded.content);
-                                    setShowCosyPairInput(true);
-                                    resetFeedback();
-                                    return;
-                                  }
-                                  setCopyError(loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.');
-                                });
-                              }}
-                              style={styles.lenChip}
+                      </PressableFeedback>
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        onPress={() => void handleExportScriptAuditPackage(false)}
+                        style={[styles.lenChip, styles.lenChipActive]}
+                      >
+                        <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
+                          {effectivePairText.length > 0
+                            ? 'دریافت بسته ممیزی AI (۲ فایل)'
+                            : 'دریافت بسته ممیزی AI'}
+                        </Text>
+                      </PressableFeedback>
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        onPress={() => setScriptAuditImportOpen((v) => !v)}
+                        style={styles.lenChip}
+                      >
+                        <Text style={[styles.lenText, styles.faRtl]}>Import پاسخ ممیزی</Text>
+                      </PressableFeedback>
+                      {cleanExtraction?.extracted && (
+                        <>
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            onPress={() => void handleCopyText('clean')}
+                            style={[
+                              styles.lenChip,
+                              copiedTarget === 'clean' && styles.lenChipActive,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.lenText,
+                                styles.faRtl,
+                                copiedTarget === 'clean' && styles.lenTextActive,
+                              ]}
                             >
-                              <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
-                            </PressableFeedback>
-                          ))}
-                        </View>
-                      </View>
-                    )}
-                  {(showCosyPairInput || cosyPairInput.trim().length > 0) && (
-                    <TextInput
-                      value={cosyPairInput}
-                      onChangeText={(val) => {
-                        setCosyPairInput(val);
-                        resetFeedback();
-                      }}
-                      placeholder="Optional pair file: paste cosyvoice_production_script.txt (or clean_tts_script.txt) to validate 1-to-1 sentence alignment, full instructions, and zero [PAUSE]/metadata leaks..."
-                      placeholderTextColor={palette.quiet}
-                      multiline
-                      textAlignVertical="top"
-                      style={[styles.checkerInput, styles.enLtr, { minHeight: 110 }]}
-                    />
+                              {copiedTarget === 'clean' ? 'متن خالص کپی شد' : 'کپی متن خالص TTS'}
+                            </Text>
+                          </PressableFeedback>
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            onPress={() => void handleDownloadTxt('clean')}
+                            style={styles.lenChip}
+                          >
+                            <Text style={[styles.lenText, styles.faRtl]}>
+                              {cosyTimedExtraction?.extracted ? 'دریافت Clean .txt' : 'دریافت .txt'}
+                            </Text>
+                          </PressableFeedback>
+                        </>
+                      )}
+                      {cosyTimedExtraction?.extracted && (
+                        <>
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            onPress={() => void handleCopyText('cosyTimed')}
+                            style={[
+                              styles.lenChip,
+                              copiedTarget === 'cosyTimed' && styles.lenChipActive,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.lenText,
+                                styles.faRtl,
+                                copiedTarget === 'cosyTimed' && styles.lenTextActive,
+                              ]}
+                            >
+                              {copiedTarget === 'cosyTimed'
+                                ? 'فایل CosyVoice کپی شد'
+                                : 'کپی فایل CosyVoice'}
+                            </Text>
+                          </PressableFeedback>
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            onPress={() => void handleDownloadTxt('cosyTimed')}
+                            style={styles.lenChip}
+                          >
+                            <Text style={[styles.lenText, styles.faRtl]}>
+                              دریافت CosyVoice .txt
+                            </Text>
+                          </PressableFeedback>
+                        </>
+                      )}
+                    </>
                   )}
                 </View>
-              )}
-              {scriptAuditImportOpen && (
-                <View style={[styles.checkerScoreCard, { gap: 8 }]}>
-                  <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
-                    Import پاسخ JSON ممیزی اسکریپت (بدون API)
-                  </Text>
-                  <View style={styles.checkerActionsRow}>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      onPress={() => {
-                        void Clipboard.getStringAsync()
-                          .then((clip) => {
-                            if (!clip.trim()) {
-                              setProjectExternalAuditState(project.id, (prev) => ({
-                                result: prev?.result ?? null,
-                                error: 'کلیپ‌بورد خالی است.',
-                                notice: '',
-                              }));
-                              return;
-                            }
-                            setScriptAuditImportDraft(clip);
-                            setProjectExternalAuditState(project.id, (prev) => ({
-                              result: prev?.result ?? null,
-                              error: '',
-                              notice: '',
-                            }));
-                          })
-                          .catch(() => {
-                            setProjectExternalAuditState(project.id, (prev) => ({
-                              result: prev?.result ?? null,
-                              error: 'خواندن کلیپ‌بورد مجاز نیست؛ داخل کادر بچسبانید.',
-                              notice: '',
-                            }));
-                          });
-                      }}
-                      style={styles.lenChip}
-                    >
-                      <Text style={[styles.lenText, styles.faRtl]}>چسباندن</Text>
-                    </PressableFeedback>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      onPress={() => {
-                        void pickUtf8TextFile().then((picked) => {
-                          if (picked.cancelled) return;
-                          if (picked.candidates && picked.candidates.length > 0) {
-                            setScriptAuditSafCandidates(picked.candidates);
-                            return;
-                          }
-                          if (picked.ok && picked.content) {
-                            setScriptAuditSafCandidates(null);
-                            void handleImportScriptAuditResponse(picked.content);
-                            return;
-                          }
-                          setScriptAuditSafCandidates(null);
-                          setProjectExternalAuditState(project.id, (prev) => ({
-                            result: prev?.result ?? null,
-                            error: picked.error ?? 'خواندن فایل ممیزی ناموفق بود.',
-                            notice: '',
-                          }));
-                        });
-                      }}
-                      style={styles.lenChip}
-                    >
-                      <Text style={[styles.lenText, styles.faRtl]}>آپلود</Text>
-                    </PressableFeedback>
-                    <PressableFeedback
-                      accessibilityRole="button"
-                      onPress={() => void handleImportScriptAuditResponse()}
-                      style={[styles.lenChip, styles.lenChipActive]}
-                    >
-                      <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
-                        اعتبارسنجی و ثبت پاسخ
-                      </Text>
-                    </PressableFeedback>
-                  </View>
-                  {scriptAuditSafCandidates && scriptAuditSafCandidates.length > 0 && (
+                {scriptCheckSafCandidates?.target === 'primary' &&
+                  scriptCheckSafCandidates.candidates.length > 0 && (
                     <View style={{ gap: 6 }}>
                       <Text style={[styles.toneHint, styles.faRtl]}>
-                        چند فایل در پوشه پیدا شد — فایل پاسخ ممیزی را انتخاب کنید:
+                        چند فایل در پوشه پیدا شد — فایل اسکریپت را انتخاب کنید:
                       </Text>
                       <View style={styles.checkerActionsRow}>
-                        {scriptAuditSafCandidates.slice(0, 8).map((cand) => (
+                        {scriptCheckSafCandidates.candidates.slice(0, 8).map((cand) => (
                           <PressableFeedback
                             key={cand.uri}
                             accessibilityRole="button"
                             onPress={() => {
+                              const targetProjectId = project.id;
                               void readAndroidSafTextFile(cand.uri).then((loaded) => {
                                 if (loaded.ok && loaded.content) {
-                                  setScriptAuditSafCandidates(null);
-                                  void handleImportScriptAuditResponse(loaded.content);
+                                  if (isSameActiveProject(targetProjectId)) {
+                                    setScriptCheckSafCandidates(null);
+                                    resetFeedback();
+                                  }
+                                  patchStudioRuntime(targetProjectId, {
+                                    scriptCheckInput: loaded.content,
+                                  });
                                   return;
                                 }
-                                setProjectExternalAuditState(project.id, (prev) => ({
-                                  result: prev?.result ?? null,
-                                  error: loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.',
-                                  notice: '',
-                                }));
+                                if (mountedRef.current) {
+                                  setCopyError(
+                                    loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.',
+                                    targetProjectId,
+                                  );
+                                }
                               });
                             }}
                             style={styles.lenChip}
@@ -3414,217 +3347,543 @@ export function ProjectPromptStudio({
                       </View>
                     </View>
                   )}
-                  <TextInput
-                    value={scriptAuditImportDraft}
-                    onChangeText={setScriptAuditImportDraft}
-                    placeholder="Paste script_audit JSON response from your external AI here..."
-                    placeholderTextColor={palette.quiet}
-                    multiline
-                    scrollEnabled
-                    textAlignVertical="top"
-                    style={[styles.checkerInput, styles.enLtr, { height: 140, maxHeight: 180 }]}
-                  />
-                </View>
-              )}
-              {!!externalScriptAuditNotice && (
-                <Text style={[styles.toneHint, styles.faRtl, { color: palette.live }]}>
-                  {displayFaText(externalScriptAuditNotice)}
-                </Text>
-              )}
-              {!!externalScriptAuditError && <ErrorBanner>{externalScriptAuditError}</ErrorBanner>}
-              {activeExternalScriptAudit && (
-                <View style={styles.checkerResults}>
-                  <View style={styles.extractionBanner}>
-                    <View style={styles.extractionBannerTextCol}>
-                      <Text style={[styles.extractionTitle, styles.faRtl]}>
-                        {displayFaText(
-                          `ممیزی واردشده از AI خارجی — امتیاز ${activeExternalScriptAudit.overallScore}/100`,
-                        )}
-                      </Text>
-                      <Text style={[styles.checkerMetricsText, styles.faRtl]}>
-                        {displayFaText(
-                          `انسانی: ${activeExternalScriptAudit.humanScore} · ریتم: ${activeExternalScriptAudit.rhythmScore} · صداقت علمی: ${activeExternalScriptAudit.epistemicScore} · CosyVoice: ${activeExternalScriptAudit.ttsScore}` +
-                            (typeof activeExternalScriptAudit.policyRiskScore === 'number'
-                              ? ` · سیاست یوتیوب: ${activeExternalScriptAudit.policyRiskScore}`
-                              : '') +
-                            (typeof activeExternalScriptAudit.detectionRiskScore === 'number'
-                              ? ` · ضدتشخیص AI: ${activeExternalScriptAudit.detectionRiskScore}`
-                              : '') +
-                            (typeof activeExternalScriptAudit.parityScore === 'number'
-                              ? ` · هم‌ترازی: ${activeExternalScriptAudit.parityScore}`
-                              : ''),
-                        )}
-                      </Text>
-                      <Text style={[styles.extractionSub, styles.faRtl]}>
-                        {displayFaText(activeExternalScriptAudit.verdictLabelFa)}
-                      </Text>
-                      <Text style={[styles.checkerFindingDetail, styles.faRtl]}>
-                        {displayFaText(activeExternalScriptAudit.summaryFa)}
-                      </Text>
-                      {activeExternalScriptAudit.dimensionScores &&
-                        Object.keys(activeExternalScriptAudit.dimensionScores).length > 0 && (
-                          <Text style={[styles.checkerExampleText, styles.enLtr]}>
-                            12D:{' '}
-                            {Object.entries(activeExternalScriptAudit.dimensionScores)
-                              .map(([key, score]) => `${key}=${Math.round(score)}`)
-                              .join(' · ')}
-                          </Text>
-                        )}
-                      {activeExternalScriptAudit.livePolicyChecks &&
-                        activeExternalScriptAudit.livePolicyChecks.length > 0 && (
-                          <Text style={[styles.checkerExampleText, styles.enLtr]}>
-                            Live checks: {activeExternalScriptAudit.livePolicyChecks.slice(0, 4).join(' · ')}
-                          </Text>
-                        )}
-                      {activeExternalScriptAudit.postProductionNotes &&
-                        activeExternalScriptAudit.postProductionNotes.length > 0 && (
-                          <Text style={[styles.checkerExampleText, styles.enLtr]}>
-                            DAW / post notes: {activeExternalScriptAudit.postProductionNotes.slice(0, 5).join(' · ')}
-                          </Text>
-                        )}
-                    </View>
-                  </View>
-                  {activeExternalScriptAudit.issues.map((issue) => (
-                    <View key={issue.id} style={styles.checkerFinding}>
-                      <View style={styles.auditRow}>
-                        {issue.severity === 'critical' ? (
-                          <AlertCircle size={14} color={palette.danger} strokeWidth={2} />
-                        ) : issue.severity === 'warning' ? (
-                          <AlertTriangle size={14} color={palette.amber} strokeWidth={2} />
-                        ) : (
-                          <CheckCircle2 size={14} color={palette.accent} strokeWidth={2} />
-                        )}
-                        <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
-                          {displayFaText(issue.titleFa)}
-                        </Text>
-                      </View>
-                      <Text style={[styles.checkerFindingDetail, styles.faRtl]}>
-                        {displayFaText(issue.detailFa)}
-                      </Text>
-                      {issue.lineOrSegment ? (
-                        <Text style={[styles.checkerExampleText, styles.enLtr]}>
-                          Location: {issue.lineOrSegment}
-                        </Text>
-                      ) : null}
-                      {issue.excerpt ? (
-                        <Text style={[styles.checkerExampleText, styles.enLtr]}>
-                          {issue.excerpt}
-                        </Text>
-                      ) : null}
-                      {issue.suggestedFix ? (
-                        <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
-                          Suggested fix: {issue.suggestedFix}
-                        </Text>
-                      ) : null}
-                      <View style={styles.checkerActionsRow}>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          onPress={() => handleToggleAuditIssueStatus(issue.id, 'accepted')}
+                <TextInput
+                  value={scriptCheckInput}
+                  onChangeText={(val) => {
+                    setScriptCheckInput(val);
+                    resetFeedback();
+                  }}
+                  placeholder="Paste clean_tts_script.txt, cosyvoice_production_script.txt, or full AI output here..."
+                  placeholderTextColor={palette.quiet}
+                  multiline
+                  textAlignVertical="top"
+                  style={[
+                    styles.checkerInput,
+                    isWideDesktop && styles.checkerInputDesktop,
+                    styles.enLtr,
+                  ]}
+                />
+                {effectiveIncludeCosyVoicePlan && (
+                  <View style={{ gap: 6 }}>
+                    <View style={styles.checkerActionsRow}>
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        accessibilityState={{ expanded: showCosyPairInput }}
+                        onPress={() => setShowCosyPairInput((prev) => !prev)}
+                        style={[
+                          styles.lenChip,
+                          (showCosyPairInput || cosyPairInput.trim().length > 0) &&
+                            styles.lenChipActive,
+                        ]}
+                      >
+                        <Text
                           style={[
-                            styles.lenChip,
-                            issue.decision === 'accepted' && styles.lenChipActive,
+                            styles.lenText,
+                            styles.faRtl,
+                            (showCosyPairInput || cosyPairInput.trim().length > 0) &&
+                              styles.lenTextActive,
                           ]}
                         >
-                          <Text
-                            style={[
-                              styles.lenText,
-                              styles.faRtl,
-                              issue.decision === 'accepted' && styles.lenTextActive,
-                            ]}
-                          >
-                            {issue.decision === 'accepted' ? 'پذیرفته شد' : 'پذیرش'}
-                          </Text>
-                        </PressableFeedback>
-                        <PressableFeedback
-                          accessibilityRole="button"
-                          onPress={() => handleToggleAuditIssueStatus(issue.id, 'rejected')}
-                          style={styles.lenChip}
-                        >
-                          <Text style={[styles.lenText, styles.faRtl]}>
-                            {issue.decision === 'rejected' ? 'رد شد' : 'رد'}
-                          </Text>
-                        </PressableFeedback>
-                        {issue.suggestedFix ? (
+                          {showCosyPairInput
+                            ? 'بستن کادر فایل جفت (CosyVoice / Clean)'
+                            : 'چک هم‌ترازی دو فایل (جفت CosyVoice + Clean TTS)'}
+                        </Text>
+                      </PressableFeedback>
+                      {(showCosyPairInput || cosyPairInput.trim().length > 0) && (
+                        <>
                           <PressableFeedback
                             accessibilityRole="button"
-                            onPress={() => void Clipboard.setStringAsync(issue.suggestedFix ?? '')}
+                            onPress={() => void handlePastePairFromClipboard()}
                             style={styles.lenChip}
                           >
-                            <Text style={[styles.lenText, styles.faRtl]}>کپی اصلاح</Text>
+                            <Text style={[styles.lenText, styles.faRtl]}>چسباندن</Text>
                           </PressableFeedback>
-                        ) : null}
-                      </View>
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            onPress={() => void handleUploadScriptToTarget('pair')}
+                            style={styles.lenChip}
+                          >
+                            <Text style={[styles.lenText, styles.faRtl]}>آپلود</Text>
+                          </PressableFeedback>
+                        </>
+                      )}
+                      {cosyPairInput.trim().length > 0 && (
+                        <PressableFeedback
+                          accessibilityRole="button"
+                          onPress={() => setCosyPairInput('')}
+                          style={styles.lenChip}
+                        >
+                          <Text style={[styles.lenText, styles.faRtl]}>پاک کردن فایل جفت</Text>
+                        </PressableFeedback>
+                      )}
                     </View>
-                  ))}
-                  {!!filteredExternalFixPrompt && (
+                    {scriptCheckSafCandidates?.target === 'pair' &&
+                      scriptCheckSafCandidates.candidates.length > 0 && (
+                        <View style={{ gap: 6 }}>
+                          <Text style={[styles.toneHint, styles.faRtl]}>
+                            چند فایل در پوشه پیدا شد — فایل جفت را انتخاب کنید:
+                          </Text>
+                          <View style={styles.checkerActionsRow}>
+                            {scriptCheckSafCandidates.candidates.slice(0, 8).map((cand) => (
+                              <PressableFeedback
+                                key={cand.uri}
+                                accessibilityRole="button"
+                                onPress={() => {
+                                  const targetProjectId = project.id;
+                                  void readAndroidSafTextFile(cand.uri).then((loaded) => {
+                                    if (loaded.ok && loaded.content) {
+                                      if (isSameActiveProject(targetProjectId)) {
+                                        setScriptCheckSafCandidates(null);
+                                        resetFeedback();
+                                      }
+                                      patchStudioRuntime(targetProjectId, {
+                                        cosyPairInput: loaded.content,
+                                        showCosyPairInput: true,
+                                      });
+                                      return;
+                                    }
+                                    if (mountedRef.current) {
+                                      setCopyError(
+                                        loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.',
+                                        targetProjectId,
+                                      );
+                                    }
+                                  });
+                                }}
+                                style={styles.lenChip}
+                              >
+                                <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
+                              </PressableFeedback>
+                            ))}
+                          </View>
+                        </View>
+                      )}
+                    {(showCosyPairInput || cosyPairInput.trim().length > 0) && (
+                      <TextInput
+                        value={cosyPairInput}
+                        onChangeText={(val) => {
+                          setCosyPairInput(val);
+                          resetFeedback();
+                        }}
+                        placeholder="Optional pair file: paste cosyvoice_production_script.txt (or clean_tts_script.txt) to validate 1-to-1 sentence alignment, full instructions, and zero [PAUSE]/metadata leaks..."
+                        placeholderTextColor={palette.quiet}
+                        multiline
+                        textAlignVertical="top"
+                        style={[styles.checkerInput, styles.enLtr, { minHeight: 110 }]}
+                      />
+                    )}
+                  </View>
+                )}
+                {scriptAuditImportOpen && (
+                  <View style={[styles.checkerScoreCard, { gap: 8 }]}>
+                    <Text style={[styles.checkerFindingTitle, styles.faRtl]}>
+                      Import پاسخ JSON ممیزی اسکریپت (بدون API)
+                    </Text>
                     <View style={styles.checkerActionsRow}>
-                      <Action
-                        title={copiedTarget === 'fix' ? 'کپی شد' : 'کپی'}
-                        tone={copiedTarget === 'fix' ? 'live' : 'nebula'}
-                        onPress={() => void handleCopyText('fix')}
-                      />
-                      <Action
-                        title="دریافت"
-                        onPress={() => void handleDownloadTxt('fix')}
-                        icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
-                      />
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        onPress={() => {
+                          const targetProjectId = project.id;
+                          void Clipboard.getStringAsync()
+                            .then((clip) => {
+                              if (!clip.trim()) {
+                                setProjectExternalAuditState(targetProjectId, (prev) => ({
+                                  result: prev?.result ?? null,
+                                  error: 'کلیپ‌بورد خالی است.',
+                                  notice: '',
+                                }));
+                                return;
+                              }
+                              patchStudioRuntime(targetProjectId, { scriptAuditImportDraft: clip });
+                              setProjectExternalAuditState(targetProjectId, (prev) => ({
+                                result: prev?.result ?? null,
+                                error: '',
+                                notice: '',
+                              }));
+                            })
+                            .catch(() => {
+                              setProjectExternalAuditState(targetProjectId, (prev) => ({
+                                result: prev?.result ?? null,
+                                error: 'خواندن کلیپ‌بورد مجاز نیست؛ داخل کادر بچسبانید.',
+                                notice: '',
+                              }));
+                            });
+                        }}
+                        style={styles.lenChip}
+                      >
+                        <Text style={[styles.lenText, styles.faRtl]}>چسباندن</Text>
+                      </PressableFeedback>
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        onPress={() => {
+                          const targetProjectId = project.id;
+                          void pickUtf8TextFile().then((picked) => {
+                            if (picked.cancelled) return;
+                            if (picked.candidates && picked.candidates.length > 0) {
+                              if (isSameActiveProject(targetProjectId)) {
+                                setScriptAuditSafCandidates(picked.candidates);
+                              }
+                              return;
+                            }
+                            if (picked.ok && picked.content) {
+                              if (isSameActiveProject(targetProjectId)) {
+                                setScriptAuditSafCandidates(null);
+                              }
+                              void handleImportScriptAuditResponse(picked.content, targetProjectId);
+                              return;
+                            }
+                            if (isSameActiveProject(targetProjectId)) {
+                              setScriptAuditSafCandidates(null);
+                            }
+                            setProjectExternalAuditState(targetProjectId, (prev) => ({
+                              result: prev?.result ?? null,
+                              error: picked.error ?? 'خواندن فایل ممیزی ناموفق بود.',
+                              notice: '',
+                            }));
+                          });
+                        }}
+                        style={styles.lenChip}
+                      >
+                        <Text style={[styles.lenText, styles.faRtl]}>آپلود</Text>
+                      </PressableFeedback>
+                      <PressableFeedback
+                        accessibilityRole="button"
+                        onPress={() => void handleImportScriptAuditResponse()}
+                        style={[styles.lenChip, styles.lenChipActive]}
+                      >
+                        <Text style={[styles.lenText, styles.faRtl, styles.lenTextActive]}>
+                          اعتبارسنجی و ثبت پاسخ
+                        </Text>
+                      </PressableFeedback>
                     </View>
-                  )}
-                </View>
-              )}
-            </ScrollView>
-          ) : !promptAuth.authorized ? (
-            <ScrollView
-              style={isWideDesktop ? styles.desktopOutputScroll : styles.mobileOutputScroll}
-              contentContainerStyle={styles.previewContent}
-            >
-              <View style={styles.lockedPromptCard}>
-                <View style={styles.brainBannerTitleRow}>
-                  <Lock size={18} color={palette.amber} strokeWidth={2} />
-                  <Text style={[styles.lockedPromptTitle, styles.faRtl]}>
+                    {scriptAuditSafCandidates && scriptAuditSafCandidates.length > 0 && (
+                      <View style={{ gap: 6 }}>
+                        <Text style={[styles.toneHint, styles.faRtl]}>
+                          چند فایل در پوشه پیدا شد — فایل پاسخ ممیزی را انتخاب کنید:
+                        </Text>
+                        <View style={styles.checkerActionsRow}>
+                          {scriptAuditSafCandidates.slice(0, 8).map((cand) => (
+                            <PressableFeedback
+                              key={cand.uri}
+                              accessibilityRole="button"
+                              onPress={() => {
+                                const targetProjectId = project.id;
+                                void readAndroidSafTextFile(cand.uri).then((loaded) => {
+                                  if (loaded.ok && loaded.content) {
+                                    if (isSameActiveProject(targetProjectId)) {
+                                      setScriptAuditSafCandidates(null);
+                                    }
+                                    void handleImportScriptAuditResponse(
+                                      loaded.content,
+                                      targetProjectId,
+                                    );
+                                    return;
+                                  }
+                                  setProjectExternalAuditState(targetProjectId, (prev) => ({
+                                    result: prev?.result ?? null,
+                                    error: loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.',
+                                    notice: '',
+                                  }));
+                                });
+                              }}
+                              style={styles.lenChip}
+                            >
+                              <Text style={[styles.lenText, styles.enLtr]}>{cand.name}</Text>
+                            </PressableFeedback>
+                          ))}
+                        </View>
+                      </View>
+                    )}
+                    <TextInput
+                      value={scriptAuditImportDraft}
+                      onChangeText={setScriptAuditImportDraft}
+                      placeholder="Paste script_audit JSON response from your external AI here..."
+                      placeholderTextColor={palette.quiet}
+                      multiline
+                      scrollEnabled
+                      textAlignVertical="top"
+                      style={[styles.checkerInput, styles.enLtr, { height: 140, maxHeight: 180 }]}
+                    />
+                  </View>
+                )}
+                {!!externalScriptAuditNotice && (
+                  <Text style={[styles.toneHint, styles.faRtl, { color: palette.live }]}>
+                    {displayFaText(externalScriptAuditNotice)}
+                  </Text>
+                )}
+                {!!externalScriptAuditError && (
+                  <ErrorBanner>{externalScriptAuditError}</ErrorBanner>
+                )}
+                {isExternalScriptAuditStale && (
+                  <Text style={[styles.toneHint, styles.faRtl, { color: palette.amber }]}>
                     {displayFaText(
-                      `پرامپت نهایی در حالت «تحقیق کامل» قفل است (مرحله ${promptAuth.missingStage ?? 1} انجام نشده)`,
+                      'متن اسکریپت پس از آخرین ممیزی تغییر کرده است؛ برای اعتبارسنجی نسخه جدید، بسته ممیزی را دوباره بسازید و پاسخ جدید را Import کنید.',
                     )}
                   </Text>
-                </View>
-                <Text style={[styles.brainBannerSubText, styles.faRtl]}>
-                  {displayFaText(promptAuth.reasonFa)}
-                </Text>
-                <Text style={[styles.brainBannerNextText, styles.faRtl]}>
-                  {displayFaText(`پیشنهاد مغز داخلی: ${brainState.nextAction.labelFa}`)}
-                </Text>
-                <View style={styles.chipRow}>
-                  <Action
-                    title="رفتن به مرحله تحقیق"
-                    primary
-                    onPress={() => switchStudioStep('research')}
-                    icon={<Search size={13} color={palette.black} strokeWidth={2} />}
-                  />
-                  <Action
-                    title="سوییچ به موضوع دستی"
-                    onPress={() => {
-                      setPromptSourceMode('manual');
-                      persistPrefs({ promptSourceMode: 'manual' });
-                      resetFeedback();
-                    }}
-                    icon={<PenLine size={13} color={palette.secondary} strokeWidth={2} />}
-                  />
-                </View>
-              </View>
-            </ScrollView>
-          ) : (
-            <ScrollView
-              style={isWideDesktop ? styles.desktopOutputScroll : styles.mobileOutputScroll}
-              contentContainerStyle={styles.previewContent}
-            >
-              <Text
-                selectable
-                style={[styles.previewText, previewTab === 'persian' ? styles.faRtl : styles.enLtr]}
+                )}
+                {activeExternalScriptAudit && (
+                  <View style={styles.checkerResults}>
+                    <View style={styles.extractionBanner}>
+                      <View style={styles.extractionBannerTextCol}>
+                        <Text style={[styles.extractionTitle, styles.faRtl]}>
+                          {displayFaText(
+                            `ممیزی واردشده از AI خارجی — امتیاز ${activeExternalScriptAudit.overallScore}/100`,
+                          )}
+                        </Text>
+                        <Text style={[styles.checkerMetricsText, styles.faRtl]}>
+                          {displayFaText(
+                            `انسانی: ${activeExternalScriptAudit.humanScore} · ریتم: ${activeExternalScriptAudit.rhythmScore} · صداقت علمی: ${activeExternalScriptAudit.epistemicScore} · CosyVoice: ${activeExternalScriptAudit.ttsScore}` +
+                              (typeof activeExternalScriptAudit.policyRiskScore === 'number'
+                                ? ` · سیاست یوتیوب: ${activeExternalScriptAudit.policyRiskScore}`
+                                : '') +
+                              (typeof activeExternalScriptAudit.detectionRiskScore === 'number'
+                                ? ` · ضدتشخیص AI: ${activeExternalScriptAudit.detectionRiskScore}`
+                                : '') +
+                              (typeof activeExternalScriptAudit.parityScore === 'number'
+                                ? ` · هم‌ترازی: ${activeExternalScriptAudit.parityScore}`
+                                : ''),
+                          )}
+                        </Text>
+                        {!!activeExternalScriptAudit.verdictLabelFa && (
+                          <Text
+                            style={[
+                              styles.extractionSub,
+                              hasPersianScript(activeExternalScriptAudit.verdictLabelFa)
+                                ? styles.faRtl
+                                : styles.enLtr,
+                            ]}
+                          >
+                            {hasPersianScript(activeExternalScriptAudit.verdictLabelFa)
+                              ? displayFaText(activeExternalScriptAudit.verdictLabelFa)
+                              : activeExternalScriptAudit.verdictLabelFa}
+                          </Text>
+                        )}
+                        {!!activeExternalScriptAudit.summaryFa && (
+                          <Text
+                            style={[
+                              styles.checkerFindingDetail,
+                              hasPersianScript(activeExternalScriptAudit.summaryFa)
+                                ? styles.faRtl
+                                : styles.enLtr,
+                            ]}
+                          >
+                            {hasPersianScript(activeExternalScriptAudit.summaryFa)
+                              ? displayFaText(activeExternalScriptAudit.summaryFa)
+                              : activeExternalScriptAudit.summaryFa}
+                          </Text>
+                        )}
+                        {activeExternalScriptAudit.warnings &&
+                          activeExternalScriptAudit.warnings.length > 0 && (
+                            <Text
+                              style={[
+                                styles.checkerExampleText,
+                                styles.faRtl,
+                                { color: palette.amber },
+                              ]}
+                            >
+                              {displayFaText(
+                                `هشدارهای ممیزی: ${activeExternalScriptAudit.warnings.join(' · ')}`,
+                              )}
+                            </Text>
+                          )}
+                        {activeExternalScriptAudit.dimensionScores &&
+                          Object.keys(activeExternalScriptAudit.dimensionScores).length > 0 && (
+                            <Text style={[styles.checkerExampleText, styles.enLtr]}>
+                              12D:{' '}
+                              {Object.entries(activeExternalScriptAudit.dimensionScores)
+                                .map(([key, score]) => `${key}=${Math.round(score)}`)
+                                .join(' · ')}
+                            </Text>
+                          )}
+                        {activeExternalScriptAudit.livePolicyChecks &&
+                          activeExternalScriptAudit.livePolicyChecks.length > 0 && (
+                            <Text style={[styles.checkerExampleText, styles.enLtr]}>
+                              Live checks:{' '}
+                              {activeExternalScriptAudit.livePolicyChecks.slice(0, 4).join(' · ')}
+                            </Text>
+                          )}
+                        {activeExternalScriptAudit.postProductionNotes &&
+                          activeExternalScriptAudit.postProductionNotes.length > 0 && (
+                            <Text style={[styles.checkerExampleText, styles.enLtr]}>
+                              DAW / post notes:{' '}
+                              {activeExternalScriptAudit.postProductionNotes
+                                .slice(0, 5)
+                                .join(' · ')}
+                            </Text>
+                          )}
+                      </View>
+                    </View>
+                    {activeExternalScriptAudit.issues.map((issue) => (
+                      <View key={issue.id} style={styles.checkerFinding}>
+                        <View style={styles.auditRow}>
+                          {issue.severity === 'critical' ? (
+                            <AlertCircle size={14} color={palette.danger} strokeWidth={2} />
+                          ) : issue.severity === 'warning' ? (
+                            <AlertTriangle size={14} color={palette.amber} strokeWidth={2} />
+                          ) : (
+                            <CheckCircle2 size={14} color={palette.accent} strokeWidth={2} />
+                          )}
+                          <Text
+                            style={[
+                              styles.checkerFindingTitle,
+                              hasPersianScript(issue.titleFa) ? styles.faRtl : styles.enLtr,
+                            ]}
+                          >
+                            {hasPersianScript(issue.titleFa)
+                              ? displayFaText(issue.titleFa)
+                              : issue.titleFa}
+                          </Text>
+                        </View>
+                        {!!issue.detailFa && (
+                          <Text
+                            style={[
+                              styles.checkerFindingDetail,
+                              hasPersianScript(issue.detailFa) ? styles.faRtl : styles.enLtr,
+                            ]}
+                          >
+                            {hasPersianScript(issue.detailFa)
+                              ? displayFaText(issue.detailFa)
+                              : issue.detailFa}
+                          </Text>
+                        )}
+                        {issue.lineOrSegment ? (
+                          <Text style={[styles.checkerExampleText, styles.enLtr]}>
+                            Location: {issue.lineOrSegment}
+                          </Text>
+                        ) : null}
+                        {issue.excerpt ? (
+                          <Text style={[styles.checkerExampleText, styles.enLtr]}>
+                            {issue.excerpt}
+                          </Text>
+                        ) : null}
+                        {issue.suggestedFix ? (
+                          <Text style={[styles.checkerFindingDetail, styles.enLtr]}>
+                            Suggested fix: {issue.suggestedFix}
+                          </Text>
+                        ) : null}
+                        <View style={styles.checkerActionsRow}>
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            onPress={() => handleToggleAuditIssueStatus(issue.id, 'accepted')}
+                            style={[
+                              styles.lenChip,
+                              issue.decision === 'accepted' && styles.lenChipActive,
+                            ]}
+                          >
+                            <Text
+                              style={[
+                                styles.lenText,
+                                styles.faRtl,
+                                issue.decision === 'accepted' && styles.lenTextActive,
+                              ]}
+                            >
+                              {issue.decision === 'accepted' ? 'پذیرفته شد' : 'پذیرش'}
+                            </Text>
+                          </PressableFeedback>
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            onPress={() => handleToggleAuditIssueStatus(issue.id, 'rejected')}
+                            style={styles.lenChip}
+                          >
+                            <Text style={[styles.lenText, styles.faRtl]}>
+                              {issue.decision === 'rejected' ? 'رد شد' : 'رد'}
+                            </Text>
+                          </PressableFeedback>
+                          {issue.suggestedFix ? (
+                            <PressableFeedback
+                              accessibilityRole="button"
+                              onPress={() =>
+                                void Clipboard.setStringAsync(issue.suggestedFix ?? '')
+                              }
+                              style={styles.lenChip}
+                            >
+                              <Text style={[styles.lenText, styles.faRtl]}>کپی اصلاح</Text>
+                            </PressableFeedback>
+                          ) : null}
+                        </View>
+                      </View>
+                    ))}
+                    {filteredExternalFixPrompt ? (
+                      <View style={styles.checkerActionsRow}>
+                        <Action
+                          title={copiedTarget === 'fix' ? 'کپی شد' : 'کپی'}
+                          tone={copiedTarget === 'fix' ? 'live' : 'nebula'}
+                          onPress={() => void handleCopyText('fix')}
+                        />
+                        <Action
+                          title="دریافت"
+                          onPress={() => void handleDownloadTxt('fix')}
+                          icon={<Download size={14} color={palette.secondary} strokeWidth={1.9} />}
+                        />
+                      </View>
+                    ) : activeExternalScriptAudit.issues.length > 0 &&
+                      activeExternalScriptAudit.issues.every(
+                        (iss) => iss.decision === 'rejected',
+                      ) ? (
+                      <Text style={[styles.toneHint, styles.faRtl]}>
+                        {displayFaText(
+                          'همه موارد ممیزی توسط شما «رد» شده‌اند؛ برای ساخت پرامپت اصلاح، حداقل یک مورد را در وضعیت پذیرفته یا باز نگه دارید.',
+                        )}
+                      </Text>
+                    ) : null}
+                  </View>
+                )}
+              </ScrollView>
+            ) : !promptAuth.authorized ? (
+              <ScrollView
+                style={isWideDesktop ? styles.desktopOutputScroll : styles.mobileOutputScroll}
+                contentContainerStyle={styles.previewContent}
               >
-                {previewTab === 'persian' ? displayFaText(activePreviewText) : activePreviewText}
-              </Text>
-            </ScrollView>
-          )}
+                <View style={styles.lockedPromptCard}>
+                  <View style={styles.brainBannerTitleRow}>
+                    <Lock size={18} color={palette.amber} strokeWidth={2} />
+                    <Text style={[styles.lockedPromptTitle, styles.faRtl]}>
+                      {displayFaText(
+                        `پرامپت نهایی در حالت «تحقیق کامل» قفل است (مرحله ${promptAuth.missingStage ?? 1} انجام نشده)`,
+                      )}
+                    </Text>
+                  </View>
+                  <Text style={[styles.brainBannerSubText, styles.faRtl]}>
+                    {displayFaText(promptAuth.reasonFa)}
+                  </Text>
+                  <Text style={[styles.brainBannerNextText, styles.faRtl]}>
+                    {displayFaText(`پیشنهاد مغز داخلی: ${brainState.nextAction.labelFa}`)}
+                  </Text>
+                  <View style={styles.chipRow}>
+                    <Action
+                      title="رفتن به مرحله تحقیق"
+                      primary
+                      onPress={() => switchStudioStep('research')}
+                      icon={<Search size={13} color={palette.black} strokeWidth={2} />}
+                    />
+                    <Action
+                      title="سوییچ به موضوع دستی"
+                      onPress={() => {
+                        setPromptSourceMode('manual');
+                        persistPrefs({ promptSourceMode: 'manual' });
+                        resetFeedback();
+                      }}
+                      icon={<PenLine size={13} color={palette.secondary} strokeWidth={2} />}
+                    />
+                  </View>
+                </View>
+              </ScrollView>
+            ) : (
+              <ScrollView
+                style={isWideDesktop ? styles.desktopOutputScroll : styles.mobileOutputScroll}
+                contentContainerStyle={styles.previewContent}
+              >
+                <Text
+                  selectable
+                  style={[
+                    styles.previewText,
+                    previewTab === 'persian' ? styles.faRtl : styles.enLtr,
+                  ]}
+                >
+                  {previewTab === 'persian' ? displayFaText(activePreviewText) : activePreviewText}
+                </Text>
+              </ScrollView>
+            )}
           </Animated.View>
         </View>
       </View>
@@ -3799,11 +4058,7 @@ export function ProjectPromptStudio({
           {stepPillWidth > 0 && (
             <Animated.View
               pointerEvents="none"
-              style={[
-                styles.mobileSegmentPill,
-                { width: stepPillWidth },
-                stepIndicatorStyle,
-              ]}
+              style={[styles.mobileSegmentPill, { width: stepPillWidth }, stepIndicatorStyle]}
             />
           )}
           <PressableFeedback
@@ -3981,60 +4236,36 @@ export function ProjectPromptStudio({
         {visitedSteps.research && (
           <ScrollView
             ref={researchScrollRef}
-            style={[
-              styles.mobileScroll,
-              studioStep !== 'research' && styles.hiddenPane,
-            ]}
-            contentContainerStyle={[
-              styles.mobileScrollContent,
-              { paddingBottom: mobileBottomPad },
-            ]}
+            style={[styles.mobileScroll, studioStep !== 'research' && styles.hiddenPane]}
+            contentContainerStyle={[styles.mobileScrollContent, { paddingBottom: mobileBottomPad }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <Animated.View entering={FadeIn.duration(170)}>
-              {renderResearchStep()}
-            </Animated.View>
+            <Animated.View entering={FadeIn.duration(170)}>{renderResearchStep()}</Animated.View>
           </ScrollView>
         )}
 
         {visitedSteps.settings && (
           <ScrollView
             ref={settingsScrollRef}
-            style={[
-              styles.mobileScroll,
-              studioStep !== 'settings' && styles.hiddenPane,
-            ]}
-            contentContainerStyle={[
-              styles.mobileScrollContent,
-              { paddingBottom: mobileBottomPad },
-            ]}
+            style={[styles.mobileScroll, studioStep !== 'settings' && styles.hiddenPane]}
+            contentContainerStyle={[styles.mobileScrollContent, { paddingBottom: mobileBottomPad }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <Animated.View entering={FadeIn.duration(170)}>
-              {renderSettingsStep()}
-            </Animated.View>
+            <Animated.View entering={FadeIn.duration(170)}>{renderSettingsStep()}</Animated.View>
           </ScrollView>
         )}
 
         {visitedSteps.workspace && (
           <ScrollView
             ref={workspaceScrollRef}
-            style={[
-              styles.mobileScroll,
-              studioStep !== 'workspace' && styles.hiddenPane,
-            ]}
-            contentContainerStyle={[
-              styles.mobileScrollContent,
-              { paddingBottom: mobileBottomPad },
-            ]}
+            style={[styles.mobileScroll, studioStep !== 'workspace' && styles.hiddenPane]}
+            contentContainerStyle={[styles.mobileScrollContent, { paddingBottom: mobileBottomPad }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
           >
-            <Animated.View entering={FadeIn.duration(170)}>
-              {renderWorkspacePane()}
-            </Animated.View>
+            <Animated.View entering={FadeIn.duration(170)}>{renderWorkspacePane()}</Animated.View>
           </ScrollView>
         )}
       </View>
