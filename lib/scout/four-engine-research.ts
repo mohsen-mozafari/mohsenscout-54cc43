@@ -970,7 +970,7 @@ export function collectSnapshotUrls(
   for (const ch of snapshot.channelAnalyzer.channels) {
     if (isChannelExcluded(ch.channelId)) continue;
     push(`https://www.youtube.com/channel/${ch.channelId}`);
-    for (const o of ch.topOutliers) {
+    for (const o of ch.topOutliers ?? []) {
       if (isVideoExcluded(o.videoId, ch.channelId)) continue;
       push(o.url);
     }
@@ -996,7 +996,8 @@ function englishDiagnosticText(raw: string | undefined): string | undefined {
   return toEnglishPromptDiagnostic(raw) || 'Diagnostic note recorded in local session.';
 }
 
-function englishDiagnosticList(items: readonly string[]): string[] {
+function englishDiagnosticList(items?: readonly string[]): string[] {
+  if (!Array.isArray(items)) return [];
   return items.map(
     (item) => toEnglishPromptDiagnostic(item) || 'Diagnostic note recorded in local session.',
   );
@@ -1552,17 +1553,20 @@ export function formatFourEngineSnapshotForPrompt(
         ch.consistencyCV !== null && ch.consistencyCV !== undefined
           ? ` | Consistency CV: ${fmtDec(ch.consistencyCV, 2)}`
           : '';
+      const safeWinningWords = ch.winningTitleWords ?? [];
+      const safeTitlePatterns = ch.titlePatterns ?? [];
+      const safeTopOutliers = ch.topOutliers ?? [];
       lines.push(
         `- **${ch.title}** (\`${ch.channelId}\`) | Subs: ${fmtNum(ch.subscriberCount)} | Median Views: ${fmtNum(ch.medianViews)} | Mean Views: ${fmtNum(ch.meanViews)} | Cadence: ${ch.uploadsPerMonth !== null ? `${ch.uploadsPerMonth}/mo` : 'n/a'} | Sample: ${ch.sampleSize} (${ch.sampleConfidence})${splitStr}${skewStr}${cvStr}`,
-        `  * Winning Title Words: ${ch.winningTitleWords.join(', ') || 'n/a'}`,
+        `  * Winning Title Words: ${safeWinningWords.join(', ') || 'n/a'}`,
         ...(ch.winningTitleWordsLong && ch.winningTitleWordsLong.length > 0
           ? [`  * Winning Long-Form Words: ${ch.winningTitleWordsLong.join(', ')}`]
           : []),
         ...(ch.winningTitleWordsShort && ch.winningTitleWordsShort.length > 0
           ? [`  * Winning Shorts Words: ${ch.winningTitleWordsShort.join(', ')}`]
           : []),
-        ...(ch.titlePatterns.length > 0
-          ? [`  * Title Patterns: ${ch.titlePatterns.join(' · ')}`]
+        ...(safeTitlePatterns.length > 0
+          ? [`  * Title Patterns: ${safeTitlePatterns.join(' · ')}`]
           : []),
         ...(ch.titlePhrases && ch.titlePhrases.length > 0
           ? [`  * Winning 2-Word Phrases: ${ch.titlePhrases.join(', ')}`]
@@ -1577,16 +1581,19 @@ export function formatFourEngineSnapshotForPrompt(
           : []),
         ...(ch.sampleScopeNote ? [`  * Upload Sample Coverage: ${ch.sampleScopeNote}`] : []),
       );
-      if (ch.topOutliers.length > 0) {
+      if (safeTopOutliers.length > 0) {
         lines.push('  * Top Outlier Videos:');
-        for (const o of ch.topOutliers.slice(0, tight ? 3 : compact ? 5 : ch.topOutliers.length)) {
+        for (const o of safeTopOutliers.slice(
+          0,
+          tight ? 3 : compact ? 5 : safeTopOutliers.length,
+        )) {
           lines.push(
             `    - **${o.title}** (\`${o.videoId}\`)${o.contentType || o.duration ? ` [${[o.contentType, o.duration].filter(Boolean).join(' · ')}]` : ''} | Views: ${fmtNum(o.views)} | Likes: ${fmtNum(o.likes)} | Comments: ${fmtNum(o.comments)} | Views/Day: ${fmtDec(o.viewsPerDay, 1)} | Outlier: ${fmtDec(o.outlierScore, 2)}x | PeerOutlier: ${fmtDec(o.peerOutlierScore, 2)}x | Momentum: ${fmtDec(o.momentumScore, 1)} | Band: ${o.band ?? 'n/a'} | Date: ${o.publishedAt ?? 'n/a'} | ${o.url}`,
           );
         }
       }
-      if (ch.analyzedVideos && ch.analyzedVideos.length > ch.topOutliers.length) {
-        const topIds = new Set(ch.topOutliers.map((o) => o.videoId));
+      if (ch.analyzedVideos && ch.analyzedVideos.length > safeTopOutliers.length) {
+        const topIds = new Set(safeTopOutliers.map((o) => o.videoId));
         const extraVideos = ch.analyzedVideos.filter((v) => !topIds.has(v.videoId));
         if (extraVideos.length > 0) {
           const extraCap = tight ? 2 : compact ? 10 : 60;

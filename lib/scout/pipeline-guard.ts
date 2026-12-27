@@ -1,4 +1,10 @@
 import type {
+  CosyVoiceInstructionCode,
+  ResolvedChannelPillarId,
+  ResolvedNarrativeModeId,
+} from './channel-blueprint';
+import type {
+  EngineExecutionPlan,
   EngineId,
   ExternalResearchSession,
   FourEngineResearchSnapshot,
@@ -745,5 +751,89 @@ export function verifyPromptGenerationAuthorization(params: {
     missingStage: null,
     stale: false,
     reasonFa: '',
+  };
+}
+
+/**
+ * Builds an isolated `ExternalResearchSession` for a background/target project without
+ * ever reading or inheriting foreground component `topic`, `plan`, or studio identity.
+ */
+export function buildIsolatedTargetBaseSession(params: {
+  existingSession?: ExternalResearchSession | null;
+  targetTopic: string;
+  targetFingerprint: string;
+  resolvedPillar: ResolvedChannelPillarId;
+  resolvedNarrativeMode: ResolvedNarrativeModeId;
+  selectedCosyCodes: CosyVoiceInstructionCode[];
+  defaultPlan: EngineExecutionPlan;
+  patch?: Partial<ExternalResearchSession>;
+  resetOnFingerprintChange?: boolean;
+}): ExternalResearchSession {
+  const resetOnChange = params.resetOnFingerprintChange ?? true;
+  const existing = params.existingSession;
+  const isFingerprintStale = Boolean(
+    existing &&
+    resetOnChange &&
+    !fingerprintMatches(
+      params.targetFingerprint,
+      existing.projectFingerprint,
+      existing.researchFingerprint,
+    ),
+  );
+  const activeSession = isFingerprintStale ? null : existing;
+  const basePlan = activeSession?.plan ?? params.defaultPlan;
+  const base: ExternalResearchSession = activeSession ?? {
+    topic: params.targetTopic,
+    workflowState: 'idle',
+    resolvedPillar: params.resolvedPillar,
+    resolvedNarrativeMode: params.resolvedNarrativeMode,
+    selectedCosyCodes: params.selectedCosyCodes,
+    roundsCompleted: 0,
+    sufficiencyMet: false,
+    sufficiencyStatus: 'incomplete',
+    sufficiencyReason: 'هنوز داده‌ای گردآوری نشده است.',
+    projectFingerprint: params.targetFingerprint,
+    researchFingerprint: params.targetFingerprint,
+    plan: basePlan,
+    audit: {
+      acceptedVideos: [],
+      acceptedChannels: [],
+      rejectedItems: [],
+      webFindings: [],
+      qualityPassed: false,
+      refinementNeeded: false,
+      completenessNoteFa: '',
+    },
+    externalSources: [],
+    searchQueries: [],
+    counts: {
+      youtubeRaw: 0,
+      youtubeAccepted: 0,
+      radarRaw: 0,
+      radarAccepted: 0,
+      pythonRaw: 0,
+      pythonAccepted: 0,
+      channelsRaw: 0,
+      channelsAccepted: 0,
+      webSources: 0,
+      externalSourcesAccepted: 0,
+      invalidRefsRejected: 0,
+      localRuns: 0,
+      cachedRuns: 0,
+      failedRuns: 0,
+    },
+    warnings: [],
+    completedAt: new Date().toISOString(),
+  };
+  return {
+    ...base,
+    ...params.patch,
+    topic: params.targetTopic,
+    projectFingerprint: params.targetFingerprint,
+    researchFingerprint: params.targetFingerprint,
+    resolvedPillar: params.resolvedPillar,
+    resolvedNarrativeMode: params.resolvedNarrativeMode,
+    selectedCosyCodes: params.selectedCosyCodes,
+    completedAt: new Date().toISOString(),
   };
 }

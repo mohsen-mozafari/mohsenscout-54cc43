@@ -834,6 +834,42 @@ const HOMONYM_DISAMBIGUATION_RULES: readonly HomonymRule[] = [
     hintFa:
       '«Corona» همنام ویروس و نوشیدنی است؛ مغز فقط معنای تاج خورشیدی و فیزیک پلاسما را معتبر می‌داند.',
   },
+  {
+    headword: 'methuselah',
+    triggerRe: /(?:^|\b)(?:methuselah|hd\s*140283|متوشالح|متوسالح)(?:\b|$)/i,
+    canonicalDomainPhrase: 'HD 140283 Methuselah star age universe Hubble Gaia astrophysics',
+    positiveAnchors: [
+      'star',
+      'hd 140283',
+      'hd140283',
+      'subgiant',
+      'metal-poor',
+      'population ii',
+      'older than the universe',
+      'universe',
+      'big bang',
+      'hubble',
+      'gaia',
+      'parallax',
+      'billion years',
+      'globular cluster',
+      'astrophysics',
+      'astronomy',
+      'cosmology',
+      'space',
+      'telescope',
+      'nasa',
+      'esa',
+    ],
+    noisePatterns: [
+      /\b(?:genesis|bible|biblical|patriarch|old testament|lived 969|969 years|enoch|lamech|noah)\b/i,
+      /\b(?:bristlecone pine|methuselah tree|oldest tree|ancient tree|white mountains|inyo national forest)\b/i,
+      /\b(?:methuselah foundation|anti[- ]aging|longevity prize|wine bottle|champagne 6 liter)\b/i,
+    ],
+    exclusionTermsEn: ['bible', 'genesis', 'patriarch', 'bristlecone', 'tree', 'wine'],
+    hintFa:
+      '«Methuselah / HD 140283» با شخصیت کتاب مقدس متوشالح، درخت کاج ۴۸۵۰ ساله و بطری شراب هم‌نام است؛ مغز تنها معنای ستاره شگفت‌انگیز HD 140283 را نگه می‌دارد.',
+  },
 ];
 
 export interface TopicDisambiguationProfile {

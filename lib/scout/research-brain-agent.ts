@@ -2,7 +2,11 @@ import { detectTopicDisambiguation } from './brain-semantic-engine';
 import { extractJsonPayloadFromImportText } from './external-research-import';
 import type { BrainSynthesisReport } from './research-brain';
 import { RESEARCH_PACKAGE_SCHEMA_VERSION } from './research-engine-catalog';
-import { classifyScientificWebSource } from './research-quality-helpers';
+import {
+  classifyScientificWebSource,
+  isPeerReviewedJournalHost,
+  isVerifiedInstitutionalHost,
+} from './research-quality-helpers';
 import type {
   ExternalPackageStage,
   ExternalResearchSession,
@@ -41,31 +45,6 @@ export interface EpistemicHealthReport {
   strengthsFa: string[];
 }
 
-const INSTITUTIONAL_HOST_PATTERNS: ReadonlyArray<RegExp> = [
-  /(?:^|\.)nasa\.gov$/i,
-  /(?:^|\.)esa\.int$/i,
-  /(?:^|\.)esawebb\.org$/i,
-  /(?:^|\.)stsci\.edu$/i,
-  /(?:^|\.)eso\.org$/i,
-  /(?:^|\.)seti\.org$/i,
-  /(?:^|\.)nature\.com$/i,
-  /(?:^|\.)science\.org$/i,
-  /(?:^|\.)aaas\.org$/i,
-  /(?:^|\.)iop\.org$/i,
-  /(?:^|\.)aps\.org$/i,
-  /(?:^|\.)springer\.com$/i,
-  /(?:^|\.)oup\.com$/i,
-  /(?:^|\.)mpg\.de$/i,
-  /(?:^|\.)cern\.ch$/i,
-  /(?:^|\.)jaxa\.jp$/i,
-  /(?:^|\.)csiro\.au$/i,
-  /(?:^|\.)cam\.ac\.uk$/i,
-  /(?:^|\.)ox\.ac\.uk$/i,
-  /(?:^|\.)ethz\.ch$/i,
-  /(?:^|\.)edu$/i,
-  /(?:^|\.)ac\.uk$/i,
-];
-
 function extractNormalizedHostname(domain?: string, url?: string): string {
   const rawDomain = (domain ?? '')
     .trim()
@@ -83,21 +62,11 @@ function extractNormalizedHostname(domain?: string, url?: string): string {
   }
 }
 
-function isInstitutionalHostname(host: string): boolean {
-  if (!host) return false;
-  return INSTITUTIONAL_HOST_PATTERNS.some((re) => re.test(host));
-}
-
 function hasPlausibleCaveat(text?: string): boolean {
   const t = (text ?? '').trim();
   if (t.length < 18) return false;
   if (/^(?:tbd|todo|none|n\/a|pending|unknown|soon|to be determined)\b/i.test(t)) return false;
   return t.split(/\s+/).filter(Boolean).length >= 3;
-}
-
-function hasValidDoiFormat(doi?: string): boolean {
-  if (!doi) return false;
-  return /^10\.\d{4,9}\/[-._;()/:A-Z0-9]+$/i.test(doi.trim());
 }
 
 export function evaluateEpistemicHealth(
@@ -116,14 +85,13 @@ export function evaluateEpistemicHealth(
     const cls = classifyScientificWebSource(s);
     const host = cls.host || extractNormalizedHostname(s.domain, s.url);
     if (host) uniqueDomains.add(host);
-    const isInst = cls.isInstitutional || isInstitutionalHostname(host);
+    const isInst = cls.isInstitutional || isVerifiedInstitutionalHost(host);
     if (isInst) institutionalCount += 1;
     if (cls.isPreprint) {
       preprintCount += 1;
     } else if (cls.peerReviewed) {
       const hasIndependentAnchor =
-        cls.hasJournalDoi ||
-        (!cls.isInstitutionalPressRelease && (isInst || hasValidDoiFormat(s.doi)));
+        cls.hasJournalDoi || (!cls.isInstitutionalPressRelease && isPeerReviewedJournalHost(host));
       if (hasIndependentAnchor) {
         peerReviewedCount += 1;
       } else {
@@ -237,8 +205,13 @@ export function proposeViralAnglesFromSnapshot(params: {
   const synth = params.synthesis;
   if (!synth) return proposals;
 
+  const hasZeroScientificBacking =
+    params.epistemic.peerReviewedCount === 0 && params.epistemic.institutionalCount === 0;
   const evidenceBase =
-    params.epistemic.peerReviewedCount > 0 ? 22 : params.epistemic.institutionalCount > 0 ? 18 : 11;
+    params.epistemic.peerReviewedCount > 0 ? 22 : params.epistemic.institutionalCount > 0 ? 18 : 4;
+  const vetoNoteFa = hasZeroScientificBacking
+    ? ' · [وتو/تعلیق V2.1: بدون منبع علمی تأییدشده — سقف امتیاز زیر ۷۰ تا زمان ثبت مرجع]'
+    : '';
 
   for (const vid of synth.corroboratedVideos.slice(0, 3)) {
     const pillar = classifyPillarForText(`${params.topic} ${vid.title}`);
@@ -264,16 +237,14 @@ export function proposeViralAnglesFromSnapshot(params: {
         : 6;
     const evergreen = /202[0-9]|today|breaking|yesterday|this week/i.test(vid.title) ? 6 : 9;
     const solo = 4;
-    const total = Math.min(
-      100,
-      evidenceBase + curiosity + story + angleScore + visual2D + evergreen + solo,
-    );
+    const rawTotal = evidenceBase + curiosity + story + angleScore + visual2D + evergreen + solo;
+    const total = hasZeroScientificBacking ? Math.min(64, rawTotal) : Math.min(100, rawTotal);
     proposals.push({
       title: `How We Actually Know: ${vid.title}`,
       pillarId: pillar.id,
       pillarLabelFa: pillar.labelFa,
       score: total,
-      breakdownFa: `شواهد ${evidenceBase}/25 · کنجکاوی ${curiosity}/20 · داستان ${story}/20 · زاویه ${angleScore}/10 · گرافیک دوبعدی ${visual2D}/10 · ماندگاری ${evergreen}/10 · ظرفیت ${solo}/5`,
+      breakdownFa: `شواهد ${evidenceBase}/25 · کنجکاوی ${curiosity}/20 · داستان ${story}/20 · زاویه ${angleScore}/10 · گرافیک دوبعدی ${visual2D}/10 · ماندگاری ${evergreen}/10 · ظرفیت ${solo}/5${vetoNoteFa}`,
       sourceEvidence: `هم‌پوشانی ${vid.engines.length} موتور (${vid.engines.join(', ')}) · انطباق ${vid.coherenceScore}٪`,
       showHowWeKnowHook: `Instead of repeating headlines around "${vid.title}", trace the exact instrument reading, what survives scrutiny, and where the data still stops.`,
     });
@@ -288,16 +259,14 @@ export function proposeViralAnglesFromSnapshot(params: {
     const visual2D = /why|how|size|far|deep|orbit|inside|looks like|sound/i.test(cleanQ) ? 8 : 6;
     const evergreen = /202[0-9]|today|now|this week/i.test(cleanQ) ? 6 : 9;
     const solo = 4;
-    const total = Math.min(
-      100,
-      evidenceBase + curiosity + story + angleScore + visual2D + evergreen + solo,
-    );
+    const rawTotal = evidenceBase + curiosity + story + angleScore + visual2D + evergreen + solo;
+    const total = hasZeroScientificBacking ? Math.min(64, rawTotal) : Math.min(100, rawTotal);
     proposals.push({
       title: `Audience Question Angle: ${cleanQ.slice(0, 72)}`,
       pillarId: pillar.id,
       pillarLabelFa: pillar.labelFa,
       score: total,
-      breakdownFa: `شواهد ${evidenceBase}/25 · کنجکاوی ${curiosity}/20 · داستان ${story}/20 · زاویه ${angleScore}/10 · گرافیک دوبعدی ${visual2D}/10 · ماندگاری ${evergreen}/10 · ظرفیت ${solo}/5`,
+      breakdownFa: `شواهد ${evidenceBase}/25 · کنجکاوی ${curiosity}/20 · داستان ${story}/20 · زاویه ${angleScore}/10 · گرافیک دوبعدی ${visual2D}/10 · ماندگاری ${evergreen}/10 · ظرفیت ${solo}/5${vetoNoteFa}`,
       sourceEvidence: 'استخراج مستقیم از پرسش واقعی مخاطبان در کامنت‌های ویدئوها',
       showHowWeKnowHook: `Open directly with the exact viewer confusion ("${cleanQ.slice(0, 80)}") and answer it visually with clean 2D scale & evidence overlays.`,
     });
@@ -476,8 +445,10 @@ export function summarizeLocalJsonDraft(raw: string): {
   }
   const d = extracted.data;
   const issuesFa: string[] = [];
-  const stage = typeof d.stage === 'string' ? d.stage : undefined;
-  const requestId = typeof d.requestId === 'string' ? d.requestId : undefined;
+  const stage = typeof d.stage === 'string' ? d.stage.trim() : undefined;
+  const requestId = typeof d.requestId === 'string' ? d.requestId.trim() : undefined;
+  const projectFingerprint =
+    typeof d.projectFingerprint === 'string' ? d.projectFingerprint.trim() : undefined;
   if (!d.packageType) issuesFa.push('فیلد packageType وجود ندارد.');
   else if (d.packageType !== 'mohsen-scout-external-ai-response') {
     issuesFa.push('مقدار packageType باید دقیقاً mohsen-scout-external-ai-response باشد.');
@@ -489,9 +460,15 @@ export function summarizeLocalJsonDraft(raw: string): {
   if (typeof d.roundIndex !== 'number' || !Number.isInteger(d.roundIndex) || d.roundIndex < 1) {
     issuesFa.push('فیلد roundIndex باید یک عدد صحیح مثبت باشد.');
   }
-  if (!d.projectFingerprint) issuesFa.push('فیلد projectFingerprint وجود ندارد.');
+  if (!projectFingerprint) issuesFa.push('فیلد projectFingerprint وجود ندارد.');
+  else if (projectFingerprint.length < 3) {
+    issuesFa.push('مقدار projectFingerprint بسیار کوتاه یا نامعتبر است (حداقل ۳ کاراکتر).');
+  }
   if (!stage) issuesFa.push('فیلد stage وجود ندارد.');
   if (!requestId) issuesFa.push('فیلد requestId وجود ندارد.');
+  else if (requestId.length < 3) {
+    issuesFa.push('مقدار requestId بسیار کوتاه یا نامعتبر است (حداقل ۳ کاراکتر).');
+  }
   if (stage === 'discovery') {
     if (!d.youtubeSearch) issuesFa.push('بخش youtubeSearch خالی است.');
     if (!d.opportunityRadar) issuesFa.push('بخش opportunityRadar خالی است.');
@@ -506,6 +483,24 @@ export function summarizeLocalJsonDraft(raw: string): {
     }
     if (!Array.isArray(d.externalSources) || d.externalSources.length === 0) {
       issuesFa.push('هیچ منبع وب علمی (externalSources) در پاسخ دیده نشد.');
+    }
+  }
+  if (stage === 'script_audit') {
+    const requiredScores = [
+      'overallScore',
+      'humanScore',
+      'rhythmScore',
+      'epistemicScore',
+      'ttsScore',
+    ] as const;
+    for (const key of requiredScores) {
+      const val = d[key];
+      if (typeof val !== 'number' || !Number.isFinite(val) || val < 0 || val > 100) {
+        issuesFa.push(`فیلد ${key} باید عددی معتبر بین ۰ تا ۱۰۰ باشد.`);
+      }
+    }
+    if (!Array.isArray(d.issues)) {
+      issuesFa.push('فیلد issues باید به‌صورت آرایه باشد.');
     }
   }
   return {

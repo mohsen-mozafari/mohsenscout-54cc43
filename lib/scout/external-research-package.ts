@@ -220,13 +220,34 @@ export function computeNextFollowupRoundIndex(roundsCompleted?: number | null): 
   return Math.max(2, completed + 1);
 }
 
+function sanitizeFieldForEnglishPackage(raw: string | undefined, fallbackLabel: string): string {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return '';
+  if (!PERSIAN_SCRIPT_RE.test(trimmed)) return trimmed;
+  const enSummary = summarizeTextForEnglishPackage(trimmed, 240);
+  return enSummary ? `${enSummary} [${fallbackLabel}]` : `[${fallbackLabel}]`;
+}
+
+function sanitizeBriefForEnglishPackage(raw: string | undefined): string {
+  const trimmed = raw?.trim() ?? '';
+  if (!trimmed) return '(none provided)';
+  if (!PERSIAN_SCRIPT_RE.test(trimmed)) return trimmed;
+  const enSummary = summarizeTextForEnglishPackage(trimmed, 360);
+  return enSummary
+    ? `${enSummary} [Non-English creator brief filtered for English-only package]`
+    : '[Non-English creator brief provided — omitted for English-only package]';
+}
+
 function buildSafeSettingsObject(
   prefs: ProjectStudioPrefs | undefined,
   fallbackTopic: string,
   resolvedProductionLevel?: ProductionLevelId,
 ) {
   return {
-    topic: fallbackTopic,
+    topic: sanitizeFieldForEnglishPackage(
+      fallbackTopic,
+      'Non-English topic omitted — English topic required',
+    ),
     mode: prefs?.mode ?? 'long',
     workflow: prefs?.workflow ?? 'single',
     tone: prefs?.tone ?? 'casual',
@@ -239,8 +260,14 @@ function buildSafeSettingsObject(
     channelIdentityPolicy: 'V2.1_always_injected',
     webVerificationPolicy: 'mandatory',
     persianStyle: prefs?.persianStyle ?? 'natural',
-    customFocus: prefs?.customFocus ?? '',
-    selectedAngle: prefs?.selectedAngle ?? '',
+    customFocus: sanitizeFieldForEnglishPackage(
+      prefs?.customFocus,
+      'Non-English customFocus omitted',
+    ),
+    selectedAngle: sanitizeFieldForEnglishPackage(
+      prefs?.selectedAngle,
+      'Non-English selectedAngle omitted',
+    ),
   };
 }
 
@@ -475,6 +502,11 @@ export function buildDiscoveryRequestPackage(params: {
     params.topic,
     resolvedIdentity.productionLevel,
   );
+  const safeTopic = sanitizeFieldForEnglishPackage(
+    params.topic,
+    'Non-English topic omitted — English topic required',
+  );
+  const safeBrief = sanitizeBriefForEnglishPackage(params.brief);
   const envelope = buildHeaderEnvelope({
     requestId,
     projectFingerprint,
@@ -482,7 +514,7 @@ export function buildDiscoveryRequestPackage(params: {
     stage: 'discovery',
     roundIndex,
     createdAt,
-    topic: params.topic,
+    topic: safeTopic,
     settings,
   });
 
@@ -571,22 +603,22 @@ export function buildDiscoveryRequestPackage(params: {
     '```',
     '',
     '## Topic & User Brief',
-    `- **Topic**: ${params.topic}`,
-    params.brief ? `- **Brief**: ${params.brief}` : '- **Brief**: (none provided)',
+    `- **Topic**: ${safeTopic}`,
+    `- **Brief**: ${safeBrief}`,
     `- **Device**: ${params.isAndroid ? 'Android (ALL 4 engines available, including Python Scout)' : 'Web (3 API engines available; Python Scout unavailable on Web)'}`,
     `- **YouTube Data API Key Configured**: ${params.hasYouTubeApiKey === false ? 'No' : 'Yes'}`,
     params.hardConstraints
       ? `- **Hard Constraints**: \`${JSON.stringify(params.hardConstraints)}\``
-      : '',
+      : null,
     params.creatorSeedReferences && params.creatorSeedReferences.length > 0
       ? [
           '',
           '## Creator-Attached Project Seed References (Read First — Do NOT Ignore)',
           ...params.creatorSeedReferences.slice(0, 12).map((ref) => {
             const parts = [
-              `- **[${ref.kind.toUpperCase()}]** ${ref.title} (${ref.sourceOrChannel})`,
+              `- **[${ref.kind.toUpperCase()}]** ${sanitizeFieldForEnglishPackage(ref.title, 'Non-English reference title') || ref.title} (${sanitizeFieldForEnglishPackage(ref.sourceOrChannel, 'Non-English source') || ref.sourceOrChannel})`,
               ref.url ? `  URL: ${ref.url}` : '',
-              ref.tag ? `  Tag: ${ref.tag}` : '',
+              ref.tag ? `  Tag: ${sanitizeFieldForEnglishPackage(ref.tag, 'Non-English tag')}` : '',
               ref.note ? `  Creator Note: ${summarizeTextForEnglishPackage(ref.note, 220)}` : '',
               ref.excerpt ? `  Excerpt: ${summarizeTextForEnglishPackage(ref.excerpt, 240)}` : '',
               ref.timestampNotes && ref.timestampNotes.length > 0
@@ -596,7 +628,7 @@ export function buildDiscoveryRequestPackage(params: {
             return parts.join('\n');
           }),
         ].join('\n')
-      : '',
+      : null,
     '',
     buildFullIdentitySection({
       prefs: params.prefs,
@@ -632,9 +664,9 @@ export function buildDiscoveryRequestPackage(params: {
     '```json',
     JSON.stringify(responseTemplate, null, 2),
     '```',
-    params.previousEpisodes ? formatCrossEpisodeMemoryForPackage(params.previousEpisodes) : '',
+    params.previousEpisodes ? formatCrossEpisodeMemoryForPackage(params.previousEpisodes) : null,
   ]
-    .filter((line) => line !== '')
+    .filter((line): line is string => line !== null)
     .join('\n');
 
   return {
@@ -701,6 +733,11 @@ export function buildCurationRequestPackage(params: {
     params.topic,
     resolvedIdentity.productionLevel,
   );
+  const safeTopic = sanitizeFieldForEnglishPackage(
+    params.topic,
+    'Non-English topic omitted — English topic required',
+  );
+  const safeBrief = sanitizeBriefForEnglishPackage(params.brief);
   const envelope = buildHeaderEnvelope({
     requestId,
     projectFingerprint,
@@ -709,7 +746,7 @@ export function buildCurationRequestPackage(params: {
     roundIndex,
     parentRequestId: params.parentRequestId,
     createdAt,
-    topic: params.topic,
+    topic: safeTopic,
     settings,
   });
 
@@ -803,10 +840,10 @@ export function buildCurationRequestPackage(params: {
     '```',
     '',
     '## Topic & Brief',
-    `- **Topic**: ${params.topic}`,
-    params.brief ? `- **Brief**: ${params.brief}` : '- **Brief**: (none provided)',
+    `- **Topic**: ${safeTopic}`,
+    `- **Brief**: ${safeBrief}`,
     `- **Total Engine Records Included**: ${recordCount} (YT=${ytCount}, Radar=${radarCount}, Python=${pyCount}, Channels=${chCount} — complete verbatim snapshot, zero artificial truncation)`,
-    priorPlanNote ? `- **Prior Plan Note**: ${priorPlanNote}` : '',
+    priorPlanNote ? `- **Prior Plan Note**: ${priorPlanNote}` : null,
     '',
     buildTargetedIdentitySection({
       prefs: params.prefs,
@@ -818,12 +855,12 @@ export function buildCurationRequestPackage(params: {
     '',
     params.negativeConstraints && params.negativeConstraints.length > 0
       ? formatNegativeConstraintsForPackage(params.negativeConstraints)
-      : '',
-    params.claimMatrix ? formatClaimEvidenceMatrixForPackage(params.claimMatrix) : '',
+      : null,
+    params.claimMatrix ? formatClaimEvidenceMatrixForPackage(params.claimMatrix) : null,
     params.hookCommentClusters
       ? formatHookCommentClustersForPackage(params.hookCommentClusters)
-      : '',
-    params.previousEpisodes ? formatCrossEpisodeMemoryForPackage(params.previousEpisodes) : '',
+      : null,
+    params.previousEpisodes ? formatCrossEpisodeMemoryForPackage(params.previousEpisodes) : null,
     '',
     '## Curation, Engine Coverage & Web Verification Rules',
     '1. **Strict Grounding in Snapshot**: Reference ONLY exact `videoId` / `channelId` / `py_row_#` IDs present in the snapshot above. Unknown or hallucinated IDs are rejected automatically. When an engine sets `recordStorage: "per_run_only"`, its rows are stored exclusively inside `runs[].records` / `runs[].channels` (zero duplication) — include `runId` (`run_1`, `run_2`, etc.) to pinpoint the exact run. Channel Analyzer stores baseline uploads compactly via `analyzedVideosColumns` + `analyzedVideosCompact` tuples. Video Intelligence (`videoIntelligence`) is optional enrichment (NOT a fifth engine) — use captions/chapters/comments carefully and distinguish real captions from unavailable transcripts.',
@@ -853,7 +890,7 @@ export function buildCurationRequestPackage(params: {
     JSON.stringify(responseTemplate, null, 2),
     '```',
   ]
-    .filter((line) => line !== '')
+    .filter((line): line is string => line !== null)
     .join('\n');
 
   return {
@@ -921,6 +958,11 @@ export function buildFollowupRequestPackage(params: {
     params.topic,
     resolvedIdentity.productionLevel,
   );
+  const safeTopic = sanitizeFieldForEnglishPackage(
+    params.topic,
+    'Non-English topic omitted — English topic required',
+  );
+  const safeBrief = sanitizeBriefForEnglishPackage(params.brief);
   const envelope = buildHeaderEnvelope({
     requestId,
     projectFingerprint,
@@ -929,7 +971,7 @@ export function buildFollowupRequestPackage(params: {
     roundIndex,
     parentRequestId: params.session.activeRequestId,
     createdAt,
-    topic: params.topic,
+    topic: safeTopic,
     settings,
   });
 
@@ -1034,11 +1076,11 @@ export function buildFollowupRequestPackage(params: {
       channelIds: chIdsAll.length,
       externalUrls: extUrlsAll.length,
     },
-    youtubeVideoIds: ytIdsAll.slice(0, 60),
-    radarVideoIds: radarIdsAll.slice(0, 60),
-    pythonRowKeys: pyRowKeysAll.slice(0, 60),
-    channelIds: chIdsAll.slice(0, 60),
-    externalUrls: extUrlsAll.slice(0, 60),
+    youtubeVideoIds: ytIdsAll,
+    radarVideoIds: radarIdsAll,
+    pythonRowKeys: pyRowKeysAll,
+    channelIds: chIdsAll,
+    externalUrls: extUrlsAll,
   };
 
   const responseTemplate = {
@@ -1087,6 +1129,18 @@ export function buildFollowupRequestPackage(params: {
     },
     channelAnalyzerTargets: [],
     externalSources: [],
+    factClaims: [],
+    rejectedRecords: [],
+    episodeBrief: {
+      unfairAdvantageAngle: '',
+      keyPhysicalMechanisms: [],
+      commonMisconceptions: [],
+      openQuestions: [],
+      recommendedTitles: [],
+      recommendedHooks: [],
+      seoPrimaryKeywords: [],
+      executiveSummary: '',
+    },
     warnings: [],
     completenessNote: '',
   };
@@ -1110,8 +1164,8 @@ export function buildFollowupRequestPackage(params: {
     '```',
     '',
     '## Topic & Brief',
-    `- **Topic**: ${params.topic}`,
-    params.brief ? `- **Brief**: ${params.brief}` : '- **Brief**: (none provided)',
+    `- **Topic**: ${safeTopic}`,
+    `- **Brief**: ${safeBrief}`,
     '',
     '## Specific Gaps to Close',
     ...normalizedGaps.map(
@@ -1124,13 +1178,13 @@ export function buildFollowupRequestPackage(params: {
     `- **Prior Search Queries Tried (${queriesTried.length})**: ${queriesTried.length > 0 ? queriesTried.join(' | ') : '(none)'}`,
     acceptedSummary.length > 0
       ? `- **Already Accepted (${acceptedSummary.length})**: ${acceptedSummary.join(' ; ')}`
-      : '',
+      : null,
     rejectedSummary.length > 0
       ? `- **Already Rejected (${rejectedSummary.length})**: ${rejectedSummary.join(' ; ')}`
-      : '',
+      : null,
     params.session.audit?.candidateAngles && params.session.audit.candidateAngles.length > 0
       ? `- **Existing Candidate Angles**: ${params.session.audit.candidateAngles.map((a) => a.title).join(' ; ')}`
-      : '',
+      : null,
     (params.session.audit?.factClaims ?? []).some(
       (fc) => (fc.unresolvedEvidenceRefs?.length ?? 0) > 0,
     )
@@ -1138,19 +1192,19 @@ export function buildFollowupRequestPackage(params: {
           .filter((fc) => (fc.unresolvedEvidenceRefs?.length ?? 0) > 0)
           .map((fc) => `"${fc.claim}" (missing: ${(fc.unresolvedEvidenceRefs ?? []).join(', ')})`)
           .join(' | ')}`
-      : '',
+      : null,
     '',
     priorExternalSummary.length > 0
       ? `## Prior External Web Sources (Keep & Build Upon — Do NOT Duplicate)\n\`\`\`json\n${JSON.stringify(priorExternalSummary, null, 2)}\n\`\`\`\n`
-      : '',
+      : null,
     formatNegativeConstraintsForPackage(
       params.negativeConstraints ?? params.session.negativeConstraints,
     ),
-    params.claimMatrix ? formatClaimEvidenceMatrixForPackage(params.claimMatrix) : '',
+    params.claimMatrix ? formatClaimEvidenceMatrixForPackage(params.claimMatrix) : null,
     params.hookCommentClusters
       ? formatHookCommentClustersForPackage(params.hookCommentClusters)
-      : '',
-    params.previousEpisodes ? formatCrossEpisodeMemoryForPackage(params.previousEpisodes) : '',
+      : null,
+    params.previousEpisodes ? formatCrossEpisodeMemoryForPackage(params.previousEpisodes) : null,
     buildTargetedIdentitySection({
       prefs: params.prefs,
       resolvedPillar: params.session.resolvedPillar,
@@ -1179,7 +1233,7 @@ export function buildFollowupRequestPackage(params: {
     JSON.stringify(responseTemplate, null, 2),
     '```',
   ]
-    .filter((line) => line !== '')
+    .filter((line): line is string => line !== null)
     .join('\n');
 
   return {
@@ -1302,6 +1356,10 @@ export function buildScriptAuditRequestPackage(params: {
     params.topic,
     resolvedIdentity.productionLevel,
   );
+  const safeTopic = sanitizeFieldForEnglishPackage(
+    params.topic,
+    'Non-English topic omitted — English topic required',
+  );
   const envelope = buildHeaderEnvelope({
     requestId,
     projectFingerprint,
@@ -1309,7 +1367,7 @@ export function buildScriptAuditRequestPackage(params: {
     stage: 'script_audit',
     roundIndex: 1,
     createdAt,
-    topic: params.topic,
+    topic: safeTopic,
     settings,
   });
 
@@ -1415,6 +1473,8 @@ export function buildScriptAuditRequestPackage(params: {
     params.topic,
     params.brief ?? '',
     params.scriptText,
+    params.cleanScriptText ?? '',
+    params.cosyVoiceScriptText ?? '',
     ...combinedRefUrls,
   ].join(' ');
   const isSensitiveTragedy = SENSITIVE_TRAGEDY_AUDIT_RE.test(auditCorpus);
@@ -1543,23 +1603,23 @@ export function buildScriptAuditRequestPackage(params: {
           '## Creative & Packaging Lock (Verify Script Delivers This Exact Promise)',
           params.prefs.selectedAngle
             ? `- **Locked Title/Angle**: ${formatSourceLineForAudit(params.prefs.selectedAngle)}`
-            : '',
+            : null,
           params.prefs.selectedThumbnailText
             ? `- **Locked Thumbnail Text**: ${formatSourceLineForAudit(params.prefs.selectedThumbnailText)}`
-            : '',
+            : null,
           params.prefs.selectedThumbnailVisual
             ? `- **Locked Thumbnail Visual**: ${formatSourceLineForAudit(params.prefs.selectedThumbnailVisual)}`
-            : '',
+            : null,
           params.prefs.selectedOpeningHook
             ? `- **Locked Opening Hook (0–5s)**: ${formatSourceLineForAudit(params.prefs.selectedOpeningHook)}`
-            : '',
+            : null,
           params.prefs.selectedOpeningCode
             ? `- **Locked Opening CosyVoice Code**: ${params.prefs.selectedOpeningCode}`
-            : '',
+            : null,
         ]
-          .filter(Boolean)
+          .filter((line): line is string => line !== null)
           .join('\n')
-      : '',
+      : null,
     params.episodeBrief &&
     (params.episodeBrief.unfairAdvantageAngle ||
       (params.episodeBrief.keyPhysicalMechanisms?.length ?? 0) > 0 ||
@@ -1568,37 +1628,37 @@ export function buildScriptAuditRequestPackage(params: {
           '## Episode Research Brief (Check Conceptual Accuracy & Depth)',
           params.episodeBrief.unfairAdvantageAngle
             ? `- **Unfair Advantage Angle**: ${formatSourceLineForAudit(params.episodeBrief.unfairAdvantageAngle)}`
-            : '',
+            : null,
           params.episodeBrief.keyPhysicalMechanisms &&
           params.episodeBrief.keyPhysicalMechanisms.length > 0
             ? `- **Key Physical Mechanisms**: ${params.episodeBrief.keyPhysicalMechanisms
                 .map((m) => formatSourceLineForAudit(m))
                 .filter(Boolean)
                 .join(' ; ')}`
-            : '',
+            : null,
           params.episodeBrief.commonMisconceptions &&
           params.episodeBrief.commonMisconceptions.length > 0
             ? `- **Common Misconceptions to Avoid/Correct**: ${params.episodeBrief.commonMisconceptions
                 .map((m) => formatSourceLineForAudit(m))
                 .filter(Boolean)
                 .join(' ; ')}`
-            : '',
+            : null,
         ]
-          .filter(Boolean)
+          .filter((line): line is string => line !== null)
           .join('\n')
-      : '',
+      : null,
     factClaimLines.length > 0
       ? `## Structured Claim–Evidence Ledger (Check Caveats & Unresolved Refs)\n${factClaimLines.join('\n')}`
-      : '',
+      : null,
     params.keyFacts && params.keyFacts.length > 0
       ? `## Reference Facts (From Project Research Session)\n${params.keyFacts
           .map((f) => `- ${formatSourceLineForAudit(f)}`)
           .filter((l) => l !== '- ')
           .join('\n')}`
-      : '',
+      : null,
     combinedRefUrls.length > 0
       ? `## Reference URLs (Unverified AI/Local References — Do NOT Treat as Independently Confirmed)\n${combinedRefUrls.map((u) => `- ${u}`).join('\n')}`
-      : '',
+      : null,
     ...scriptSections,
     '',
     '## Required Response JSON Contract (Return ONLY This File — No Extra Chat Text)',
@@ -1606,7 +1666,7 @@ export function buildScriptAuditRequestPackage(params: {
     JSON.stringify(responseTemplate, null, 2),
     '```',
   ]
-    .filter((line) => line !== '')
+    .filter((line): line is string => line !== null)
     .join('\n');
 
   return {

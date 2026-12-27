@@ -52,6 +52,7 @@ import {
   type CreatorSeedReference,
 } from '@/lib/scout/external-research-package';
 import {
+  buildIsolatedTargetBaseSession,
   derivePipelineStepperState,
   fingerprintMatches,
   verifyFollowupRerunAuthorization,
@@ -1119,30 +1120,6 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           useResearch.getState().setProjectResearchSession(targetProjectId, next);
         }
       };
-      const buildTargetSession = (
-        patch: Partial<ExternalResearchSession>,
-        options?: { resetOnFingerprintChange?: boolean },
-      ): ExternalResearchSession => {
-        if (targetProjectId === projectId) {
-          return ensureBaseSession(patch, options);
-        }
-        const base = targetSession ?? ensureBaseSession({}, options);
-        return {
-          ...base,
-          ...patch,
-          completedAt: new Date().toISOString(),
-        };
-      };
-      const flashTargetNotice = (msg: string) => {
-        patchRuntimeFor(targetProjectId, { errorMsg: '', noticeMsg: msg });
-        if (isTargetCurrent()) onClearNotice?.();
-      };
-
-      const trimmed = rawText.trim();
-      if (!trimmed) {
-        setTargetError('متن پاسخ AI خالی است.');
-        return;
-      }
       const targetProjectRecord =
         targetProjectId === projectId
           ? undefined
@@ -1150,7 +1127,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       const targetTopic =
         targetProjectId === projectId
           ? topic
-          : (targetProjectRecord?.name?.trim() ?? targetSession?.topic ?? topic);
+          : targetProjectRecord?.name?.trim() || targetSession?.topic || '';
       const targetBrief =
         targetProjectId === projectId ? brief : (targetProjectRecord?.description?.trim() ?? '');
       const targetPrefsForFp =
@@ -1166,6 +1143,48 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
               brief: targetBrief,
               prefs: targetPrefsForFp,
             });
+      const rawTargetPillar = targetPrefsForFp?.pillar;
+      const targetPillar: ResolvedChannelPillarId =
+        rawTargetPillar === 'defies_expectations' ||
+        rawTargetPillar === 'worlds_beyond_earth' ||
+        rawTargetPillar === 'cosmic_mysteries'
+          ? rawTargetPillar
+          : (targetSession?.resolvedPillar ?? 'defies_expectations');
+      const rawTargetNarrative = targetPrefsForFp?.narrativeMode;
+      const targetNarrative: ResolvedNarrativeModeId =
+        rawTargetNarrative === 'investigation' || rawTargetNarrative === 'mechanism_scale'
+          ? rawTargetNarrative
+          : (targetSession?.resolvedNarrativeMode ?? 'investigation');
+      const targetCosyCodes: CosyVoiceInstructionCode[] = targetSession?.selectedCosyCodes ?? [];
+      const buildTargetSession = (
+        patch: Partial<ExternalResearchSession>,
+        options?: { resetOnFingerprintChange?: boolean },
+      ): ExternalResearchSession => {
+        if (targetProjectId === projectId) {
+          return ensureBaseSession(patch, options);
+        }
+        return buildIsolatedTargetBaseSession({
+          existingSession: targetSession,
+          targetTopic,
+          targetFingerprint,
+          resolvedPillar: targetPillar,
+          resolvedNarrativeMode: targetNarrative,
+          selectedCosyCodes: targetCosyCodes,
+          defaultPlan: buildDefaultPlan(targetTopic, targetPrefsForFp ?? {}, isAndroid),
+          patch,
+          resetOnFingerprintChange: options?.resetOnFingerprintChange,
+        });
+      };
+      const flashTargetNotice = (msg: string) => {
+        patchRuntimeFor(targetProjectId, { errorMsg: '', noticeMsg: msg });
+        if (isTargetCurrent()) onClearNotice?.();
+      };
+
+      const trimmed = rawText.trim();
+      if (!trimmed) {
+        setTargetError('متن پاسخ AI خالی است.');
+        return;
+      }
       if (stage === 'discovery') {
         const targetPrefs = targetPrefsForFp;
         const gateCheck = verifyStage1SettingsGate({ topic: targetTopic, prefs: targetPrefs });

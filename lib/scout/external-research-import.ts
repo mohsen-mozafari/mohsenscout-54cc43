@@ -1670,7 +1670,7 @@ export function validateAndImportCurationResponse(params: {
   }
   for (const c of params.snapshot.channelAnalyzer.channels) {
     knownEvidenceIds.add(c.channelId);
-    for (const o of c.topOutliers) {
+    for (const o of c.topOutliers ?? []) {
       knownEvidenceIds.add(o.videoId);
       if (isSafeHttpUrl(o.url)) knownEvidenceIds.add(canonicalizeWebUrl(o.url));
     }
@@ -1865,8 +1865,8 @@ export function validateAndImportCurationResponse(params: {
         subscribers: ch.subscriberCount,
         medianViews: ch.medianViews,
         uploadsPerMonth: ch.uploadsPerMonth,
-        topOutliers: ch.topOutliers.slice(0, 5).map((o) => o.title),
-        winningTitleWords: ch.winningTitleWords.slice(0, 8),
+        topOutliers: (ch.topOutliers ?? []).slice(0, 5).map((o) => o.title),
+        winningTitleWords: (ch.winningTitleWords ?? []).slice(0, 8),
         reason: sel.reason,
       });
     }
@@ -2195,10 +2195,23 @@ export function validateAndImportFollowupResponse(params: {
     (parsed.data.queryFanOut?.opportunityRadar?.length ?? 0) > 0 ||
     (parsed.data.queryFanOut?.pythonScout?.length ?? 0) > 0;
   const hasGapProgress = (parsed.data.gapProgress?.length ?? 0) > 0;
+  const hasNonEmptyEpisodeBrief = Boolean(
+    parsed.data.episodeBrief &&
+    (parsed.data.episodeBrief.unfairAdvantageAngle?.trim() ||
+      parsed.data.episodeBrief.executiveSummary?.trim() ||
+      parsed.data.episodeBrief.persianSummaryFa?.trim() ||
+      (parsed.data.episodeBrief.keyPhysicalMechanisms?.length ?? 0) > 0 ||
+      (parsed.data.episodeBrief.commonMisconceptions?.length ?? 0) > 0 ||
+      (parsed.data.episodeBrief.openQuestions?.length ?? 0) > 0 ||
+      (parsed.data.episodeBrief.recommendedTitles?.length ?? 0) > 0 ||
+      (parsed.data.episodeBrief.recommendedHooks?.length ?? 0) > 0 ||
+      (parsed.data.episodeBrief.seoPrimaryKeywords?.length ?? 0) > 0 ||
+      (parsed.data.episodeBrief.disambiguatedSearchQueries?.length ?? 0) > 0),
+  );
   const hasStructuredPatch = Boolean(
     (parsed.data.factClaims?.length ?? 0) > 0 ||
     (parsed.data.rejectedRecords?.length ?? 0) > 0 ||
-    parsed.data.episodeBrief,
+    hasNonEmptyEpisodeBrief,
   );
 
   if (
@@ -2244,7 +2257,7 @@ export function validateAndImportFollowupResponse(params: {
     for (const c of params.snapshot.channelAnalyzer.channels) {
       chIds.add(c.channelId);
       knownEvidenceIds.add(c.channelId);
-      for (const o of c.topOutliers) {
+      for (const o of c.topOutliers ?? []) {
         knownEvidenceIds.add(o.videoId);
         if (isSafeHttpUrl(o.url)) knownEvidenceIds.add(canonicalizeWebUrl(o.url));
       }
@@ -2431,18 +2444,29 @@ export function validateAndImportScriptAuditResponse(params: {
       consistencyErrors.push(
         `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با امتیاز ایمنی پالیسی پایین (${effectivePolicyScore}) و وجود خطای بحرانی هم‌خوانی ندارد.`,
       );
-    } else if (hasExplicitPolicySafetyScore && parsed.data.overallScore >= 85) {
+    } else if (hasExplicitPolicySafetyScore) {
       consistencyErrors.push(
         `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با policySafetyScore پایین (${parsed.data.policySafetyScore}) هم‌خوانی ندارد.`,
       );
     } else {
-      const policyFieldName = hasExplicitPolicySafetyScore
-        ? 'policySafetyScore'
-        : 'policyRiskScore';
       warnings.push(
-        `هشدار مقیاس امتیاز پالیسی: امتیاز کل ${parsed.data.overallScore} است ولی ${policyFieldName}=${effectivePolicyScore} گزارش شده (اگر AI به اشتباه مقیاس «ریسک کمتر = عدد کمتر» را نوشته، ایمنی پالیسی بالاست؛ طبق قرارداد ۱۰۰ یعنی کاملاً ایمن).`,
+        `هشدار مقیاس امتیاز پالیسی: امتیاز کل ${parsed.data.overallScore} است ولی policyRiskScore=${effectivePolicyScore} گزارش شده (اگر AI به اشتباه مقیاس «ریسک کمتر = عدد کمتر» را نوشته، ایمنی پالیسی بالاست؛ طبق قرارداد ۱۰۰ یعنی کاملاً ایمن).`,
       );
     }
+  }
+  if (
+    typeof parsed.data.humanAuthenticityScore === 'number' &&
+    parsed.data.overallScore >= 85 &&
+    parsed.data.humanAuthenticityScore < 40
+  ) {
+    consistencyErrors.push(
+      `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با humanAuthenticityScore پایین (${parsed.data.humanAuthenticityScore}) هم‌خوانی ندارد.`,
+    );
+  }
+  if (criticalIssuesCount >= 2 && parsed.data.overallScore >= 90) {
+    consistencyErrors.push(
+      `تناقض ممیزی: با وجود ${criticalIssuesCount} خطای بحرانی، امتیاز کل ${parsed.data.overallScore} نمی‌تواند ۹۰ یا بالاتر باشد.`,
+    );
   }
   if (criticalIssuesCount > 0 && !(parsed.data.fixPromptEn ?? '').trim()) {
     consistencyErrors.push(
@@ -2549,7 +2573,11 @@ export function validateAndImportScriptAuditResponse(params: {
     }
     if (parsed.data.overallScore >= 85) {
       const lowDims = numericDimEntries.filter(([, val]) => val < 40);
-      if (lowDims.length > 0) {
+      if (numericDimEntries.length >= 3 && lowDims.length >= 3) {
+        consistencyErrors.push(
+          `تناقض ممیزی ۱۲بُعدی: امتیاز کل ${parsed.data.overallScore} بالاست اما ${lowDims.length} بُعد زیر ۴۰ هستند (${lowDims.map(([k, v]) => `${k}=${Math.round(v)}`).join(', ')}).`,
+        );
+      } else if (lowDims.length > 0) {
         warnings.push(
           `عدم توازن ۱۲بُعدی: امتیاز کل ${parsed.data.overallScore} بالاست اما ابعاد زیر زیر ۴۰ هستند: ${lowDims.map(([k, v]) => `${k}=${Math.round(v)}`).join(', ')}`,
         );

@@ -2,6 +2,7 @@ import {
   BOW_TIE_CLOSER_RE,
   CONTRACTION_RE,
   COSYVOICE_INSTRUCTIONS,
+  COSYVOICE_META,
   EPISTEMIC_OVERCLAIM_RE,
   FALSE_AGENCY_PATTERNS,
   FILLER_DISFLUENCY_RE,
@@ -148,6 +149,43 @@ const MARKDOWN_SECTION_STOP_RE =
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+const SERIOUS_TONE_RE =
+  /\b(?:died?|death|dead|kill(?:ed|s|ing)?|didn['’]t\s+survive|never\s+survived|fatal(?:ly|ities)?|tragic|tragedy|disaster|casualt(?:y|ies)|funeral|crash(?:ed)?|extinct(?:ion)?|suffer(?:ed|ing)?|suffocat(?:e|ed|ing)|radiation\s+sickness|catastrophic\s+loss|catastrophe|lost\s+their\s+lives|loss\s+of\s+life|lose\s+their\s+lives|crew\s+lost|perish(?:ed|ing|es)?|victims?|memorial|mourning|challenger|columbia|apollo\s+1|nuclear|explosion|blast|tsunami|earthquake|war|famine|pandemic|plague|suicide|massacre|genocide)\b/i;
+
+const DEAD_INANIMATE_SANITIZER_RE =
+  /\bdead\s+(?:system|planet|moon|star|world|zone|core|silence|giveaway|end|weight|battery|signal|space|rock|ice|galaxy|nebula|atmosphere|orbit|surface|ocean|magnetic\s+field|interior|volcano|crater)\b/gi;
+
+function findSeriousLaughterSnippets(
+  text: string,
+  extraContext = '',
+  snippetMaxChars = 95,
+): string[] {
+  const laughterRe = /\[laughter\]|<laughter>/gi;
+  const snippets: string[] = [];
+  const topicHasSeriousTone = Boolean(
+    extraContext.trim() &&
+    SERIOUS_TONE_RE.test(extraContext.replace(DEAD_INANIMATE_SANITIZER_RE, 'inactive feature')),
+  );
+  let match: RegExpExecArray | null;
+  while ((match = laughterRe.exec(text)) !== null) {
+    const prevBreak = text.lastIndexOf('\n\n', match.index);
+    const nextBreak = text.indexOf('\n\n', match.index);
+    const paraStart = prevBreak >= 0 ? prevBreak + 2 : Math.max(0, match.index - 350);
+    const paraEnd = nextBreak >= 0 ? nextBreak : Math.min(text.length, match.index + 350);
+    const start = Math.min(paraStart, Math.max(0, match.index - 180));
+    const end = Math.max(paraEnd, Math.min(text.length, match.index + 180));
+    const windowText = text.slice(start, end);
+    const sanitizedWindow = windowText.replace(DEAD_INANIMATE_SANITIZER_RE, 'inactive feature');
+    if (topicHasSeriousTone || SERIOUS_TONE_RE.test(sanitizedWindow)) {
+      const compact = windowText.replace(/\s+/g, ' ').trim();
+      const quoted =
+        compact.length > snippetMaxChars ? `${compact.slice(0, snippetMaxChars - 1)}…` : compact;
+      snippets.push(`"${quoted}"`);
+    }
+  }
+  return snippets;
 }
 
 export function extractCosyVoiceTimedScriptFromAiOutput(
@@ -742,7 +780,7 @@ export function auditEnglishScriptForHumanAndTts(
     ) ?? [];
   const attachedScienceUnits =
     spokenText.match(
-      /\b\d+(?:\.\d+)?\s*(?:Gyr|Myr|kyr|Mpc|kpc|pc|AU|ppm|ppb|TeV|GeV|MeV|keV|eV|nm|μm|µm)\b/g,
+      /\b\d+(?:\.\d+)?\s*(?:Gyr|Myr|kyr|gyr|myr|kyr|Mpc|kpc|pc|AU|MHz|GHz|kHz|Hz|mas|μas|µas|dex|arcsec|arcmin|deg|km|ppm|ppb|TeV|GeV|MeV|keV|eV|nm|μm|µm|M☉|L☉|R☉|R⊕|M⊕)\b|\b\d+(?:\.\d+)?\s*(?:M☉|L☉|R☉|R⊕|M⊕)/g,
     ) ?? [];
   const unicodeSuperscripts =
     spokenText.match(/(?:[A-Za-z0-9)][²³¹⁰⁴⁵⁶⁷⁸⁹⁻⁺]+|[²³¹⁰⁴⁵⁶⁷⁸⁹⁻⁺]{2,})/g) ?? [];
@@ -750,8 +788,9 @@ export function auditEnglishScriptForHumanAndTts(
   const pctSymbols = spokenText.match(/\b\d+(?:\.\d+)?%/g) ?? [];
   const vsAbbr = spokenText.match(/\b(?:vs|e\.g|i\.e)\./gi) ?? [];
   const tempShorthand =
-    spokenText.match(/(?:^|[\s(])-?\d+(?:\.\d+)?\s*(?:°\s*[CFK]|[CFK])(?=$|[\s.,;:!?)]+)/g) ?? [];
-  const lyShorthand = spokenText.match(/\b\d+(?:\.\d+)?\s*ly\b/g) ?? [];
+    spokenText.match(/(?:^|[\s(])-?\d[\d,]*(?:\.\d+)?\s*(?:°\s*[CFK]|[CFK])(?=$|[\s.,;:!?)]+)/g) ??
+    [];
+  const lyShorthand = spokenText.match(/\b\d+(?:\.\d+)?\s*ly\b/gi) ?? [];
   const multiplierShorthand = spokenText.match(/\b\d+(?:\.\d+)?x\b/gi) ?? [];
 
   if (parenAsides.length > 0) symbolExamples.push(...parenAsides.slice(0, 2));
@@ -1153,9 +1192,12 @@ export function auditEnglishScriptForHumanAndTts(
     });
   }
 
-  // 17. CosyVoice 3 inline tag overuse check ([breath], <strong>)
-  const breathTags = (scriptToAudit.match(/\[(?:breath|quick_breath|sigh|laughter)\]/gi) ?? [])
-    .length;
+  // 17. CosyVoice 3 inline tag overuse check ([breath], [laughter], unverified tokenizer tags, <strong>)
+  const breathTags = (
+    scriptToAudit.match(
+      /\[(?:breath|quick_breath|sigh|laughter|cough|hissing|vocalized-noise|lipsmack|clucking|noise)\]|<laughter>/gi,
+    ) ?? []
+  ).length;
   const strongTags = (scriptToAudit.match(/<strong>[\s\S]*?<\/strong>/gi) ?? []).length;
   const maxAllowedBreath = Math.max(
     rules.maxBreathTagsPer300Words,
@@ -1218,28 +1260,10 @@ export function auditEnglishScriptForHumanAndTts(
   }
 
   // 17c. [laughter] / <laughter> inside tragic or serious passages
-  const laughterRe = /\[laughter\]|<laughter>/gi;
-  let laughterMatch: RegExpExecArray | null;
-  const seriousLaughterSnippets: string[] = [];
-  const SERIOUS_TONE_RE =
-    /\b(?:died?|death|dead|kill(?:ed|s|ing)?|didn['’]t\s+survive|never\s+survived|fatal(?:ly)?|tragic|tragedy|disaster|casualt(?:y|ies)|funeral|crash(?:ed)?|extinct(?:ion)?|suffer(?:ed|ing)?|suffocat(?:e|ed|ing)|radiation\s+sickness|catastrophic\s+loss|lost\s+their\s+lives|loss\s+of\s+life|lose\s+their\s+lives|crew\s+lost|perish(?:ed|ing|es)?|victims?|memorial|mourning|challenger|columbia|apollo\s+1)\b/i;
-  while ((laughterMatch = laughterRe.exec(scriptToAudit)) !== null) {
-    const prevBreak = scriptToAudit.lastIndexOf('\n\n', laughterMatch.index);
-    const nextBreak = scriptToAudit.indexOf('\n\n', laughterMatch.index);
-    const paraStart = prevBreak >= 0 ? prevBreak + 2 : Math.max(0, laughterMatch.index - 350);
-    const paraEnd =
-      nextBreak >= 0 ? nextBreak : Math.min(scriptToAudit.length, laughterMatch.index + 350);
-    const start = Math.min(paraStart, Math.max(0, laughterMatch.index - 180));
-    const end = Math.max(paraEnd, Math.min(scriptToAudit.length, laughterMatch.index + 180));
-    const windowText = scriptToAudit.slice(start, end);
-    const sanitizedWindow = windowText.replace(
-      /\bdead\s+(?:system|planet|moon|star|world|zone|core|silence|giveaway|end|weight|battery|signal|space|rock|ice|galaxy|nebula|atmosphere|orbit|surface|ocean|magnetic\s+field|interior|volcano|crater)\b/gi,
-      'inactive feature',
-    );
-    if (SERIOUS_TONE_RE.test(sanitizedWindow)) {
-      seriousLaughterSnippets.push(`"${truncateQuote(windowText, 95)}"`);
-    }
-  }
+  const seriousLaughterSnippets = findSeriousLaughterSnippets(
+    scriptToAudit,
+    options.lockedTitle ?? '',
+  );
   if (seriousLaughterSnippets.length > 0) {
     humanScore -= Math.min(18, seriousLaughterSnippets.length * 10);
     ttsScore -= Math.min(14, seriousLaughterSnippets.length * 8);
@@ -1492,7 +1516,7 @@ export function auditEnglishScriptForHumanAndTts(
   const oovAcronyms = Array.from(
     new Set(
       spokenText.match(
-        /\b(?:JWST|TRAPPIST-?1|K2-18b|Sgr\s*A\*?|CMB|EHT|LIGO|ESO|ALMA|VLT|CHIME|GRB)\b/g,
+        /\b(?:JWST|NASA|ESA|JPL|STScI|HST|TESS|SETI|FRB|RFI|SDSS|BAO|NGC|PSR|SNR|TRAPPIST-?1|K2-18b|Sgr\s*A\*?|M87\*?|Gaia\s+DR[1-4]|HD\s+\d+|HIP\s+\d+|TOI[- ]\d+|GJ\s+\d+|PSR\s+[JB]\d+[+-]\d+|CMB|EHT|LIGO|ESO|ALMA|VLT|CHIME|GRB)\b|ΛCDM/g,
       ) ?? [],
     ),
   );
@@ -1667,13 +1691,18 @@ export function auditEnglishScriptForHumanAndTts(
           '  1. `clean_tts_script.txt` — 100% pure polished spoken English prose ONLY (zero timestamps, zero `[COSYVOICE X]` codes, zero `[PAUSE]` tags, zero markdown, zero URLs, zero delimiter headers inside the file).',
           ...(includeCosyVoiceFile
             ? [
-                '  2. `cosyvoice_production_script.txt` — FULLY SYNCHRONIZED updated CosyVoice 3 WebUI production script from `00:00` to end:',
-                '     - Update timestamps if any edited section changed length.',
-                `     - ${activeCosyCodesLine}`,
-                '     - Format EVERY section as:',
-                '       `[MM:SS–MM:SS] | Section: <name> | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`',
-                '       `Instruction: <ONE FULL verbatim ready-to-copy Instruction copied from our earlier Voice Synthesis Profile — NEVER write only the code letter or "same as before">`',
-                '       `Text to synthesize: <exact verbatim UPDATED spoken lines matching clean_tts_script.txt line-for-line>`',
+                '  2. `cosyvoice_production_script.txt` — FULLY SYNCHRONIZED updated CosyVoice 3 WebUI production script preserving ALL 3 sections:',
+                '     - **TOP:** Winning Title + A/B Titles, Thumbnail Visual + Text, and Opening Hook (`0–5s`).',
+                '     - **BODY:** Update timestamps if any edited section changed length (strictly from cumulative spoken words ÷ ~152 WPM across `00:00` to end):',
+                `       - ${activeCosyCodesLine}`,
+                '       - Format EVERY section as:',
+                '         `[MM:SS–MM:SS] | Section: <name> | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`',
+                '         `Instruction: <ONE FULL verbatim ready-to-copy Instruction copied from our earlier Voice Synthesis Profile — NEVER write only the code letter or "same as before">`',
+                '         `Text to synthesize: <exact verbatim UPDATED spoken lines matching clean_tts_script.txt line-for-line>`',
+                options.mode === 'short'
+                  ? '     - **BOTTOM:** Preserve description, source, 3–5 hashtags, `AI Disclosure: YES/NO (live-verified)`, and ESA/ESA-Webb commercial/attribution notes.'
+                  : '     - **BOTTOM:** Preserve synced Description (200–250w), `00:00` Chapters matching BODY section starts, Sources, `Tags:` (3–5 items, <=500 chars), `Hashtags:` (3–5 items, <=60 total including description), and Compact Production Card.',
+                `     - **Inline Token Guard:** Pre-verified safe tokens ONLY: sparse \`[breath]\`, earned \`[laughter]\` (NEVER in serious/tragic passages), balanced \`<strong>2–5 words</strong>\`. Do NOT inject unverified tokenizer tags (${COSYVOICE_META.testRequiredTokenizerTags.join(', ')}) unless locally tested in GGUF/C++ first.`,
               ]
             : []),
           `- ONLY if your environment truly cannot create downloadable \`.txt\` files, output ${includeCosyVoiceFile ? 'each block ONCE' : 'the script ONCE'} wrapped in \`${OUTPUT_DELIMITERS.cleanScriptStart}\` ... \`${OUTPUT_DELIMITERS.cleanScriptEnd}\`${includeCosyVoiceFile ? ` and \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` ... \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\`` : ''} (NEVER output both downloadable files AND inline script text!).`,
@@ -1709,6 +1738,8 @@ export function auditEnglishScriptForHumanAndTts(
 export interface TwoFileConsistencyOptions {
   /** Relax full-verbatim CosyVoice A-Q length check when testing short synthetic scripts */
   allowBriefInstructions?: boolean;
+  /** Optional episode topic/title context for tragic/serious tone checks */
+  topic?: string;
 }
 
 export interface TwoFileConsistencyIssue {
@@ -1718,8 +1749,10 @@ export interface TwoFileConsistencyIssue {
     | 'short-or-code-only-instruction'
     | 'pause-tag-present'
     | 'unbalanced-strong-tag'
+    | 'laughter-in-serious-context'
     | 'missing-top-or-bottom-layout'
     | 'seo-tags-cap-exceeded'
+    | 'seo-tags-char-limit-exceeded'
     | 'seo-hashtags-cap-exceeded'
     | 'clean-metadata-leak'
     | 'forbidden-cosy-inline-tag'
@@ -2559,6 +2592,21 @@ export function validateTwoFileNarrationConsistency(
     });
   }
 
+  const seriousLaughterInFiles = [
+    ...findSeriousLaughterSnippets(cosyCombinedSpoken, options.topic ?? ''),
+    ...findSeriousLaughterSnippets(unwrappedClean, options.topic ?? ''),
+  ];
+  if (seriousLaughterInFiles.length > 0) {
+    issues.push({
+      id: 'laughter-in-serious-context',
+      severity: 'critical',
+      titleFa: `استفاده نامناسب از [laughter] در متن جدی/تراژیک (${seriousLaughterInFiles.length} مورد)`,
+      detailFa:
+        'طبق قاعده هویت کانال V2.1، به‌کاربردن تگ خنده (`[laughter]` / `<laughter>`) در موضوعات یا جمله‌های تراژیک و حساس مجاز نیست.',
+      examples: Array.from(new Set(seriousLaughterInFiles)).slice(0, 3),
+    });
+  }
+
   const hasTopTitle =
     /^(?:[-*•]\s*)?(?:\*\*)?(?:Winning\s+Title|Title)(?:\s*\([^)]*\))?\s*:?(?:\*\*)?\s*[:-]?\s*\S/im.test(
       unwrappedCosy,
@@ -2593,12 +2641,13 @@ export function validateTwoFileNarrationConsistency(
     });
   }
 
-  // Enforce YouTube Tags (<= 5) and Hashtags (<= 5; >60 invalidates all hashtags) caps in BOTTOM SEO
+  // Enforce YouTube Tags (<= 5 & <= 500 chars) and Hashtags (<= 5; >60 across Description + Hashtags invalidates all hashtags)
   const tagsLineMatch = unwrappedCosy.match(
     /^\s*(?:[-*•]\s*)?(?:\*\*)?Tags?(?:\s*\([^)]*\))?(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+)$/im,
   );
   if (tagsLineMatch?.[1]) {
-    const tagItems = tagsLineMatch[1]
+    const rawTagsStr = tagsLineMatch[1].trim();
+    const tagItems = rawTagsStr
       .split(/(?<!\d),(?!\d)|[;|]/)
       .map((item) => item.trim())
       .filter(Boolean);
@@ -2612,39 +2661,59 @@ export function validateTwoFileNarrationConsistency(
         examples: [`Tags=${tagItems.length}`, tagItems.slice(0, 6).join(', ')],
       });
     }
+    if (rawTagsStr.length > 500) {
+      issues.push({
+        id: 'seo-tags-char-limit-exceeded',
+        severity: 'warning',
+        titleFa: `طول کل فیلد Tags از سقف ۵۰۰ کاراکتر یوتیوب بیشتر است (${rawTagsStr.length} کاراکتر)`,
+        detailFa:
+          'محدودیت رسمی فیلد Video Tags در یوتیوب حداکثر ۵۰۰ کاراکتر در مجموع است؛ تگ‌ها را کوتاه و متمرکز کنید (پیش از آپلود سیاست زنده یوتیوب را چک کنید).',
+        examples: [`Tags chars=${rawTagsStr.length} (max 500)`],
+      });
+    }
   }
 
+  const descBlockMatch = unwrappedCosy.match(
+    /(?:^|\n)\s*(?:[-*•]\s*)?(?:\*\*)?(?:YouTube\s+|SEO\s+)?Description(?:\s*\([^)]*\))?(?:\*\*)?\s*:\s*([\s\S]*?)(?=\n\s*(?:[-*•]\s*)?(?:\*\*)?(?:Chapters?|Tags?|Hashtags?|Pinned\s+Comment|Sources?|References?|Compact\s+Production|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log|===|---)\s*(?::|\n)|$)/im,
+  );
+  const descInlineHashtags = descBlockMatch?.[1]?.match(/#[^\s,;#]+/g) ?? [];
   const hashtagsLineMatch = unwrappedCosy.match(
     /^\s*(?:[-*•]\s*)?(?:\*\*)?Hashtags?(?:\s*\([^)]*\))?(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+)$/im,
   );
-  if (hashtagsLineMatch?.[1]) {
-    const rawHashtagLine = hashtagsLineMatch[1].trim();
-    const hashMatches = rawHashtagLine.match(/#[^\s,;#]+/g);
-    const hashtagItems = hashMatches
-      ? hashMatches
+  const rawHashtagLine = hashtagsLineMatch?.[1]?.trim() ?? '';
+  const lineHashMatches = rawHashtagLine ? rawHashtagLine.match(/#[^\s,;#]+/g) : null;
+  const hashtagLineItems = rawHashtagLine
+    ? lineHashMatches
+      ? lineHashMatches
       : rawHashtagLine
           .split(/[\s,;|]+/)
           .map((item) => item.trim())
-          .filter(Boolean);
-    if (hashtagItems.length > 60) {
-      issues.push({
-        id: 'seo-hashtags-cap-exceeded',
-        severity: 'critical',
-        titleFa: `تعداد هشتگ‌ها از ۶۰ مورد عبور کرده و همه را باطل می‌کند (${hashtagItems.length})`,
-        detailFa:
-          'یوتیوب در صورت وجود بیش از ۶۰ هشتگ، تمام هشتگ‌های ویدیو را نادیده می‌گیرد. سقف مجاز کانال ۳ تا ۵ هشتگ است (پیش از آپلود سیاست زنده یوتیوب را بررسی کنید).',
-        examples: [`Hashtags=${hashtagItems.length}`],
-      });
-    } else if (hashtagItems.length > 5) {
-      issues.push({
-        id: 'seo-hashtags-cap-exceeded',
-        severity: 'warning',
-        titleFa: `تعداد هشتگ‌های SEO بیش از سقف ۵ مورد است (${hashtagItems.length} هشتگ)`,
-        detailFa:
-          'فقط ۳ هشتگ اول بالای عنوان نمایش داده می‌شوند و سقف استاندارد کانال ۳ تا ۵ هشتگ است (پیش از آپلود سیاست زنده یوتیوب را بررسی کنید).',
-        examples: [`Hashtags=${hashtagItems.length}`, hashtagItems.slice(0, 6).join(' ')],
-      });
-    }
+          .filter(Boolean)
+    : [];
+  const totalHashtagCount = hashtagLineItems.length + descInlineHashtags.length;
+  if (totalHashtagCount > 60) {
+    issues.push({
+      id: 'seo-hashtags-cap-exceeded',
+      severity: 'critical',
+      titleFa: `مجموع هشتگ‌ها در Description و Hashtags از ۶۰ مورد عبور کرده و همه را باطل می‌کند (${totalHashtagCount})`,
+      detailFa:
+        'یوتیوب در صورت وجود بیش از ۶۰ هشتگ در ویدیو (به‌ویژه داخل Description)، تمام هشتگ‌ها را نادیده می‌گیرد. سقف مجاز کانال ۳ تا ۵ هشتگ است (پیش از آپلود سیاست زنده یوتیوب را بررسی کنید).',
+      examples: [
+        `Total hashtags=${totalHashtagCount} (Hashtags line=${hashtagLineItems.length}, Description=${descInlineHashtags.length})`,
+      ],
+    });
+  } else if (hashtagLineItems.length > 5 || totalHashtagCount > 5) {
+    issues.push({
+      id: 'seo-hashtags-cap-exceeded',
+      severity: 'warning',
+      titleFa: `تعداد هشتگ‌های SEO بیش از سقف ۵ مورد است (${totalHashtagCount} هشتگ)`,
+      detailFa:
+        'فقط ۳ هشتگ اول بالای عنوان نمایش داده می‌شوند و سقف استاندارد کانال ۳ تا ۵ هشتگ است (پیش از آپلود سیاست زنده یوتیوب را بررسی کنید).',
+      examples: [
+        `Hashtags=${totalHashtagCount}`,
+        [...hashtagLineItems, ...descInlineHashtags].slice(0, 6).join(' '),
+      ],
+    });
   }
 
   // Enforce CosyVoice 3 Speaker (Mohsen), Speed (1.00x), monotonic timestamps, and realistic WPM math (~152 WPM)
@@ -2698,11 +2767,11 @@ export function validateTwoFileNarrationConsistency(
           .filter(Boolean).length;
         totalTimedWords += words;
         const wpm = (words / durationSec) * 60;
-        if (words >= 15 && wpm > 225) {
+        if ((words >= 6 && wpm > 260) || (words >= 10 && wpm > 225)) {
           wpmIssuesCritical.push(
             `${sec.sectionLabel}: ${words} کلمه در ${durationSec}s (${Math.round(wpm)} WPM — غیرممکن نسبت به ~152 WPM)`,
           );
-        } else if (words >= 15 && wpm > 185) {
+        } else if (words >= 12 && wpm > 185) {
           wpmIssuesWarning.push(
             `${sec.sectionLabel}: ${words} کلمه در ${durationSec}s (${Math.round(wpm)} WPM — سریع‌تر از ~152 WPM)`,
           );
