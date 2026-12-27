@@ -247,7 +247,7 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
       tsLooksLikeHeader ||
       /^Instruction\s*:/i.test(trimmed) ||
       ((prevLineBlank || !inTextBlock) && /^(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed));
-    if (isHardHeader || isCosyStopFooterLine(trimmed, prevLineBlank)) {
+    if (isHardHeader || isCosyStopFooterLine(trimmed, prevLineBlank, inTextBlock)) {
       flushPara();
       inTextBlock = false;
       prevLineBlank = false;
@@ -1723,6 +1723,8 @@ export interface TwoFileConsistencyIssue {
     | 'seo-hashtags-cap-exceeded'
     | 'clean-metadata-leak'
     | 'forbidden-cosy-inline-tag'
+    | 'unverified-cosy-inline-tag'
+    | 'unknown-cosy-bracket-tag'
     | 'sentence-count-mismatch'
     | 'missing-in-clean'
     | 'extra-in-clean'
@@ -1730,10 +1732,14 @@ export interface TwoFileConsistencyIssue {
     | 'exact-text-mismatch'
     | 'cosy-speaker-mismatch'
     | 'cosy-speed-mismatch'
+    | 'cosy-missing-header-meta'
     | 'cosy-timestamp-order-invalid'
+    | 'cosy-timestamp-gap-warning'
     | 'cosy-wpm-drift-critical'
     | 'cosy-wpm-drift-warning'
-    | 'chapter-body-mismatch';
+    | 'cosy-total-duration-drift'
+    | 'chapter-body-mismatch'
+    | 'youtube-chapter-rules-invalid';
   severity: AuditSeverity;
   titleFa: string;
   detailFa: string;
@@ -1808,6 +1814,11 @@ const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> =
     regex:
       /\[(?:quick_breath|sigh|cough|hissing|vocalized-noise|lipsmack|clucking|noise)\]|<\/?laughter>/gi,
   },
+  {
+    label: 'Unknown uppercase bracket tag',
+    regex:
+      /\[(?!(?:COSYVOICE\s+[A-Z0-9]+|PAUSE)\b)(?![A-Z]+\s+\d{4}\])[A-Z][A-Z0-9_]*(?:[_:\s-][A-Z0-9_ -]+|:[^\]]+)\]/g,
+  },
   { label: 'Markdown heading', regex: /^#{1,6}\s+.+$/gm },
   { label: 'Markdown bold', regex: /\*\*[\s\S]+?\*\*|\*\*/g },
   { label: 'Markdown italic', regex: /(^|[^*])\*[^*\n]+\*(?!\*)/g },
@@ -1843,6 +1854,10 @@ function parseHeaderSpeakerSpeed(line: string): { speaker?: string; speed?: stri
 
 const COSY_FORBIDDEN_INLINE_TAG_RE =
   /\[(?:B-ROLL|SFX|ON-SCREEN\s*TEXT|EVIDENCE\s*OVERLAY|MUSIC\s*SHIFT|PATTERN\s*INTERRUPT|OBSERVED\s*IMAGE|MEASURED\s*DATA|MODEL\s*\/?\s*SIMULATION|ARTIST'?S?\s*CONCEPT|RECONSTRUCTION|CUT|VISUAL|CHAPTER|SCENE|NOTE)(?:[:\s][^\]]*)?\]/gi;
+const COSY_UNVERIFIED_TOKENIZER_TAG_RE =
+  /\[(?:quick_breath|sigh|cough|hissing|vocalized-noise|lipsmack|clucking|noise)\]|<\/?laughter>/gi;
+const UNKNOWN_UPPERCASE_BRACKET_TAG_RE =
+  /\[(?!(?:COSYVOICE\s+[A-Z0-9]+|PAUSE)\b)(?![A-Z]+\s+\d{4}\])[A-Z][A-Z0-9_]*(?:[_:\s-][A-Z0-9_ -]+|:[^\]]+)\]/g;
 
 function unwrapDelimiterIfPresent(raw: string, startDelim: string, endDelim: string): string {
   const normalized = raw.replace(/\r\n/g, '\n').trim();
@@ -2297,6 +2312,17 @@ export function validateTwoFileNarrationConsistency(
   const forbiddenCosyTags = Array.from(
     new Set(tagScanCorpus.match(COSY_FORBIDDEN_INLINE_TAG_RE) ?? []),
   ).slice(0, 6);
+  const unverifiedCosyTags = Array.from(
+    new Set(tagScanCorpus.match(COSY_UNVERIFIED_TOKENIZER_TAG_RE) ?? []),
+  ).slice(0, 9);
+  const forbiddenTagSet = new Set(forbiddenCosyTags.map((t) => t.toLowerCase()));
+  const unknownBracketTags = Array.from(
+    new Set(
+      (tagScanCorpus.match(UNKNOWN_UPPERCASE_BRACKET_TAG_RE) ?? []).filter(
+        (t) => !forbiddenTagSet.has(t.toLowerCase()),
+      ),
+    ),
+  ).slice(0, 6);
 
   // Exact multiset + LCS alignment for missing, extra, and out-of-order sentences
   const cleanCounts = new Map<string, number>();
@@ -2420,8 +2446,28 @@ export function validateTwoFileNarrationConsistency(
       severity: 'critical',
       titleFa: `تگ غیرپشتیبانی‌شده داخل Text to synthesize فایل CosyVoice (${forbiddenCosyTags.length} مورد)`,
       detailFa:
-        'در خط `Text to synthesize:` فقط تگ‌های بومی CosyVoice 3 (`[breath]`، `[quick_breath]`، `[laughter]`، `[sigh]`، `[cough]`، `[hissing]`، `[vocalized-noise]`، `[lipsmack]`، `[clucking]`، `[noise]`، `<strong>` و `<laughter>`) مجاز هستند؛ تگ‌های تصویری یا معرفتی مثل `[OBSERVED IMAGE]` و `[B-ROLL]` باید بیرون از متن گفتاری باشند.',
+        'در خط `Text to synthesize:` فقط تگ‌های تاییدشده CosyVoice 3 (`[breath]`، `[laughter]` و `<strong>...</strong>` متعادل) بدون نیاز به تست محلی مجاز هستند؛ تگ‌های تصویری یا معرفتی مثل `[OBSERVED IMAGE]` و `[B-ROLL]` باید بیرون از متن گفتاری باشند.',
       examples: forbiddenCosyTags,
+    });
+  }
+  if (unverifiedCosyTags.length > 0) {
+    issues.push({
+      id: 'unverified-cosy-inline-tag',
+      severity: 'warning',
+      titleFa: `تگ توکنایزر تاییدنشده داخل CosyVoice (${unverifiedCosyTags.length} مورد)`,
+      detailFa:
+        'طبق راهنمای CosyVoice 3 v4.0 (GGUF Q5_K_M / cosyvoice.cpp v0.2.1)، این تگ‌ها ممکن است به‌صورت لفظی خوانده شوند و پیش از تولید نهایی باید با فایل صوتی محلی تست شوند.',
+      examples: unverifiedCosyTags,
+    });
+  }
+  if (unknownBracketTags.length > 0) {
+    issues.push({
+      id: 'unknown-cosy-bracket-tag',
+      severity: 'critical',
+      titleFa: `تگ کروشه‌دار ناشناخته داخل متن گفتاری (${unknownBracketTags.length} مورد)`,
+      detailFa:
+        'تگ‌های سفارشی یا تدوینی (مثل `[SOUND_DESIGN: boom]` یا `[MUSIC_BED]`) در `Text to synthesize:` مجاز نیستند و ممکن است توسط TTS با صدای بلند خوانده شوند.',
+      examples: unknownBracketTags,
     });
   }
   if (
@@ -2553,7 +2599,7 @@ export function validateTwoFileNarrationConsistency(
   );
   if (tagsLineMatch?.[1]) {
     const tagItems = tagsLineMatch[1]
-      .split(/[,;|]/)
+      .split(/(?<!\d),(?!\d)|[;|]/)
       .map((item) => item.trim())
       .filter(Boolean);
     if (tagItems.length > 5) {
@@ -2562,7 +2608,7 @@ export function validateTwoFileNarrationConsistency(
         severity: 'warning',
         titleFa: `تعداد تگ‌های SEO بیش از سقف ۵ مورد است (${tagItems.length} تگ)`,
         detailFa:
-          'طبق خط‌پایه YouTube SEO 2025/2026 و هویت V2.1 (با بررسی سیاست روز یوتیوب در پرامپت نهایی)، حداکثر ۳ تا ۵ تگ برای ابهام‌زدایی و غلط‌های املایی مجاز است.',
+          'طبق خط‌پایه YouTube SEO 2025/2026 و هویت V2.1 (پیش از آپلود سیاست روز یوتیوب را به‌صورت زنده در وب بررسی کنید)، حداکثر ۳ تا ۵ تگ برای ابهام‌زدایی و غلط‌های املایی مجاز است.',
         examples: [`Tags=${tagItems.length}`, tagItems.slice(0, 6).join(', ')],
       });
     }
@@ -2586,7 +2632,7 @@ export function validateTwoFileNarrationConsistency(
         severity: 'critical',
         titleFa: `تعداد هشتگ‌ها از ۶۰ مورد عبور کرده و همه را باطل می‌کند (${hashtagItems.length})`,
         detailFa:
-          'یوتیوب در صورت وجود بیش از ۶۰ هشتگ، تمام هشتگ‌های ویدیو را نادیده می‌گیرد. سقف مجاز کانال ۳ تا ۵ هشتگ است.',
+          'یوتیوب در صورت وجود بیش از ۶۰ هشتگ، تمام هشتگ‌های ویدیو را نادیده می‌گیرد. سقف مجاز کانال ۳ تا ۵ هشتگ است (پیش از آپلود سیاست زنده یوتیوب را بررسی کنید).',
         examples: [`Hashtags=${hashtagItems.length}`],
       });
     } else if (hashtagItems.length > 5) {
@@ -2595,7 +2641,7 @@ export function validateTwoFileNarrationConsistency(
         severity: 'warning',
         titleFa: `تعداد هشتگ‌های SEO بیش از سقف ۵ مورد است (${hashtagItems.length} هشتگ)`,
         detailFa:
-          'فقط ۳ هشتگ اول بالای عنوان نمایش داده می‌شوند و سقف استاندارد کانال ۳ تا ۵ هشتگ است.',
+          'فقط ۳ هشتگ اول بالای عنوان نمایش داده می‌شوند و سقف استاندارد کانال ۳ تا ۵ هشتگ است (پیش از آپلود سیاست زنده یوتیوب را بررسی کنید).',
         examples: [`Hashtags=${hashtagItems.length}`, hashtagItems.slice(0, 6).join(' ')],
       });
     }
@@ -2604,10 +2650,14 @@ export function validateTwoFileNarrationConsistency(
   // Enforce CosyVoice 3 Speaker (Mohsen), Speed (1.00x), monotonic timestamps, and realistic WPM math (~152 WPM)
   const speakerMismatches: string[] = [];
   const speedMismatches: string[] = [];
+  const missingHeaderMeta: string[] = [];
   const timestampOrderIssues: string[] = [];
+  const timestampGapIssues: string[] = [];
   const wpmIssuesCritical: string[] = [];
   const wpmIssuesWarning: string[] = [];
   let prevEndSec: number | undefined;
+  let maxEndSec: number | undefined;
+  let totalTimedWords = 0;
   const timedSectionStarts: number[] = [];
 
   for (const sec of sections) {
@@ -2621,6 +2671,12 @@ export function validateTwoFileNarrationConsistency(
       }
     }
     if (sec.startSec !== undefined && sec.endSec !== undefined) {
+      const missingFields: string[] = [];
+      if (!sec.speaker) missingFields.push('Speaker:');
+      if (!sec.speed) missingFields.push('Speed:');
+      if (missingFields.length > 0) {
+        missingHeaderMeta.push(`${sec.sectionLabel} (missing ${missingFields.join(' & ')})`);
+      }
       timedSectionStarts.push(sec.startSec);
       const durationSec = sec.endSec - sec.startSec;
       if (durationSec <= 0) {
@@ -2632,22 +2688,32 @@ export function validateTwoFileNarrationConsistency(
           timestampOrderIssues.push(
             `${sec.sectionLabel}: هم‌پوشانی/برگشت تایم‌استمپ (${sec.startSec}s < ${prevEndSec}s)`,
           );
+        } else if (prevEndSec !== undefined && sec.startSec - prevEndSec > 10) {
+          timestampGapIssues.push(
+            `${sec.sectionLabel}: شکاف زمانی ${sec.startSec - prevEndSec}s (${prevEndSec}s → ${sec.startSec}s)`,
+          );
         }
         const words = normalizeForExactSpokenComparison(sec.spokenText)
           .split(/\s+/)
           .filter(Boolean).length;
+        totalTimedWords += words;
         const wpm = (words / durationSec) * 60;
-        if (words >= 15 && wpm > 230) {
+        if (words >= 15 && wpm > 225) {
           wpmIssuesCritical.push(
             `${sec.sectionLabel}: ${words} کلمه در ${durationSec}s (${Math.round(wpm)} WPM — غیرممکن نسبت به ~152 WPM)`,
           );
-        } else if (words >= 25 && wpm < 80) {
+        } else if (words >= 15 && wpm > 185) {
           wpmIssuesWarning.push(
-            `${sec.sectionLabel}: ${words} کلمه در ${durationSec}s (${Math.round(wpm)} WPM — انحراف زیاد نسبت به ~152 WPM)`,
+            `${sec.sectionLabel}: ${words} کلمه در ${durationSec}s (${Math.round(wpm)} WPM — سریع‌تر از ~152 WPM)`,
+          );
+        } else if (words >= 25 && wpm < 115) {
+          wpmIssuesWarning.push(
+            `${sec.sectionLabel}: ${words} کلمه در ${durationSec}s (${Math.round(wpm)} WPM — کندتر از ~152 WPM)`,
           );
         }
       }
       prevEndSec = sec.endSec;
+      maxEndSec = maxEndSec === undefined ? sec.endSec : Math.max(maxEndSec, sec.endSec);
     }
   }
 
@@ -2669,6 +2735,16 @@ export function validateTwoFileNarrationConsistency(
       examples: speedMismatches.slice(0, 4),
     });
   }
+  if (missingHeaderMeta.length > 0) {
+    issues.push({
+      id: 'cosy-missing-header-meta',
+      severity: 'warning',
+      titleFa: `هدر ناقص CosyVoice (${missingHeaderMeta.length} بخش بدون Speaker/Speed)`,
+      detailFa:
+        'هر بخش تایم‌استمپ‌شده باید صراحتاً `Speaker: Mohsen | Speed: 1.00x` داشته باشد تا تنظیمات کلون صدا در تولید گم نشود.',
+      examples: missingHeaderMeta.slice(0, 4),
+    });
+  }
   if (timestampOrderIssues.length > 0) {
     issues.push({
       id: 'cosy-timestamp-order-invalid',
@@ -2678,13 +2754,22 @@ export function validateTwoFileNarrationConsistency(
       examples: timestampOrderIssues.slice(0, 4),
     });
   }
+  if (timestampGapIssues.length > 0) {
+    issues.push({
+      id: 'cosy-timestamp-gap-warning',
+      severity: 'warning',
+      titleFa: `شکاف زمانی بزرگ بین بخش‌های CosyVoice (${timestampGapIssues.length} مورد)`,
+      detailFa: 'بین پایان یک بخش و شروع بخش بعدی بیش از ۱۰ ثانیه فاصله افتاده است.',
+      examples: timestampGapIssues.slice(0, 4),
+    });
+  }
   if (wpmIssuesCritical.length > 0) {
     issues.push({
       id: 'cosy-wpm-drift-critical',
       severity: 'critical',
       titleFa: `انحراف غیرممکن زمان‌بندی WPM (${wpmIssuesCritical.length} بخش)`,
       detailFa:
-        'تایم‌استمپ‌های CosyVoice باید از فرمول ریاضی `کلمات گفتاری ÷ 152 WPM` محاسبه شوند (بیش از 230 WPM غیرقابل‌خواندن است).',
+        'تایم‌استمپ‌های CosyVoice باید از فرمول ریاضی `کلمات گفتاری ÷ 152 WPM` محاسبه شوند (بیش از 225 WPM غیرقابل‌خواندن است).',
       examples: wpmIssuesCritical.slice(0, 4),
     });
   }
@@ -2692,23 +2777,42 @@ export function validateTwoFileNarrationConsistency(
     issues.push({
       id: 'cosy-wpm-drift-warning',
       severity: 'warning',
-      titleFa: `کندی غیرعادی زمان‌بندی WPM (${wpmIssuesWarning.length} بخش)`,
-      detailFa: 'تایم‌استمپ این بخش‌ها بسیار طولانی‌تر از نرخ استاندارد ~152 WPM برآورد شده است.',
+      titleFa: `انحراف زمان‌بندی WPM نسبت به ~152 WPM (${wpmIssuesWarning.length} بخش)`,
+      detailFa: 'مدت تخمینی این بخش‌ها نسبت به نرخ استاندارد ~152 WPM خیلی سریع یا خیلی کند است.',
       examples: wpmIssuesWarning.slice(0, 4),
     });
   }
+  if (totalTimedWords >= 120 && maxEndSec !== undefined && maxEndSec > 0) {
+    const expectedSec = (totalTimedWords / 152) * 60;
+    const driftRatio = Math.abs(maxEndSec - expectedSec) / expectedSec;
+    if (driftRatio > 0.25) {
+      issues.push({
+        id: 'cosy-total-duration-drift',
+        severity: 'warning',
+        titleFa: `انحراف مدت کل ویدیو (${maxEndSec}s در برابر تخمین ${Math.round(expectedSec)}s برای ${totalTimedWords} کلمه)`,
+        detailFa:
+          'جمع تایم‌استمپ‌های بدنه بیش از ۲۵٪ با زمان گفتار واقعی در نرخ ~152 WPM اختلاف دارد.',
+        examples: [
+          `Actual end=${maxEndSec}s`,
+          `Expected@152WPM=${Math.round(expectedSec)}s`,
+          `Drift=${Math.round(driftRatio * 100)}%`,
+        ],
+      });
+    }
+  }
 
-  // Verify BODY vs BOTTOM Chapters timestamp alignment when a Chapters: block exists
+  // Verify BODY vs BOTTOM Chapters timestamp alignment & YouTube chapter rules when a Chapters: block exists
   const chaptersSectionMatch = unwrappedCosy.match(
     /(?:^|\n)\s*(?:[-*•]\s*)?(?:\*\*)?Chapters?(?:\s*\([^)]*\))?(?:\*\*)?\s*:\s*\n([\s\S]{1,2500})/i,
   );
-  if (chaptersSectionMatch?.[1] && timedSectionStarts.length > 0) {
+  if (chaptersSectionMatch?.[1]) {
     const chapterLines = chaptersSectionMatch[1].split('\n');
+    const parsedChapters: Array<{ sec: number; line: string }> = [];
     const mismatchedChapters: string[] = [];
     for (const rawLine of chapterLines) {
       const chTrim = rawLine.trim();
       if (!chTrim) {
-        if (mismatchedChapters.length > 0) break;
+        if (parsedChapters.length > 0) break;
         continue;
       }
       if (
@@ -2719,12 +2823,18 @@ export function validateTwoFileNarrationConsistency(
         break;
       }
       const chMatch = chTrim.match(/^(\d{1,2}:\d{2}(?::\d{2})?)\s+\S+/);
-      if (!chMatch?.[1]) continue;
+      if (!chMatch?.[1]) {
+        if (parsedChapters.length > 0) break;
+        continue;
+      }
       const chSec = parseClockToSeconds(chMatch[1]);
       if (chSec === undefined) continue;
-      const hasBodyMatch = timedSectionStarts.some((s) => Math.abs(s - chSec) <= 2);
-      if (!hasBodyMatch) {
-        mismatchedChapters.push(chTrim.slice(0, 60));
+      parsedChapters.push({ sec: chSec, line: chTrim.slice(0, 60) });
+      if (timedSectionStarts.length > 0) {
+        const hasBodyMatch = timedSectionStarts.some((s) => Math.abs(s - chSec) <= 2);
+        if (!hasBodyMatch) {
+          mismatchedChapters.push(chTrim.slice(0, 60));
+        }
       }
     }
     if (mismatchedChapters.length > 0) {
@@ -2736,6 +2846,34 @@ export function validateTwoFileNarrationConsistency(
           'تمام زمان‌های `Chapters:` در پایین فایل باید با زمان شروع بخش‌های بدنه (با تلرانس حداکثر ۲ ثانیه) یکسان باشند.',
         examples: mismatchedChapters.slice(0, 4),
       });
+    }
+    if (parsedChapters.length > 0) {
+      const ytViolations: string[] = [];
+      if (parsedChapters[0].sec !== 0) {
+        ytViolations.push(`اولین چپتر باید 00:00 باشد (الان ${parsedChapters[0].line})`);
+      }
+      if (parsedChapters.length < 3) {
+        ytViolations.push(`حداقل ۳ چپتر لازم است (الان ${parsedChapters.length})`);
+      }
+      for (let i = 1; i < parsedChapters.length; i += 1) {
+        const prev = parsedChapters[i - 1];
+        const curr = parsedChapters[i];
+        if (curr.sec <= prev.sec) {
+          ytViolations.push(`ترتیب صعودی نیست: "${curr.line}" پس از "${prev.line}"`);
+        } else if (curr.sec - prev.sec < 10) {
+          ytViolations.push(`فاصله کمتر از ۱۰ ثانیه (${curr.sec - prev.sec}s): "${curr.line}"`);
+        }
+      }
+      if (ytViolations.length > 0) {
+        issues.push({
+          id: 'youtube-chapter-rules-invalid',
+          severity: 'warning',
+          titleFa: `نقض قواعد چپتر یوتیوب (${ytViolations.length} مورد)`,
+          detailFa:
+            'طبق قواعد نمایش چپتر یوتیوب (پیش از آپلود سیاست روز را چک کنید)، چپترها باید با `00:00` شروع شوند، حداقل ۳ مورد باشند، صعودی باشند و حداقل ۱۰ ثانیه فاصله داشته باشند.',
+          examples: ytViolations.slice(0, 4),
+        });
+      }
     }
   }
 
@@ -2753,6 +2891,7 @@ export function validateTwoFileNarrationConsistency(
     invalidInstructions.length === 0 &&
     pauseTagCount === 0 &&
     forbiddenCosyTags.length === 0 &&
+    unknownBracketTags.length === 0 &&
     !hasUnbalancedStrong &&
     cleanMetadataLeaks.length === 0;
 

@@ -480,21 +480,32 @@ export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1Packa
       'CosyVoice Code',
       'Voice Code',
     ]);
-    const explicitCosyMatch = rawOpeningCode.match(/\[?\s*COSYVOICE\s+([A-Q])\s*\]?/i);
-    const cueOrSoleCodeMatch =
-      explicitCosyMatch ??
-      rawOpeningCode.match(
-        /^\s*(?:\[\s*|\(\s*)?([A-Q])(?:\s*\]|\s*\))?\s*$|^\s*([A-Q])\s*[:—–-]\s|(?:\b(?:code|instruction)\b\s*[:-]?\s*|\[\s*)([A-Q])(?=$|[\s)\].,;—–:-])/i,
-      );
+    const outOfRangeCosyMatch = rawOpeningCode.match(/\[?\s*COSYVOICE\s+([R-Z])\s*\]?/i);
+    const explicitCosyMatch = outOfRangeCosyMatch
+      ? null
+      : rawOpeningCode.match(/\[?\s*COSYVOICE\s+([A-Q])\s*\]?/i);
+    const cueOrSoleCodeMatch = outOfRangeCosyMatch
+      ? null
+      : (explicitCosyMatch ??
+        rawOpeningCode.match(
+          /^\s*(?:\[\s*|\(\s*)?([A-Q])(?:\s*\]|\s*\))?\s*$|^\s*([A-Q])\s*[:—–-]\s|(?:\b(?:code|instruction)\b\s*[:-]?\s*|\[\s*)([A-Q])(?=$|[\s)\].,;—–:-])/i,
+        ));
     const matchedCode = cueOrSoleCodeMatch
       ? (cueOrSoleCodeMatch[1] ?? cueOrSoleCodeMatch[2] ?? cueOrSoleCodeMatch[3] ?? '')
       : '';
-    const isUppercaseValid =
+    const isExplicitLowercaseSoleCode = Boolean(
+      !explicitCosyMatch &&
+      matchedCode &&
+      rawOpeningCode.match(
+        /^\s*(?:\[\s*|\(\s*)?([a-q])(?:\s*\]|\s*\))?\s*$|(?:\b(?:code|instruction)\b\s*[:-]?\s*)([a-q])(?=$|[\s)\].,;—–:-])/,
+      ),
+    );
+    const isValidCode =
       Boolean(explicitCosyMatch) ||
-      Boolean(matchedCode && matchedCode === matchedCode.toUpperCase());
-    const openingCode = isUppercaseValid
-      ? `[COSYVOICE ${matchedCode.toUpperCase()}]`
-      : rawOpeningCode;
+      Boolean(matchedCode && matchedCode === matchedCode.toUpperCase()) ||
+      isExplicitLowercaseSoleCode;
+    const openingCode =
+      isValidCode && matchedCode ? `[COSYVOICE ${matchedCode.toUpperCase()}]` : '';
 
     if (title || thumbnailText || thumbnailVisual || openingHook || openingCode) {
       parsed.push({
@@ -3340,52 +3351,58 @@ export function buildPersianAuditFollowUpPrompt(params: {
     ? '\nحالت ساخت پرامپت: **موضوع دستی (بدون دخالت موتورهای تحقیق داخلی برنامه)** — پس همه اعداد، منابع و لینک‌های پاسخ انگلیسی را مستقل و دقیق بررسی کن.'
     : session
       ? (() => {
-          const brief = session.audit.episodeBrief;
+          const brief = session.audit?.episodeBrief;
+          const webFindings = session.audit?.webFindings ?? [];
+          const acceptedVideos = session.audit?.acceptedVideos ?? [];
+          const rejectedItems = session.audit?.rejectedItems ?? [];
+          const externalSourcesCount = session.externalSources?.length ?? 0;
           const findingsMax = 10;
-          const findingsPreviewList = session.audit.webFindings
+          const findingsPreviewList = webFindings
             .slice(0, findingsMax)
             .map(
               (f) =>
                 `- [${f.epistemicStatus} | گزارش AI خارجی] ${f.title} (${f.sourceName}${f.publishedOrYear ? ` · ${f.publishedOrYear}` : ''})${f.keyFact ? `: ${f.keyFact}` : ''} — ${f.url}`,
             );
-          if (session.audit.webFindings.length > findingsMax) {
+          if (webFindings.length > findingsMax) {
             findingsPreviewList.push(
-              `- (+${session.audit.webFindings.length - findingsMax} مورد دیگر در پرامپت انگلیسی)`,
+              `- (+${webFindings.length - findingsMax} مورد دیگر در پرامپت انگلیسی)`,
             );
           }
           const findingsPreview = findingsPreviewList.join('\n');
 
           const videosMax = 8;
-          const acceptedVideosPreviewList = session.audit.acceptedVideos
+          const acceptedVideosPreviewList = acceptedVideos
             .slice(0, videosMax)
             .map((v) => `- ${v.title} (${v.channel}) — ${v.reason}`);
-          if (session.audit.acceptedVideos.length > videosMax) {
+          if (acceptedVideos.length > videosMax) {
             acceptedVideosPreviewList.push(
-              `- (+${session.audit.acceptedVideos.length - videosMax} مورد دیگر در پرامپت انگلیسی)`,
+              `- (+${acceptedVideos.length - videosMax} مورد دیگر در پرامپت انگلیسی)`,
             );
           }
           const acceptedVideosPreview = acceptedVideosPreviewList.join('\n');
 
           const rejectedMax = 8;
-          const rejectedPreviewList = session.audit.rejectedItems
+          const rejectedPreviewList = rejectedItems
             .slice(0, rejectedMax)
             .map((r) => `- [${r.tab}] ${r.label}: ${r.reason}`);
-          if (session.audit.rejectedItems.length > rejectedMax) {
+          if (rejectedItems.length > rejectedMax) {
             rejectedPreviewList.push(
-              `- (+${session.audit.rejectedItems.length - rejectedMax} مورد دیگر در پرامپت انگلیسی)`,
+              `- (+${rejectedItems.length - rejectedMax} مورد دیگر در پرامپت انگلیسی)`,
             );
           }
           const rejectedPreview = rejectedPreviewList.join('\n');
-          const countsSummaryLine = session.researchSnapshot
-            ? `وضعیت ۴ موتور داخلی: یوتیوب ${session.researchSnapshot.youtubeSearch.includedCount} (${session.researchSnapshot.youtubeSearch.status}) · رادار ${session.researchSnapshot.opportunityRadar.includedCount} (${session.researchSnapshot.opportunityRadar.status}) · پایتون ${session.researchSnapshot.pythonScout.includedCount} (${session.researchSnapshot.pythonScout.status}) · کانال ${session.researchSnapshot.channelAnalyzer.includedCount} (${session.researchSnapshot.channelAnalyzer.status}) · منابع وب گزارش‌شده توسط AI: ${session.externalSources.length} · یافته‌ها ${session.audit.webFindings.length} · حذف‌شده ${session.audit.rejectedItems.length}`
-            : `وضعیت منابع: یوتیوب ${session.counts.youtubeAccepted} · رادار ${session.counts.radarAccepted} · پایتون ${session.counts.pythonAccepted} · کانال ${session.counts.channelsAccepted} · منابع وب گزارش‌شده توسط AI: ${session.externalSources.length} · یافته‌ها ${session.audit.webFindings.length} · حذف‌شده ${session.audit.rejectedItems.length}`;
+          const snap = session.researchSnapshot;
+          const counts = session.counts;
+          const countsSummaryLine = snap
+            ? `وضعیت ۴ موتور داخلی: یوتیوب ${snap.youtubeSearch?.includedCount ?? 0} (${snap.youtubeSearch?.status ?? 'skipped'}) · رادار ${snap.opportunityRadar?.includedCount ?? 0} (${snap.opportunityRadar?.status ?? 'skipped'}) · پایتون ${snap.pythonScout?.includedCount ?? 0} (${snap.pythonScout?.status ?? 'skipped'}) · کانال ${snap.channelAnalyzer?.includedCount ?? 0} (${snap.channelAnalyzer?.status ?? 'skipped'}) · منابع وب گزارش‌شده توسط AI: ${externalSourcesCount} · یافته‌ها ${webFindings.length} · حذف‌شده ${rejectedItems.length}`
+            : `وضعیت منابع: یوتیوب ${counts?.youtubeAccepted ?? 0} · رادار ${counts?.radarAccepted ?? 0} · پایتون ${counts?.pythonAccepted ?? 0} · کانال ${counts?.channelsAccepted ?? 0} · منابع وب گزارش‌شده توسط AI: ${externalSourcesCount} · یافته‌ها ${webFindings.length} · حذف‌شده ${rejectedItems.length}`;
           return [
-            `\n## خلاصه جلسه تحقیق (خط لوله دستی External-AI — وضعیت: ${session.workflowState})`,
+            `\n## خلاصه جلسه تحقیق (خط لوله دستی External-AI — وضعیت: ${session.workflowState ?? 'unknown'})`,
             countsSummaryLine,
             session.completenessOverride?.enabled
               ? `⚠️ **تایید دستی استثنایی (Override):** «${session.completenessOverride.reason}» — هر بخش دارای کمبود داده در خروجی انگلیسی را با دقت بیشتری ممیزی کن.`
               : '',
-            session.audit.completenessNoteFa
+            session.audit?.completenessNoteFa
               ? `ارزیابی داده: ${session.audit.completenessNoteFa}`
               : '',
             brief?.persianSummaryFa || brief?.executiveSummary
@@ -3394,8 +3411,8 @@ export function buildPersianAuditFollowUpPrompt(params: {
             brief?.unfairAdvantageAngle
               ? `زاویه پیشنهادی متمایز: ${brief.unfairAdvantageAngle}`
               : '',
-            brief && brief.recommendedTitles.length > 0
-              ? `تیترهای پیشنهادی اولیه:\n${brief.recommendedTitles.map((t) => `- ${t}`).join('\n')}`
+            brief && (brief.recommendedTitles?.length ?? 0) > 0
+              ? `تیترهای پیشنهادی اولیه:\n${(brief.recommendedTitles ?? []).map((t) => `- ${t}`).join('\n')}`
               : '',
             acceptedVideosPreview ? `مرجع‌های ویدئویی منتخب:\n${acceptedVideosPreview}` : '',
             findingsPreview
@@ -3425,9 +3442,9 @@ export function buildPersianAuditFollowUpPrompt(params: {
     '   - **پاس جراحی مفاصل متن:** دقیقاً **۴ نقطهٔ اصلی** (قلاب ۳۰ ثانیه اول، انتقال بین فصل‌ها، جملات پایانی پاراگراف‌ها، بند آخر) را چک کن و حداکثر ۵ جمله انگلیسی که لحن ماشینی و قالبی، خط تیره اضافه، فاعل انسانی جعلی یا جمع‌بندی تکراری دارد را با نسخهٔ کوتاه و انسانی جایگزین کن.',
     ...(hasScriptOutput
       ? [
-          '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۲ کلمه (و جملات استثنایی بالای ۳۰ کلمه)، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، توکن پشتیبانی‌نشده `[PAUSE]`، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده.',
+          '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۲ کلمه (و جملات استثنایی بالای ۳۰ کلمه)، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، توکن پشتیبانی‌نشده `[PAUSE]`، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده. همچنین وجود **۹ تگ تاییدنشده توکنایزر** (`[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`) را هشدار بده که قبل از استفاده نهایی باید روی GGUF/C++ محلی تست شنیداری شوند.',
           includeCosyVoicePlan
-            ? '   - **چک ۲ فایل خروجی، چیدمان دقیق و محاسبه ریاضی زمان‌ها:** تأیید کن که **(۱) `cosyvoice_production_script.txt`** شامل **بالا:** تامنیل/تیتر/قلاب + پیشنهاد هوش مصنوعی، **بدنه:** متن کامل با تایم‌استمپ‌های محاسبه‌شده از روی **مجموع کلمات گفتاری تقسیم بر ۱۵۲ کلمه در دقیقه** + کدهای انتخابی از کل کتابخانه `A`–`Q` و متن کامل `Instruction:` (بدون `[PAUSE]`)، **پایین:** دیسکریپشن سئوشده (با چپترهای `00:00` منطبق با بدنه در صورت کمک به ناوبری)، تگ‌ها (۳ تا ۵ مورد) و هشتگ‌ها (۳ تا ۵ مورد، حداکثر ۶۰)، **(۲) `clean_tts_script.txt`** فقط متن گفتاری خالص انگلیسی است (بدون تایم‌استمپ/تیتر/تگ/هشتگ/دیسکریپشن/کروشه‌های تدوین؛ `[breath]` کم‌تعداد یا `<strong>...</strong>` متعادل فقط در صورت نیاز)، و **(۳)** متن کامل فایل‌ها داخل چت دوباره کپی نشده است.'
+            ? '   - **چک ۲ فایل خروجی، چیدمان دقیق و محاسبه ریاضی زمان‌ها:** تأیید کن که **(۱) `cosyvoice_production_script.txt`** شامل **بالا:** تامنیل/تیتر/قلاب + پیشنهاد هوش مصنوعی، **بدنه:** متن کامل با هدر اجباری **`Speaker: Mohsen`** و **`Speed: 1.00x`** و تایم‌استمپ‌های محاسبه‌شده از روی **مجموع کلمات گفتاری تقسیم بر ۱۵۲ کلمه در دقیقه** + کدهای انتخابی از کل کتابخانه `A`–`Q` و متن کامل `Instruction:` (بدون `[PAUSE]`)، **پایین:** دیسکریپشن سئوشده (با چپترهای `00:00` منطبق با بدنه در صورت کمک به ناوبری)، تگ‌ها (۳ تا ۵ مورد) و هشتگ‌ها (۳ تا ۵ مورد، حداکثر ۶۰ — **به‌همراه یادآوری استعلام زنده سیاست سئوی روز یوتیوب پیش از آپلود**)، **(۲) `clean_tts_script.txt`** فقط متن گفتاری خالص انگلیسی است (بدون تایم‌استمپ/تیتر/تگ/هشتگ/دیسکریپشن/کروشه‌های تدوین؛ `[breath]` کم‌تعداد یا `<strong>...</strong>` متعادل فقط در صورت نیاز)، و **(۳)** متن کامل فایل‌ها داخل چت دوباره کپی نشده است.'
             : '   - **چک فایل خروجی و عدم تکرار در چت:** تأیید کن که `clean_tts_script.txt` فقط متن گفتاری خالص انگلیسی است و متن کامل فایل‌ها داخل چت دوباره کپی نشده است.',
         ]
       : []),

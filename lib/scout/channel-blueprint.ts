@@ -1298,9 +1298,9 @@ export function buildCompactCosyVoiceMasterText(
   return [
     `## MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER (${COSYVOICE_META.version} — FOCUSED SET)`,
     `**HOW TO USE:** Pick the single best instruction per semantic section inside \`cosyvoice_production_script.txt\` and copy it **VERBATIM** into \`Instruction:\` (never letter alone; never concatenate two).`,
-    `- **Runtime:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\``,
+    `- **Runtime:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\` | ${COSYVOICE_META.settingsNote}`,
     `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
-    "- **Hard TTS Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Verified tokens: `[breath]`, `[laughter]` (never tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300w). Natural contractions (`it's`, `we're`), one-breath sentences, zero fillers (`um`/`uh`), zero raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`), NEVER alter words.",
+    `- **Hard TTS Rules (\`Text to synthesize\` ONLY):** **NEVER write \`[PAUSE]\`**. Pre-verified: \`[breath]\`, \`[laughter]\` (never tragedy), balanced \`<strong>2–5 words</strong>\` (max 1–2 per ~300w). Test locally before prod: ${COSYVOICE_META.testRequiredTokenizerTags.map((t) => `\`${t}\``).join(', ')}. Natural contractions, one-breath sentences, zero fillers (\`um\`/\`uh\`), zero raw symbols (\`~\`, \`10^\`, \`km/s\`, \`%\`, \`vs.\`), NEVER alter words. **Disclosure Note:** Live-check YouTube Studio Altered/Synthetic Content before upload.`,
     '',
     `### Active Ready-to-Copy Instructions (${fallback.map((e) => e.code).join(', ')})`,
     ...fallback.map((e) => `- **[COSYVOICE ${e.code} — ${e.useForEn}]:** ${e.enInstruction}`),
@@ -1309,18 +1309,6 @@ export function buildCompactCosyVoiceMasterText(
     `- **Quick Fix (append ONE only for real audio flaw):** ${COSYVOICE_FIX_SNIPPETS.slice(0, 3)
       .map((f) => `\`${f.id}\`: ${f.enSnippet}`)
       .join(' | ')}`,
-  ].join('\n');
-}
-
-export function buildCompactCosyVoiceQuickMapText(
-  activeCodes: readonly CosyVoiceInstructionCode[],
-): string {
-  const recommended = activeCodes.join(', ');
-  const mapList = COSYVOICE_INSTRUCTIONS.map((e) => `${e.code} (${e.useForEn})`).join(' · ');
-  return [
-    `## COSYVOICE 3 OPENING-CODE QUICK MAP (${COSYVOICE_META.version})`,
-    `- Recommended codes for this tone/pillar: **${recommended}** | Full A–Q menu: ${mapList}.`,
-    '- Pick **ONE single code letter** per recommended opening hook (full verbatim `Instruction:` blocks are written in the script stage — do NOT paste full voice guides here).',
   ].join('\n');
 }
 

@@ -516,7 +516,7 @@ export interface ScientificSourceClassification {
 }
 
 const VERIFIED_INSTITUTIONAL_HOST_RE =
-  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|caltech\.edu|mit\.edu|harvard\.edu|stanford\.edu|cam\.ac\.uk|ox\.ac\.uk|seti\.org|iau\.org|noaa\.gov|jaxa\.jp|asc-csa\.gc\.ca|nist\.gov|almaobservatory\.org|nature\.com|science\.org|iopscience\.iop\.org|academic\.oup\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org)$|\.(?:gov|edu|int)$/i;
+  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|caltech\.edu|mit\.edu|harvard\.edu|stanford\.edu|cam\.ac\.uk|ox\.ac\.uk|seti\.org|bigear\.org|iau\.org|noaa\.gov|jaxa\.jp|asc-csa\.gc\.ca|nist\.gov|almaobservatory\.org|nature\.com|science\.org|iopscience\.iop\.org|academic\.oup\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org)$|\.(?:gov|edu|int)$/i;
 
 /**
  * Single Source of Truth for preprint vs. peer-reviewed vs. institutional press release classification.

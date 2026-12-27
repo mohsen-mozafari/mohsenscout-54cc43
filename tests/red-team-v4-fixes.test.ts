@@ -28,35 +28,37 @@ const BASE_PROJECT = {
 };
 
 void test('V4 P0-1: verifyStage1Authorization, clusterHookAndCommentGaps, and buildFollowupRequestPackage handle missing nested fields without throwing', () => {
-  const brokenSession = {
-    projectId: 'p1',
-    topic: 'JWST K2-18b',
-    workflowState: 'discovery_imported',
-    packages: [
-      {
-        id: 'pkg-disc-1',
-        requestId: 'disc-1',
-        stage: 'discovery',
-        projectFingerprint: 'fp-1',
-        createdAt: '2026-12-20T00:00:00Z',
-      },
-    ],
-    imports: [
-      {
-        id: 'imp-disc-1',
-        requestId: 'disc-1',
-        stage: 'discovery',
-        projectFingerprint: 'fp-1',
-        importedAt: '2026-12-20T00:05:00Z',
-      },
-    ],
-    plan: undefined,
-    audit: undefined,
-    researchSnapshot: undefined,
-    externalSources: undefined,
-    searchQueries: undefined,
-    roundsCompleted: 0,
-  } as unknown as ExternalResearchSession;
+  const brokenSession: ExternalResearchSession = JSON.parse(
+    JSON.stringify({
+      projectId: 'p1',
+      topic: 'JWST K2-18b',
+      workflowState: 'discovery_imported',
+      packages: [
+        {
+          id: 'pkg-disc-1',
+          requestId: 'disc-1',
+          stage: 'discovery',
+          projectFingerprint: 'fp-1',
+          createdAt: '2026-12-20T00:00:00Z',
+        },
+      ],
+      imports: [
+        {
+          id: 'imp-disc-1',
+          requestId: 'disc-1',
+          stage: 'discovery',
+          projectFingerprint: 'fp-1',
+          importedAt: '2026-12-20T00:05:00Z',
+        },
+      ],
+      plan: undefined,
+      audit: undefined,
+      researchSnapshot: undefined,
+      externalSources: undefined,
+      searchQueries: undefined,
+      roundsCompleted: 0,
+    }),
+  );
 
   const auth = verifyStage1Authorization({
     session: brokenSession,
@@ -65,9 +67,12 @@ void test('V4 P0-1: verifyStage1Authorization, clusterHookAndCommentGaps, and bu
   assert.equal(auth.authorized, false);
   assert.equal(typeof auth.reasonFa, 'string');
 
-  const clusters = clusterHookAndCommentGaps({
-    videoIntelligence: { records: [] },
-  } as unknown as Parameters<typeof clusterHookAndCommentGaps>[0]);
+  const partialSnapshot: Parameters<typeof clusterHookAndCommentGaps>[0] = JSON.parse(
+    JSON.stringify({
+      videoIntelligence: { records: [] },
+    }),
+  );
+  const clusters = clusterHookAndCommentGaps(partialSnapshot);
   assert.ok(Array.isArray(clusters.hooks));
 
   const pkg = buildFollowupRequestPackage({
@@ -82,29 +87,32 @@ void test('V4 P0-1: verifyStage1Authorization, clusterHookAndCommentGaps, and bu
 });
 
 void test('V4 P0-2: Phase 1 prompt requests Recommended CosyVoice Opening Code and parser extracts it', () => {
-  const built = buildProjectPrompt({
-    project: BASE_PROJECT,
-    stories: [],
-    notes: [],
-    videos: [],
-    channels: [],
-    radarVideos: [],
-    researchSnapshot: null,
-    mode: 'long',
-    workflow: 'phase1',
-    longLength: '8_10',
-    shortLength: '45_60',
-    tone: 'curious_documentary',
-    audienceDepth: 'intermediate',
-    pillar: 'space_mysteries',
-    narrativeMode: 'evidence_first',
-    productionLevel: 'standard_hybrid',
-    persianStyle: 'natural',
-    sourceMode: 'manual',
-    manualTopic: BASE_PROJECT.name,
-    manualBrief: BASE_PROJECT.description,
-    researchSession: null,
-  } as unknown as Parameters<typeof buildProjectPrompt>[0]);
+  const phase1Input: Parameters<typeof buildProjectPrompt>[0] = JSON.parse(
+    JSON.stringify({
+      project: BASE_PROJECT,
+      stories: [],
+      notes: [],
+      videos: [],
+      channels: [],
+      radarVideos: [],
+      researchSnapshot: null,
+      mode: 'long',
+      workflow: 'phase1',
+      longLength: '8_10',
+      shortLength: '45_60',
+      tone: 'curious_documentary',
+      audienceDepth: 'intermediate',
+      pillar: 'space_mysteries',
+      narrativeMode: 'evidence_first',
+      productionLevel: 'standard_hybrid',
+      persianStyle: 'natural',
+      sourceMode: 'manual',
+      manualTopic: BASE_PROJECT.name,
+      manualBrief: BASE_PROJECT.description,
+      researchSession: null,
+    }),
+  );
+  const built = buildProjectPrompt(phase1Input);
 
   assert.match(built.prompt, /Recommended CosyVoice Opening Code/i);
 
@@ -142,36 +150,39 @@ void test('V4 P0-3: spoofed blog claiming sourceType institutional is downgraded
   assert.equal(realNasa.isInstitutional, true);
   assert.equal(realNasa.normalizedSourceType, 'institutional');
 
-  const matrix = buildClaimEvidenceMatrix({
-    projectId: 'p-spoof',
-    topic: 'K2-18b',
-    externalSources: [
-      {
-        id: 'src-spoof',
-        title: 'Proof of Alien Oceans',
-        url: 'https://aliens-revealed-blog.example.com/k2-18b-proof',
-        domain: 'nasa.gov',
-        sourceType: 'institutional',
-        peerReviewed: true,
-      },
-    ],
-    audit: {
-      factClaims: [
+  const spoofSession: Parameters<typeof buildClaimEvidenceMatrix>[0] = JSON.parse(
+    JSON.stringify({
+      projectId: 'p-spoof',
+      topic: 'K2-18b',
+      externalSources: [
         {
-          id: 'c1',
-          claim: 'K2-18b definitely hosts a thriving alien ocean today.',
-          status: 'verified',
-          sourceIds: ['src-spoof'],
+          id: 'src-spoof',
+          title: 'Proof of Alien Oceans',
+          url: 'https://aliens-revealed-blog.example.com/k2-18b-proof',
+          domain: 'nasa.gov',
+          sourceType: 'institutional',
+          peerReviewed: true,
         },
       ],
-      acceptedVideos: [],
-      acceptedChannels: [],
-      rejectedItems: [],
-      webFindings: [],
-      missingRequirements: [],
-      candidateAngles: [],
-    },
-  } as unknown as Parameters<typeof buildClaimEvidenceMatrix>[0]);
+      audit: {
+        factClaims: [
+          {
+            id: 'c1',
+            claim: 'K2-18b definitely hosts a thriving alien ocean today.',
+            status: 'verified',
+            sourceIds: ['src-spoof'],
+          },
+        ],
+        acceptedVideos: [],
+        acceptedChannels: [],
+        rejectedItems: [],
+        webFindings: [],
+        missingRequirements: [],
+        candidateAngles: [],
+      },
+    }),
+  );
+  const matrix = buildClaimEvidenceMatrix(spoofSession);
 
   assert.equal(matrix.rows.length, 1);
   assert.equal(matrix.rows[0].institutionalCount, 0);
@@ -244,120 +255,125 @@ void test('V4 P0-4 & P0-5: CosyVoice dual-file validation catches speaker/speed/
 });
 
 void test('V4 P1-1: single_long_8_10 and phase2_long prompts stay comfortably under LARGE_PROMPT_CHAR_LIMIT with K2-18b research session data', () => {
-  const sampleSession = {
-    projectId: BASE_PROJECT.id,
-    topic: BASE_PROJECT.name,
-    workflowState: 'curation_imported',
-    researchSnapshot: {
-      collectedAt: '2026-12-27T00:00:00Z',
-      youtubeSearch: {
-        status: 'complete',
-        query: 'JWST K2-18b biosignature DMS',
-        errors: [],
-        warnings: [],
-        includedCount: 6,
-        totalAvailable: 6,
-        fromCache: false,
-        records: Array.from({ length: 6 }, (_, i) => ({
-          videoId: `yt-${i}`,
-          title: `JWST K2-18b Evidence Breakdown ${i + 1}`,
-          channelTitle: 'Space Lab',
-          views: 150000 + i * 25000,
-          viewsPerDay: 4200,
-          url: `https://youtube.com/watch?v=yt_${i}`,
-        })),
+  const sampleSession: ExternalResearchSession = JSON.parse(
+    JSON.stringify({
+      projectId: BASE_PROJECT.id,
+      topic: BASE_PROJECT.name,
+      workflowState: 'curation_imported',
+      researchSnapshot: {
+        collectedAt: '2026-12-27T00:00:00Z',
+        youtubeSearch: {
+          status: 'complete',
+          query: 'JWST K2-18b biosignature DMS',
+          errors: [],
+          warnings: [],
+          includedCount: 6,
+          totalAvailable: 6,
+          fromCache: false,
+          records: Array.from({ length: 6 }, (_, i) => ({
+            videoId: `yt-${i}`,
+            title: `JWST K2-18b Evidence Breakdown ${i + 1}`,
+            channelTitle: 'Space Lab',
+            views: 150000 + i * 25000,
+            viewsPerDay: 4200,
+            url: `https://youtube.com/watch?v=yt_${i}`,
+          })),
+        },
+        opportunityRadar: {
+          status: 'complete',
+          errors: [],
+          warnings: [],
+          includedCount: 0,
+          totalAvailable: 0,
+          fromCache: false,
+          records: [],
+        },
+        channelAnalyzer: {
+          status: 'complete',
+          errors: [],
+          warnings: [],
+          includedCount: 0,
+          totalAvailable: 0,
+          fromCache: false,
+          channels: [],
+        },
+        pythonScout: {
+          status: 'skipped',
+          errors: [],
+          warnings: [],
+          includedCount: 0,
+          totalAvailable: 0,
+          fromCache: false,
+          records: [],
+        },
       },
-      opportunityRadar: {
-        status: 'complete',
-        errors: [],
-        warnings: [],
-        includedCount: 0,
-        totalAvailable: 0,
-        fromCache: false,
-        records: [],
-      },
-      channelAnalyzer: {
-        status: 'complete',
-        errors: [],
-        warnings: [],
-        includedCount: 0,
-        totalAvailable: 0,
-        fromCache: false,
-        channels: [],
-      },
-      pythonScout: {
-        status: 'skipped',
-        errors: [],
-        warnings: [],
-        includedCount: 0,
-        totalAvailable: 0,
-        fromCache: false,
-        records: [],
-      },
-    },
-    externalSources: [
-      {
-        id: 'src-nasa-1',
-        title: 'NASA Webb K2-18b Release',
-        url: 'https://science.nasa.gov/missions/webb/k2-18b/',
-        sourceType: 'institutional',
-      },
-    ],
-    audit: {
-      acceptedVideos: [
+      externalSources: [
         {
-          id: 'yt-0',
-          title: 'JWST K2-18b Evidence Breakdown 1',
-          reason: 'Strong retention benchmark',
+          id: 'src-nasa-1',
+          title: 'NASA Webb K2-18b Release',
+          url: 'https://science.nasa.gov/missions/webb/k2-18b/',
+          sourceType: 'institutional',
         },
       ],
-      acceptedChannels: [],
-      rejectedItems: [],
-      webFindings: [
-        {
-          title: 'DMS detection uncertainty',
-          summary:
-            'Follow-up analyses dispute high-confidence DMS claims due to model degeneracies.',
-          url: 'https://arxiv.org/abs/2309.05566',
-        },
-      ],
-      factClaims: [
-        {
-          id: 'fc-1',
-          claim: 'JWST detected methane and carbon dioxide in K2-18b.',
-          epistemicStatus: 'verified',
-          evidenceRefs: ['src-nasa-1'],
-        },
-      ],
-      missingRequirements: [],
-      candidateAngles: [],
-    },
-  } as unknown as ExternalResearchSession;
+      audit: {
+        acceptedVideos: [
+          {
+            id: 'yt-0',
+            title: 'JWST K2-18b Evidence Breakdown 1',
+            reason: 'Strong retention benchmark',
+          },
+        ],
+        acceptedChannels: [],
+        rejectedItems: [],
+        webFindings: [
+          {
+            title: 'DMS detection uncertainty',
+            summary:
+              'Follow-up analyses dispute high-confidence DMS claims due to model degeneracies.',
+            url: 'https://arxiv.org/abs/2309.05566',
+          },
+        ],
+        factClaims: [
+          {
+            id: 'fc-1',
+            claim: 'JWST detected methane and carbon dioxide in K2-18b.',
+            epistemicStatus: 'verified',
+            evidenceRefs: ['src-nasa-1'],
+          },
+        ],
+        missingRequirements: [],
+        candidateAngles: [],
+      },
+    }),
+  );
 
   for (const workflow of ['single', 'phase2'] as const) {
-    const built = buildProjectPrompt({
-      project: BASE_PROJECT,
-      stories: [],
-      notes: [],
-      videos: [],
-      channels: [],
-      radarVideos: [],
-      researchSnapshot: sampleSession.researchSnapshot,
-      mode: 'long',
-      workflow,
-      longLength: '8_10',
-      shortLength: '45_60',
-      tone: 'curious_documentary',
-      audienceDepth: 'intermediate',
-      pillar: 'space_mysteries',
-      narrativeMode: 'evidence_first',
-      productionLevel: 'standard_hybrid',
-      persianStyle: 'natural',
-      sourceMode: 'project',
-      manualTopic: BASE_PROJECT.name,
-      manualBrief: BASE_PROJECT.description,
-      researchSession: sampleSession,
-    } as unknown as Parameters<typeof buildProjectPrompt>[0]);
+    const promptInput: Parameters<typeof buildProjectPrompt>[0] = JSON.parse(
+      JSON.stringify({
+        project: BASE_PROJECT,
+        stories: [],
+        notes: [],
+        videos: [],
+        channels: [],
+        radarVideos: [],
+        researchSnapshot: sampleSession.researchSnapshot,
+        mode: 'long',
+        workflow,
+        longLength: '8_10',
+        shortLength: '45_60',
+        tone: 'curious_documentary',
+        audienceDepth: 'intermediate',
+        pillar: 'space_mysteries',
+        narrativeMode: 'evidence_first',
+        productionLevel: 'standard_hybrid',
+        persianStyle: 'natural',
+        sourceMode: 'project',
+        manualTopic: BASE_PROJECT.name,
+        manualBrief: BASE_PROJECT.description,
+        researchSession: sampleSession,
+      }),
+    );
+    const built = buildProjectPrompt(promptInput);
 
     assert.equal(
       built.isLarge,

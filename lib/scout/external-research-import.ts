@@ -2485,6 +2485,25 @@ export function validateAndImportScriptAuditResponse(params: {
     );
   }
 
+  const criticalCosyParityIssue = parsed.data.issues.find(
+    (i) =>
+      i.severity === 'critical' &&
+      i.category === 'cosyvoice' &&
+      /parity|mismatch|missing|extra|\[PAUSE\]|هم[‌\s]?ترازی|عدم تطابق|جا ?افتاده|اضافه/i.test(
+        `${i.title ?? ''} ${i.titleFa ?? ''} ${i.detail ?? ''} ${i.detailFa ?? ''}`,
+      ),
+  );
+  if (typeof parsed.data.parityScore === 'number' && criticalCosyParityIssue) {
+    if (parsed.data.parityScore >= 95) {
+      consistencyErrors.push(
+        `تناقض ممیزی: parityScore برابر ${parsed.data.parityScore} گزارش شده اما خطای بحرانی هم‌ترازی CosyVoice («${criticalCosyParityIssue.title || criticalCosyParityIssue.titleFa || criticalCosyParityIssue.id || 'parity'}») وجود دارد.`,
+      );
+    } else if (parsed.data.parityScore >= 85) {
+      warnings.push(
+        `هشدار هم‌ترازی: parityScore برابر ${parsed.data.parityScore} است ولی خطای بحرانی CosyVoice وجود دارد.`,
+      );
+    }
+  }
   const EXPECTED_12D_KEYS = [
     'perplexityNaturalness',
     'burstinessMacroCadence',
@@ -2510,16 +2529,35 @@ export function validateAndImportScriptAuditResponse(params: {
         `${missingDims.length} بُعد از روبریک ۱۲گانه در خروجی AI ناقص بود: ${missingDims.slice(0, 4).join(', ')}`,
       );
     }
+    const numericDimEntries = Object.entries(parsed.data.dimensionScores).filter(
+      (entry): entry is [string, number] =>
+        typeof entry[1] === 'number' && Number.isFinite(entry[1]),
+    );
+    if (numericDimEntries.length >= 3) {
+      const dimAvg =
+        numericDimEntries.reduce((sum, [, val]) => sum + val, 0) / numericDimEntries.length;
+      const dimGap = Math.abs(parsed.data.overallScore - dimAvg);
+      if (dimGap >= 35) {
+        consistencyErrors.push(
+          `تناقض ممیزی ۱۲بُعدی: امتیاز کل (${parsed.data.overallScore}) با میانگین واقعی dimensionScores (${Math.round(dimAvg)}) فاصله غیرمنطقی ${Math.round(dimGap)} امتیازی دارد.`,
+        );
+      } else if (dimGap >= 25) {
+        warnings.push(
+          `اختلاف زیاد ۱۲بُعدی: امتیاز کل (${parsed.data.overallScore}) با میانگین dimensionScores (${Math.round(dimAvg)}) فاصله ${Math.round(dimGap)} امتیازی دارد.`,
+        );
+      }
+    }
     if (parsed.data.overallScore >= 85) {
-      const lowDims = Object.entries(parsed.data.dimensionScores).filter(
-        ([, val]) => typeof val === 'number' && val < 40,
-      );
+      const lowDims = numericDimEntries.filter(([, val]) => val < 40);
       if (lowDims.length > 0) {
         warnings.push(
           `عدم توازن ۱۲بُعدی: امتیاز کل ${parsed.data.overallScore} بالاست اما ابعاد زیر زیر ۴۰ هستند: ${lowDims.map(([k, v]) => `${k}=${Math.round(v)}`).join(', ')}`,
         );
       }
     }
+  }
+  if (consistencyErrors.length > 0) {
+    return { ok: false, errors: consistencyErrors, warnings };
   }
 
   const issues: ExternalScriptAuditIssue[] = parsed.data.issues.map((issue, idx) => {

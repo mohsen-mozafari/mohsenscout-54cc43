@@ -2191,7 +2191,7 @@ export function ProjectPromptStudio({
                           selectedThumbnailText: first.thumbnailText || selectedThumbnailText,
                           selectedThumbnailVisual: first.thumbnailVisual || selectedThumbnailVisual,
                           selectedOpeningHook: first.openingHook || selectedOpeningHook,
-                          selectedOpeningCode: first.openingCode || selectedOpeningCode,
+                          selectedOpeningCode: first.openingCode || '',
                         });
                         resetFeedback();
                         const filledFields = [
@@ -2330,7 +2330,7 @@ export function ProjectPromptStudio({
                               selectedThumbnailVisual:
                                 opt.thumbnailVisual || selectedThumbnailVisual,
                               selectedOpeningHook: opt.openingHook || selectedOpeningHook,
-                              selectedOpeningCode: opt.openingCode || selectedOpeningCode,
+                              selectedOpeningCode: opt.openingCode || '',
                             });
                             resetFeedback();
                             const filledFields = [
