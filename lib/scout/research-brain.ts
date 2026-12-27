@@ -1439,7 +1439,7 @@ export function synthesizeFourEngineBrain(params: {
 
   const allViComments: string[] = [];
   for (const vi of snapshot.videoIntelligence?.records ?? []) {
-    for (const c of vi.topComments) {
+    for (const c of vi.topComments ?? []) {
       allViComments.push(c);
     }
   }

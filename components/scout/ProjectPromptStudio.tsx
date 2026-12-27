@@ -288,6 +288,21 @@ export function ProjectPromptStudio({
     [project.id],
   );
 
+  // Reset component-local transient inputs/candidates whenever switching projects in-place
+  // so Project A's Phase 1 drafts, notices, or file-picker candidates never leak into Project B.
+  useEffect(() => {
+    setManualTranslateNote('');
+    setTranslatingManual(false);
+    setPhase1ImportOpen(false);
+    setPhase1RawInput('');
+    setPhase1ParsedOptions([]);
+    setPhase1ImportNotice('');
+    setPhase1SafCandidates(null);
+    setScriptAuditSafCandidates(null);
+    setScriptCheckSafCandidates(null);
+    setProjectMenuOpen(false);
+  }, [project.id]);
+
   const storedResearchSession = useResearch((s) => s.researchSessionsByProject[project.id] ?? null);
   const otherEpisodeTitlesSignature = useResearch((s) =>
     Object.entries(s.researchSessionsByProject)
@@ -766,7 +781,7 @@ export function ProjectPromptStudio({
         kind: 'article',
         id: story.id,
         title: story.title,
-        sourceOrChannel: story.publisher || 'Project article',
+        sourceOrChannel: story.source || story.publisher || 'Project article',
         url: story.url || undefined,
         note: ann?.note?.trim() || undefined,
         excerpt: excerpt || undefined,
@@ -1859,6 +1874,13 @@ export function ProjectPromptStudio({
             موضوع و زاویه دلخواه را وارد کنید؛ هویت کانال V2.1، CosyVoice 3 و تنظیمات خروجی مستقیم
             روی آن اعمال می‌شوند.
           </Text>
+          {!stage1SettingsGate.fieldsComplete && (
+            <Text style={[styles.toneHint, styles.faRtl, { color: palette.amber }]}>
+              {displayFaText(
+                `توجه: برخی تنظیمات دستی هنوز انتخاب نشده‌اند (${stage1SettingsGate.missingFieldsFa.join('، ')})؛ در پیش‌نمایش فعلی مقادیر پیش‌فرض پنهان اعمال می‌شوند. برای کنترل دقیق، آن‌ها را از تب تنظیمات مشخص کنید.`,
+              )}
+            </Text>
+          )}
           <View style={styles.group}>
             <Text style={[styles.groupLabel, styles.faRtl]}>
               عنوان یا موضوع دلخواه (انگلیسی یا فارسی)
@@ -1867,7 +1889,6 @@ export function ProjectPromptStudio({
               value={manualTopic}
               onChangeText={(val) => {
                 setManualTopic(val);
-                persistPrefs({ manualTopic: val });
                 setManualTranslateNote('');
                 resetFeedback();
               }}
@@ -1888,7 +1909,6 @@ export function ProjectPromptStudio({
               value={manualBrief}
               onChangeText={(val) => {
                 setManualBrief(val);
-                persistPrefs({ manualBrief: val });
                 setManualTranslateNote('');
                 resetFeedback();
               }}
@@ -1936,7 +1956,6 @@ export function ProjectPromptStudio({
               onPress={() => {
                 const next = !includeProjectLinksInManual;
                 setIncludeProjectLinksInManual(next);
-                persistPrefs({ includeProjectLinksInManual: next });
                 resetFeedback();
               }}
               style={[styles.toggleChip, includeProjectLinksInManual && styles.toggleChipActive]}
@@ -2127,7 +2146,6 @@ export function ProjectPromptStudio({
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setWorkflow(entry.id);
-                    persistPrefs({ workflow: entry.id });
                     resetFeedback();
                   }}
                   style={[styles.segmentOption, selected && styles.segmentOptionActive]}
@@ -2446,7 +2464,6 @@ export function ProjectPromptStudio({
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setMode(entry.id);
-                    persistPrefs({ mode: entry.id });
                     resetFeedback();
                   }}
                   style={[styles.modeTile, selected && styles.modeTileActive]}
@@ -2496,7 +2513,6 @@ export function ProjectPromptStudio({
                           accessibilityState={{ selected }}
                           onPress={() => {
                             setShortLength(opt.id);
-                            persistPrefs({ shortLength: opt.id });
                             resetFeedback();
                           }}
                           style={[styles.segmentOption, selected && styles.segmentOptionLive]}
@@ -2523,7 +2539,6 @@ export function ProjectPromptStudio({
                           accessibilityState={{ selected }}
                           onPress={() => {
                             setLongLength(opt.id);
-                            persistPrefs({ longLength: opt.id });
                             resetFeedback();
                           }}
                           style={[styles.segmentOption, selected && styles.segmentOptionLive]}
@@ -2575,7 +2590,6 @@ export function ProjectPromptStudio({
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setTone(entry.id);
-                    persistPrefs({ tone: entry.id });
                     resetFeedback();
                   }}
                   style={[styles.toneTile, selected && styles.toneTileActive]}
@@ -2625,7 +2639,6 @@ export function ProjectPromptStudio({
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setAudienceDepth(opt.id);
-                    persistPrefs({ audienceDepth: opt.id });
                     resetFeedback();
                   }}
                   style={[styles.segmentOption, selected && styles.segmentOptionActive]}
@@ -2658,7 +2671,6 @@ export function ProjectPromptStudio({
             value={customFocus}
             onChangeText={(val) => {
               setCustomFocus(val);
-              persistPrefs({ customFocus: val });
               resetFeedback();
             }}
             placeholder="مثلاً: مقایسه دقیق TON 618 با Phoenix A یا تاکید روی مسائل حل‌نشده..."
@@ -2724,7 +2736,6 @@ export function ProjectPromptStudio({
                         accessibilityState={{ selected }}
                         onPress={() => {
                           setPillar(p.id);
-                          persistPrefs({ pillar: p.id });
                           resetFeedback();
                         }}
                         style={[styles.toneChip, selected && styles.toneChipActive]}
@@ -2767,7 +2778,6 @@ export function ProjectPromptStudio({
                         accessibilityState={{ selected }}
                         onPress={() => {
                           setNarrativeMode(nm.id);
-                          persistPrefs({ narrativeMode: nm.id });
                           resetFeedback();
                         }}
                         style={[styles.segmentOption, selected && styles.segmentOptionActive]}
@@ -2811,7 +2821,6 @@ export function ProjectPromptStudio({
                         accessibilityState={{ selected }}
                         onPress={() => {
                           setProductionLevel(lv.id);
-                          persistPrefs({ productionLevel: lv.id });
                           resetFeedback();
                         }}
                         style={[styles.segmentOption, selected && styles.segmentOptionLive]}
@@ -2868,7 +2877,6 @@ export function ProjectPromptStudio({
                         accessibilityState={{ selected }}
                         onPress={() => {
                           setPersianStyle(opt.id);
-                          persistPrefs({ persianStyle: opt.id });
                           resetFeedback();
                         }}
                         style={[styles.segmentOption, selected && styles.segmentOptionActive]}

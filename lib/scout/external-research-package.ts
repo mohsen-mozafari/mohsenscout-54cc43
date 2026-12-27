@@ -6,6 +6,7 @@ import {
   getChannelPillarMeta,
   getNarrativeModeMeta,
   getProductionLevelMeta,
+  TARGET_WORD_BUDGETS,
   type ProductionLevelId,
   type ResolvedChannelPillarId,
   type ResolvedNarrativeModeId,
@@ -1224,20 +1225,20 @@ function resolveTargetWordCountHint(prefs?: ProjectStudioPrefs): {
   const mode = prefs?.mode ?? 'long';
   if (mode === 'short') {
     const targetLength = prefs?.shortLength ?? '45-60s';
-    const wordBudget =
-      targetLength === '30-45s'
-        ? '~75–115 spoken words (~152 wpm)'
-        : '~115–155 spoken words (~152 wpm)';
-    return { modeLabel: 'YouTube Short', targetLength, wordBudget };
+    const budget = TARGET_WORD_BUDGETS[targetLength] ?? TARGET_WORD_BUDGETS['45-60s'];
+    return {
+      modeLabel: 'YouTube Short',
+      targetLength,
+      wordBudget: `~${budget.targetWordsEn}`,
+    };
   }
   const targetLength = prefs?.longLength ?? '12-15m';
-  const wordBudget =
-    targetLength === '8-10m'
-      ? '~1,200–1,550 spoken words'
-      : targetLength === '18-25m'
-        ? '~2,700–3,800 spoken words'
-        : '~1,800–2,300 spoken words';
-  return { modeLabel: 'Long-Form YouTube Video', targetLength, wordBudget };
+  const budget = TARGET_WORD_BUDGETS[targetLength] ?? TARGET_WORD_BUDGETS['12-15m'];
+  return {
+    modeLabel: 'Long-Form YouTube Video',
+    targetLength,
+    wordBudget: `~${budget.targetWordsEn}`,
+  };
 }
 
 /**

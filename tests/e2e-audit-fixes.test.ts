@@ -1,6 +1,9 @@
 import assert from 'node:assert/strict';
+import { readdir, readFile } from 'node:fs/promises';
 import test from 'node:test';
+import { TARGET_WORD_BUDGETS } from '../lib/scout/channel-blueprint';
 import { buildTopicSemanticProfile } from '../lib/scout/research-brain';
+import { isLikelyShortsFarmOrOffTopicCandidate } from '../lib/scout/research-quality-helpers';
 import { auditEnglishScriptForHumanAndTts } from '../lib/scout/humanizer-audit';
 import { buildScriptAuditRequestPackage } from '../lib/scout/external-research-package';
 import { validateAndImportScriptAuditResponse } from '../lib/scout/external-research-import';
@@ -271,4 +274,274 @@ void test('buildProjectPrompt deduplicates official URL counts, scopes Act Beat 
   const cosyIdx = built.prompt.indexOf('=== COSYVOICE_TIMED_SCRIPT_START ===');
   const cleanIdx = built.prompt.indexOf('=== CLEAN_TTS_SCRIPT_START ===');
   assert.ok(cosyIdx > 0 && cleanIdx > cosyIdx);
+});
+
+void test('allowShorts permits legitimate science channels named Shorts while blocking spam farms', () => {
+  assert.equal(
+    isLikelyShortsFarmOrOffTopicCandidate({
+      channelTitle: 'NASA Shorts',
+      videoTitle: 'Enceladus Ice Plumes Explained #shorts',
+      durationSec: 52,
+      allowShorts: true,
+    }),
+    false,
+  );
+  assert.equal(
+    isLikelyShortsFarmOrOffTopicCandidate({
+      channelTitle: 'NASA Shorts',
+      videoTitle: 'Enceladus Ice Plumes Explained',
+      durationSec: 52,
+      allowShorts: false,
+    }),
+    true,
+  );
+  assert.equal(
+    isLikelyShortsFarmOrOffTopicCandidate({
+      channelTitle: 'Space Daily Clips',
+      videoTitle: 'Enceladus Ice Plumes #shorts',
+      durationSec: 52,
+      allowShorts: true,
+    }),
+    true,
+  );
+  assert.equal(
+    isLikelyShortsFarmOrOffTopicCandidate({
+      channelTitle: 'Cosmos TikTok Edits',
+      videoTitle: 'Saturn Moon Fact #shorts',
+      durationSec: 45,
+      allowShorts: true,
+    }),
+    true,
+  );
+});
+
+void test('buildProjectPrompt excludes unpublished arXiv preprints from official institutional source counts', () => {
+  const session: ExternalResearchSession = {
+    topic: "Enceladus's Hidden Ocean",
+    workflowState: 'ready_for_prompt',
+    resolvedPillar: 'worlds_beyond_earth',
+    resolvedNarrativeMode: 'investigation',
+    selectedCosyCodes: ['A', 'B', 'G', 'N', 'F', 'Q'],
+    roundsCompleted: 1,
+    sufficiencyMet: true,
+    sufficiencyStatus: 'sufficient',
+    sufficiencyReason: 'OK',
+    projectFingerprint: 'fp_r1_enc_test',
+    researchFingerprint: 'fp_r1_enc_test',
+    plan: {
+      rationaleFa: 'Test',
+      source: 'external_ai_validated',
+      youtubeSearch: {
+        query: 'Enceladus ocean NASA',
+        order: 'relevance',
+        duration: 'medium',
+        days: 0,
+        count: 30,
+        language: 'en',
+        region: '',
+        definition: 'any',
+        caption: 'any',
+        eventType: 'any',
+      },
+      opportunityRadar: {
+        query: 'Enceladus plume mystery',
+        order: 'viewCount',
+        duration: 'any',
+        days: 365,
+        count: 30,
+        language: 'en',
+        region: '',
+      },
+      pythonScout: {
+        enabled: true,
+        topic: 'Enceladus ocean',
+        since: 'year',
+        length: 'any',
+        sort: 'breakout',
+        maxResults: 30,
+      },
+      channelAnalyzerTargets: [],
+      videoIntelEnabled: false,
+      videoIntelMaxVideos: 0,
+      externalWebResearchQueries: [],
+      warnings: [],
+    },
+    audit: {
+      qualityPassed: true,
+      refinementNeeded: false,
+      completenessNoteFa: 'OK',
+      engineCoverage: [],
+      acceptedVideos: [],
+      acceptedChannels: [],
+      rejectedItems: [],
+      crossEngineInsights: [],
+      channelInsights: [],
+      titleAndHookSignals: [],
+      scienceGaps: [],
+      productionResearchNeeds: [],
+      missingRequirements: [],
+      candidateAngles: [],
+      factClaims: [],
+      webFindings: [
+        {
+          title: 'Unpublished arXiv preprint on Enceladus plumes',
+          url: 'https://arxiv.org/abs/2601.12345',
+          sourceName: 'arXiv',
+          sourceType: 'preprint',
+          publishedOrYear: '2026',
+          keyFact: 'Preliminary model.',
+          epistemicStatus: 'hypothesis',
+          isPreprint: true,
+          peerReviewed: false,
+          verificationStatus: 'ai_reported_unverified',
+        },
+        {
+          title: 'Cassini Enceladus Overview',
+          url: 'https://science.nasa.gov/mission/cassini/science/enceladus/',
+          sourceName: 'NASA Science',
+          sourceType: 'institutional',
+          publishedOrYear: '2024',
+          keyFact: 'NASA mission facts.',
+          epistemicStatus: 'measured',
+          isPreprint: false,
+          peerReviewed: false,
+          verificationStatus: 'local_verified',
+        },
+      ],
+      episodeBrief: {
+        unfairAdvantageAngle: 'Cassini tasted an alien ocean through a geyser',
+        keyPhysicalMechanisms: ['Tidal heating', 'Ice plume ejection'],
+        commonMisconceptions: [],
+        openQuestions: [],
+        recommendedTitles: [],
+        recommendedHooks: [],
+        seoPrimaryKeywords: ['Enceladus ocean'],
+        disambiguatedSearchQueries: [],
+        persianSummaryFa: 'خلاصه تست',
+        executiveSummary: 'Summary',
+      },
+    },
+    externalSources: [],
+    searchQueries: [],
+    counts: {
+      youtubeRaw: 0,
+      youtubeAccepted: 0,
+      radarRaw: 0,
+      radarAccepted: 0,
+      pythonRaw: 0,
+      pythonAccepted: 0,
+      channelsRaw: 0,
+      channelsAccepted: 0,
+      webSources: 2,
+      externalSourcesAccepted: 0,
+      invalidRefsRejected: 0,
+      localRuns: 0,
+      cachedRuns: 0,
+      failedRuns: 0,
+    },
+    completedAt: '2026-12-27T12:00:00Z',
+  };
+
+  const built = buildProjectPrompt({
+    project: {
+      id: 'proj_enc_preprint',
+      name: "Enceladus's Hidden Ocean",
+      description: 'Test',
+      storyIds: [],
+      videoIds: [],
+      createdAt: 1,
+      updatedAt: 1,
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    workflow: 'single',
+    mode: 'long',
+    targetLength: '8-10m',
+    tone: 'storytelling',
+    audienceDepth: 'broad',
+    pillar: 'worlds_beyond_earth',
+    narrativeMode: 'investigation',
+    productionLevel: 'standard',
+    promptSourceMode: 'research',
+    researchSession: session,
+  });
+
+  const officialGap = built.audit.gaps.find((g) => g.id === 'no-official-source');
+  assert.ok(officialGap);
+  assert.match(officialGap.labelFa, /^1 منبع رسمی/);
+  assert.doesNotMatch(officialGap.labelFa, /arXiv/i);
+
+  const sourceGap = built.audit.gaps.find((g) => g.id === 'no-stories');
+  assert.ok(sourceGap);
+  assert.match(sourceGap.labelFa, /^2 منبع یکتای وب/);
+});
+
+void test('Stage D word-budget hint reuses TARGET_WORD_BUDGETS from channel-blueprint.ts', () => {
+  const pkgLong = buildScriptAuditRequestPackage({
+    projectId: 'proj_wb_long',
+    topic: 'Enceladus Ocean',
+    scriptText: 'Short sample script.',
+    prefs: { mode: 'long', longLength: '8-10m', updatedAt: 1 },
+    useResearchIdentityFingerprint: true,
+    requestId: 'audit_wb_1',
+    createdAt: '2026-12-27T12:00:00Z',
+  });
+  assert.ok(pkgLong.content.includes(TARGET_WORD_BUDGETS['8-10m'].targetWordsEn));
+
+  const pkgShort = buildScriptAuditRequestPackage({
+    projectId: 'proj_wb_short',
+    topic: 'Enceladus Short',
+    scriptText: 'Short sample script.',
+    prefs: { mode: 'short', shortLength: '30-45s', updatedAt: 1 },
+    useResearchIdentityFingerprint: true,
+    requestId: 'audit_wb_2',
+    createdAt: '2026-12-27T12:00:00Z',
+  });
+  assert.ok(pkgShort.content.includes(TARGET_WORD_BUDGETS['30-45s'].targetWordsEn));
+});
+
+void test('Studio state reset, deduped persistPrefs, ManualResearchPipelineCard step-3/fingerprint/pruning, and CI test script parity', async () => {
+  const [studioSrc, cardSrc, pkgRaw, testFiles] = await Promise.all([
+    readFile(new URL('../components/scout/ProjectPromptStudio.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../components/scout/ManualResearchPipelineCard.tsx', import.meta.url), 'utf8'),
+    readFile(new URL('../package.json', import.meta.url), 'utf8'),
+    readdir(new URL('.', import.meta.url)),
+  ]);
+
+  // 1) ProjectPromptStudio resets transient local states when project.id changes
+  assert.match(studioSrc, /setPhase1RawInput\(''\);[\s\S]{0,400}\}, \[project\.id\]\);/);
+  // 2) Uses story.source display name before raw site URL
+  assert.match(studioSrc, /sourceOrChannel:\s*story\.source\s*\|\|\s*story\.publisher/);
+  // 3) No duplicate setXxx(...); persistPrefs(...) in ProjectPromptStudio
+  assert.doesNotMatch(
+    studioSrc,
+    /set(?:Workflow|Mode|Tone|AudienceDepth|LongLength|ShortLength|Pillar|NarrativeMode|ProductionLevel|PersianStyle|IncludeProjectLinksInManual|CustomFocus|ManualTopic|ManualBrief)\([^)]*\);\s*persistPrefs\(/,
+  );
+  // 4) Non-blocking manual-mode notice when required settings are still unselected
+  assert.match(studioSrc, /مقادیر پیش‌فرض پنهان اعمال می‌شوند/);
+
+  // 5) ManualResearchPipelineCard fixes Step 3 / Stage B Persian copy slips
+  assert.doesNotMatch(cardSrc, /منتظر پاسخ مرحله ۲|ممیزی مرحله ۲ ثبت شد|پاسخ مرحله ۲ رد شد|پاسخ مرحله ۲ ثبت شد|بسته مرحله ۲ را به AI/);
+  // 6) applyImportedText uses targetFingerprint (never closure-captured fingerprint)
+  const applyStart = cardSrc.indexOf('const applyImportedText = async (');
+  const applyEnd = cardSrc.indexOf('const handlePickFileForStage =', applyStart);
+  assert.ok(applyStart > 0 && applyEnd > applyStart);
+  const applyBody = cardSrc.slice(applyStart, applyEnd);
+  assert.ok(applyBody.includes('targetFingerprint'));
+  assert.doesNotMatch(applyBody, /currentFingerprint:\s*fingerprint\b|expectedProjectFingerprint:\s*fingerprint\b|projectFingerprint:\s*fingerprint\b|researchFingerprint:\s*fingerprint\b/);
+  // 7) Re-curation prunes factClaims whose evidenceRefs were rejected
+  assert.ok(cardSrc.includes('isRefRejectedOnRecuration'));
+  assert.ok(cardSrc.includes('mergedFactClaimsOnRecuration'));
+
+  // 8) Every tests/*.test.ts file is listed in package.json "test" script
+  const pkg = JSON.parse(pkgRaw) as { scripts: { test: string } };
+  const allTestFiles = testFiles.filter((f) => f.endsWith('.test.ts')).sort();
+  for (const file of allTestFiles) {
+    assert.ok(
+      pkg.scripts.test.includes(`tests/${file}`),
+      `CI test script in package.json is missing tests/${file}`,
+    );
+  }
 });

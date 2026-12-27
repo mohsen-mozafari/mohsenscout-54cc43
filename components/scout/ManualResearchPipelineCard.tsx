@@ -306,9 +306,9 @@ function workflowLabelFa(state: ManualPipelineWorkflowState): string {
     case 'local_research_complete':
       return 'داده ۴ موتور آماده';
     case 'curation_package_ready':
-      return 'منتظر پاسخ مرحله ۲';
+      return 'منتظر پاسخ مرحله ۳ (Stage B)';
     case 'curation_response_validated':
-      return 'ممیزی مرحله ۲ ثبت شد';
+      return 'ممیزی مرحله ۳ ثبت شد';
     case 'followup_package_ready':
       return 'منتظر پاسخ پیگیری';
     case 'ready_for_prompt':
@@ -1143,12 +1143,32 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
         setTargetError('متن پاسخ AI خالی است.');
         return;
       }
+      const targetProjectRecord =
+        targetProjectId === projectId
+          ? undefined
+          : useResearch.getState().projects.find((p) => p.id === targetProjectId);
+      const targetTopic =
+        targetProjectId === projectId
+          ? topic
+          : (targetProjectRecord?.name?.trim() ?? targetSession?.topic ?? topic);
+      const targetBrief =
+        targetProjectId === projectId ? brief : (targetProjectRecord?.description?.trim() ?? '');
+      const targetPrefsForFp =
+        targetProjectId === projectId
+          ? prefs
+          : useResearch.getState().projectStudioPrefsByProject[targetProjectId];
+      const targetFingerprint =
+        targetProjectId === projectId
+          ? fingerprint
+          : computeResearchIdentityFingerprintFromPrefs({
+              projectId: targetProjectId,
+              topic: targetTopic,
+              brief: targetBrief,
+              prefs: targetPrefsForFp,
+            });
       if (stage === 'discovery') {
-        const targetPrefs =
-          targetProjectId === projectId
-            ? prefs
-            : useResearch.getState().projectStudioPrefsByProject[targetProjectId];
-        const gateCheck = verifyStage1SettingsGate({ topic, prefs: targetPrefs });
+        const targetPrefs = targetPrefsForFp;
+        const gateCheck = verifyStage1SettingsGate({ topic: targetTopic, prefs: targetPrefs });
         if (!gateCheck.unlocked) {
           setTargetError(gateCheck.reasonFa);
           return;
@@ -1165,14 +1185,14 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           targetSession,
           'discovery',
           expectedRound,
-          fingerprint,
+          targetFingerprint,
         );
         const res = validateAndImportDiscoveryResponse({
           rawText: trimmed,
-          topic,
+          topic: targetTopic,
           expectedRequestId: expectedId,
           acceptedRequestIds,
-          expectedProjectFingerprint: fingerprint,
+          expectedProjectFingerprint: targetFingerprint,
           expectedRoundIndex: expectedRound,
         });
         if (!res.ok || !res.plan) {
@@ -1189,8 +1209,8 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           executionSource: 'external_ai_validated',
           approvedRequestId: boundId,
           approvedRoundIndex: expectedRound,
-          approvedFingerprint: fingerprint,
-          approvedResearchFingerprint: fingerprint,
+          approvedFingerprint: targetFingerprint,
+          approvedResearchFingerprint: targetFingerprint,
           userAdjustedFields: [],
           followupUpdatedEngines: undefined,
         };
@@ -1199,8 +1219,8 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           requestId: boundId,
           stage: 'discovery',
           roundIndex: expectedRound,
-          projectFingerprint: fingerprint,
-          researchFingerprint: fingerprint,
+          projectFingerprint: targetFingerprint,
+          researchFingerprint: targetFingerprint,
           importedAt: new Date().toISOString(),
           valid: true,
           errors: [],
@@ -1237,7 +1257,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       if (stage === 'curation') {
         const targetSnapshotLink = verifySnapshotLinkage({
           session: targetSession,
-          currentFingerprint: fingerprint,
+          currentFingerprint: targetFingerprint,
         });
         if (!targetSnapshotLink.linked) {
           setTargetError(
@@ -1257,26 +1277,26 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
             (imp) =>
               imp.stage === 'curation' &&
               imp.valid &&
-              fingerprintMatches(fingerprint, imp.projectFingerprint, imp.researchFingerprint),
+              fingerprintMatches(targetFingerprint, imp.projectFingerprint, imp.researchFingerprint),
           ).length ?? 0) + 1;
         const acceptedRequestIds = collectAcceptedRequestIds(
           targetSession,
           'curation',
           curationRound,
-          fingerprint,
+          targetFingerprint,
         );
         const res = validateAndImportCurationResponse({
           rawText: trimmed,
           expectedRequestId: expectedId,
           acceptedRequestIds,
-          expectedProjectFingerprint: fingerprint,
+          expectedProjectFingerprint: targetFingerprint,
           expectedRoundIndex: curationRound,
           snapshot: targetSession.researchSnapshot,
         });
         if (!res.ok || !res.audit) {
           const joinedErr = res.errors.join(' | ');
           setTargetValidationError('curation', joinedErr);
-          setTargetError(`پاسخ مرحله ۲ رد شد: ${joinedErr}`);
+          setTargetError(`پاسخ مرحله ۳ (Stage B) رد شد: ${joinedErr}`);
           return;
         }
         setTargetValidationError('curation', null);
@@ -1356,11 +1376,50 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           const rk = (r.idOrHandle || r.label).trim().toLowerCase();
           if (rk) prevRejectedMap.set(rk, r);
         }
-        const existingClaimKeysOnRecuration = new Set(
-          (isRecuration ? (targetSession.audit.factClaims ?? []) : []).map((fc) =>
-            fc.claim.trim().toLowerCase(),
-          ),
-        );
+        const isRefRejectedOnRecuration = (rawRef: string): boolean => {
+          const trimmedRef = rawRef.trim();
+          if (!trimmedRef) return false;
+          const lowerRef = trimmedRef.toLowerCase();
+          if (rejectedKeysOnRecuration.has(lowerRef)) return true;
+          if (/^https?:\/\//i.test(trimmedRef)) {
+            const canonRef = canonicalizeWebUrl(trimmedRef).toLowerCase();
+            if (rejectedKeysOnRecuration.has(canonRef)) return true;
+          }
+          return false;
+        };
+        const mergedFactClaimsOnRecuration = (() => {
+          const mergedMap = new Map<
+            string,
+            NonNullable<ExternalResearchSession['audit']['factClaims']>[number]
+          >();
+          if (isRecuration) {
+            for (const fc of targetSession.audit.factClaims ?? []) {
+              const key = fc.claim.trim().toLowerCase();
+              if (!key) continue;
+              const survivingRefs = fc.evidenceRefs.filter((ref) => !isRefRejectedOnRecuration(ref));
+              // Prune claims whose ONLY evidence references were invalidated in this re-curation round.
+              if (fc.evidenceRefs.length > 0 && survivingRefs.length === 0) continue;
+              mergedMap.set(
+                key,
+                survivingRefs.length === fc.evidenceRefs.length
+                  ? fc
+                  : {
+                      ...fc,
+                      evidenceRefs: survivingRefs,
+                      unresolvedEvidenceRefs: fc.unresolvedEvidenceRefs?.filter(
+                        (ref) => !isRefRejectedOnRecuration(ref),
+                      ),
+                    },
+              );
+            }
+          }
+          for (const fc of res.audit.factClaims ?? []) {
+            const key = fc.claim.trim().toLowerCase();
+            if (!key) continue;
+            mergedMap.set(key, fc);
+          }
+          return [...mergedMap.values()];
+        })();
         const mergedAnglesOnRecuration = (() => {
           const seen = new Set<string>();
           const combined: NonNullable<ExternalResearchSession['audit']['candidateAngles']> = [];
@@ -1382,12 +1441,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
               acceptedChannels: [...prevAcceptedChannelsMap.values()],
               webFindings: [...prevWebFindingsMap.values()],
               rejectedItems: [...prevRejectedMap.values()],
-              factClaims: [
-                ...(targetSession.audit.factClaims ?? []),
-                ...(res.audit.factClaims ?? []).filter(
-                  (fc) => !existingClaimKeysOnRecuration.has(fc.claim.trim().toLowerCase()),
-                ),
-              ],
+              factClaims: mergedFactClaimsOnRecuration,
               crossEngineInsights: unionStringArrays(
                 targetSession.audit.crossEngineInsights,
                 res.audit.crossEngineInsights,
@@ -1428,7 +1482,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           hasYouTubeApiKey: hasYtKey,
           quotaLimited: isSnapshotQuotaLimited(targetSession.researchSnapshot),
           userOverride: targetSession.completenessOverride,
-          currentFingerprint: fingerprint,
+          currentFingerprint: targetFingerprint,
         });
         const counts = computeCounts({
           snapshot: targetSession.researchSnapshot,
@@ -1442,8 +1496,8 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           requestId: boundId,
           stage: 'curation',
           roundIndex: curationRound,
-          projectFingerprint: fingerprint,
-          researchFingerprint: fingerprint,
+          projectFingerprint: targetFingerprint,
+          researchFingerprint: targetFingerprint,
           snapshotCapturedAt: targetSession.researchSnapshot.collectedAt,
           snapshotPlanRequestId: targetSession.researchSnapshot.planRequestId,
           importedAt: new Date().toISOString(),
@@ -1496,7 +1550,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
         setTargetDraft('curation', '');
         setTargetPickedFile('curation', null);
         flashTargetNotice(
-          `پاسخ مرحله ۲ ثبت شد (${selectedCount} ارجاع معتبر، ${mergedExternal.length} منبع وب، ${res.invalidRefsRejected} ارجاع جعلی ردشده).`,
+          `پاسخ مرحله ۳ (Stage B) ثبت شد (${selectedCount} ارجاع معتبر، ${mergedExternal.length} منبع وب، ${res.invalidRefsRejected} ارجاع جعلی ردشده).`,
         );
         return;
       }
@@ -1504,7 +1558,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       // followup stage (strictly guarded by Stage 4 authorization)
       const targetStage4Auth = verifyStage4Authorization({
         session: targetSession,
-        currentFingerprint: fingerprint,
+        currentFingerprint: targetFingerprint,
       });
       if (!targetSession || !targetStage4Auth.authorized) {
         setTargetError(
@@ -1523,13 +1577,13 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
         targetSession,
         'followup',
         nextRound,
-        fingerprint,
+        targetFingerprint,
       );
       const res = validateAndImportFollowupResponse({
         rawText: trimmed,
         expectedRequestId: expectedId,
         acceptedRequestIds,
-        expectedProjectFingerprint: fingerprint,
+        expectedProjectFingerprint: targetFingerprint,
         expectedRoundIndex: nextRound,
         snapshot: targetSession.researchSnapshot,
         existingExternalSources: targetSession.externalSources,
@@ -1744,15 +1798,15 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
         hasYouTubeApiKey: hasYtKey,
         quotaLimited: isSnapshotQuotaLimited(prevSession.researchSnapshot),
         userOverride: prevSession.completenessOverride,
-        currentFingerprint: fingerprint,
+        currentFingerprint: targetFingerprint,
       });
       const importRec: ResearchImportRecord = {
         id: `fup_${boundId}`,
         requestId: boundId,
         stage: 'followup',
         roundIndex: nextRound,
-        projectFingerprint: fingerprint,
-        researchFingerprint: fingerprint,
+        projectFingerprint: targetFingerprint,
+        researchFingerprint: targetFingerprint,
         importedAt: new Date().toISOString(),
         valid: true,
         errors: [],
@@ -2255,7 +2309,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
             {stage === 'discovery'
               ? 'وارد کردن پاسخ JSON مرحله ۱ (پلان)'
               : stage === 'curation'
-                ? 'وارد کردن پاسخ JSON مرحله ۲ (ممیزی و منابع وب)'
+                ? 'وارد کردن پاسخ JSON مرحله ۳ (Stage B — ممیزی و منابع وب)'
                 : 'وارد کردن پاسخ JSON پیگیری (Follow-up)'}
           </Text>
           <FastPressable
@@ -2994,8 +3048,8 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           ) : (
             <>
               <Text style={[styles.stepDesc, styles.faRtl]}>
-                Snapshot واقعی آماده است؛ بسته مرحله ۲ را به AI بدهید تا نویزها حذف و منابع علمی
-                اضافه شوند.
+                Snapshot واقعی آماده است؛ بسته مرحله ۳ (Stage B) را به AI بدهید تا نویزها حذف و منابع
+                علمی اضافه شوند.
               </Text>
               <View style={styles.pairedGroup}>
                 <Text style={[styles.pairedLabel, styles.faRtl]}>ارسال بسته ممیزی به AI</Text>

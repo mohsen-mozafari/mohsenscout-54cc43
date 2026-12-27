@@ -1,6 +1,10 @@
 import { collectSnapshotUrls, formatFourEngineSnapshotForPrompt } from './four-engine-research';
 import { evaluateLocalCompletenessGate } from './research-coordinator';
-import { canonicalizeWebUrl, toEnglishPromptDiagnostic } from './research-quality-helpers';
+import {
+  canonicalizeWebUrl,
+  classifyScientificWebSource,
+  toEnglishPromptDiagnostic,
+} from './research-quality-helpers';
 import type { ExternalResearchSession } from './research-types';
 import type { LiveResearchSummary } from './live-research-types';
 import {
@@ -590,20 +594,51 @@ function countWords(text: string): number {
 }
 
 const OFFICIAL_SPACE_HOST_RE =
-  /(?:^|\.)(?:nasa\.gov|esa\.int|webbtelescope\.org|hubblesite\.org|stsci\.edu|jpl\.nasa\.gov|arxiv\.org|nature\.com|science\.org|iopscience\.iop\.org|eso\.org|cern\.ch)$/i;
+  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|webbtelescope\.org|hubblesite\.org|stsci\.edu|jpl\.nasa\.gov|nature\.com|science\.org|iopscience\.iop\.org|academic\.oup\.com|aanda\.org|aps\.org|agu\.org|pnas\.org|eso\.org|noirlab\.edu|ligo\.caltech\.edu|almaobservatory\.org|cern\.ch)$/i;
 const STRICT_OFFICIAL_PUBLISHER_RE =
-  /^(?:nasa|esa|european space agency|stsci|space telescope science institute|jpl|jet propulsion laboratory|arxiv|nature|science|eso|european southern observatory|cern)(?:\s*(?:\/|-|—|:)\s*.+)?$/i;
+  /^(?:nasa|esa|european space agency|stsci|space telescope science institute|jpl|jet propulsion laboratory|nature|science|eso|european southern observatory|cern)(?:\s*(?:\/|-|—|:)\s*.+)?$/i;
 
-function isOfficialSpaceFindingUrl(url: string, sourceName: string): boolean {
+function narrowSourceType(
+  raw?: string,
+): ExternalResearchSession['externalSources'][number]['sourceType'] {
+  if (
+    raw === 'primary' ||
+    raw === 'peer_reviewed' ||
+    raw === 'preprint' ||
+    raw === 'institutional' ||
+    raw === 'news' ||
+    raw === 'other'
+  ) {
+    return raw;
+  }
+  return undefined;
+}
+
+function isOfficialSpaceFindingUrl(
+  url: string,
+  sourceName: string,
+  meta?: {
+    domain?: string;
+    sourceType?: ExternalResearchSession['externalSources'][number]['sourceType'];
+    doi?: string;
+    isPreprint?: boolean;
+    peerReviewed?: boolean;
+  },
+): boolean {
   const trimmedUrl = url.trim();
   if (trimmedUrl) {
-    try {
-      const host = new URL(trimmedUrl).hostname.replace(/^www\./i, '').toLowerCase();
-      return OFFICIAL_SPACE_HOST_RE.test(host);
-    } catch {
-      return false;
-    }
+    const cls = classifyScientificWebSource({
+      url: trimmedUrl,
+      domain: meta?.domain,
+      sourceType: meta?.sourceType,
+      doi: meta?.doi,
+      isPreprint: meta?.isPreprint,
+      peerReviewed: meta?.peerReviewed,
+    });
+    if (cls.isPreprint) return false;
+    return Boolean(cls.host) && OFFICIAL_SPACE_HOST_RE.test(cls.host);
   }
+  if (meta?.isPreprint || meta?.sourceType === 'preprint') return false;
   return STRICT_OFFICIAL_PUBLISHER_RE.test(sourceName.trim());
 }
 
@@ -822,7 +857,15 @@ function buildDataAudit(params: {
     const key = normalizeAuditSourceUrl(w.url) || `finding:${(w.title || w.sourceName || '').trim().toLowerCase()}`;
     if (!key) continue;
     uniqueSessionSourceKeys.add(key);
-    if (isOfficialSpaceFindingUrl(w.url, w.sourceName)) {
+    if (
+      isOfficialSpaceFindingUrl(w.url, w.sourceName, {
+        domain: w.domain,
+        sourceType: narrowSourceType(w.sourceType),
+        doi: w.doi,
+        isPreprint: w.isPreprint,
+        peerReviewed: w.peerReviewed,
+      })
+    ) {
       uniqueSessionOfficialKeys.add(key);
     }
   }
@@ -830,7 +873,15 @@ function buildDataAudit(params: {
     const key = normalizeAuditSourceUrl(s.url) || `ext:${(s.title || s.publisher || '').trim().toLowerCase()}`;
     if (!key) continue;
     uniqueSessionSourceKeys.add(key);
-    if (isOfficialSpaceFindingUrl(s.url, s.publisher ?? s.domain ?? '')) {
+    if (
+      isOfficialSpaceFindingUrl(s.url, s.publisher ?? s.domain ?? '', {
+        domain: s.domain,
+        sourceType: s.sourceType,
+        doi: s.doi,
+        isPreprint: s.isPreprint,
+        peerReviewed: s.peerReviewed,
+      })
+    ) {
       uniqueSessionOfficialKeys.add(key);
     }
   }
@@ -879,7 +930,7 @@ function buildDataAudit(params: {
       id: 'no-official-source',
       severity: 'info',
       resolved: true,
-      labelFa: `${autoMatchedOfficialCount} منبع رسمی خودکار (مثل NASA/ESA/arXiv) از موتور اخبار اضافه شد.`,
+      labelFa: `${autoMatchedOfficialCount} منبع رسمی خودکار (مثل NASA/ESA/ژورنال داوری‌شده) از موتور اخبار اضافه شد.`,
       promptNoteEn: `0 directly linked official stories, BUT ${autoMatchedOfficialCount} official auto-matched source(s) are included in Section 6. Verify key claims against primary papers.`,
     });
   } else if (sessionOfficialCount > 0) {
@@ -888,17 +939,17 @@ function buildDataAudit(params: {
       id: 'no-official-source',
       severity: 'info',
       resolved: true,
-      labelFa: `${sessionOfficialCount} منبع رسمی (NASA/ESA/arXiv/...) در پاسخ AI خارجی گزارش شده (قبل از ضبط لینک را باز و بررسی کن).`,
-      promptNoteEn: `${sessionOfficialCount} institutional URL(s) were reported by the external AI in Section 6 (AI-reported; verify independently).`,
+      labelFa: `${sessionOfficialCount} منبع رسمی/داوری‌شده (NASA/ESA/ژورنال علمی؛ بدون احتساب پری‌پرینت) در پاسخ AI خارجی گزارش شده (قبل از ضبط لینک را باز و بررسی کن).`,
+      promptNoteEn: `${sessionOfficialCount} institutional or peer-reviewed URL(s) (excluding unpublished preprints) were reported by the external AI in Section 6 (AI-reported; verify independently).`,
     });
   } else {
     gaps.push({
       id: 'no-official-source',
       severity: 'critical',
       resolved: false,
-      labelFa: 'هیچ منبع علمی رسمی (مثل NASA، ESA، JPL یا arXiv) ثبت نشده است.',
+      labelFa: 'هیچ منبع علمی رسمی یا داوری‌شده (مثل NASA، ESA، JPL یا ژورنال علمی) ثبت نشده است.',
       promptNoteEn:
-        'NO official institutional sources (NASA, ESA, JPL, STScI, EHT, CERN, peer-reviewed journals) are attached in the packet.',
+        'NO official institutional or peer-reviewed sources (NASA, ESA, JPL, STScI, EHT, CERN, peer-reviewed journals) are attached in the packet.',
     });
   }
 

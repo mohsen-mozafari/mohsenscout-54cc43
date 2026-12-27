@@ -202,8 +202,9 @@ export function stripPersianForEnglishQuery(raw: string, fallback: string): stri
   return fallbackClean || 'astrophysics space science';
 }
 
-const SHORTS_FARM_CHANNEL_RE =
-  /\b(shorts|short clips|daily clips|reels|tiktok|viral clips|memes?|memeclips|edits)\b/i;
+const SPAM_CLIP_FARM_CHANNEL_RE =
+  /\b(short clips|daily clips|clips daily|daily shorts|shorts daily|viral shorts|shorts farm|clip farm|reels|tiktok|viral clips|memes?|memeclips|edits)\b/i;
+const SHORTS_ONLY_CHANNEL_RE = /\bshorts\b/i;
 const SHORTS_HASH_OR_MEME_RE =
   /(?:^|\s)#shorts\b|\bjoke\s+compilation\b|\bmeme\s+compilation\b|\bfunny\s+clips?\b/i;
 const SHORT_CLIP_TITLE_RE = /\bshort\s+clip\b/i;
@@ -219,7 +220,8 @@ export function isLikelyShortsFarmOrOffTopicCandidate(params: {
   const ch = (params.channelTitle ?? '').trim();
   const title = (params.videoTitle ?? '').trim();
   if (OFF_TOPIC_NOISE_RE.test(title) || OFF_TOPIC_NOISE_RE.test(ch)) return true;
-  if (SHORTS_FARM_CHANNEL_RE.test(ch)) return true;
+  if (SPAM_CLIP_FARM_CHANNEL_RE.test(ch)) return true;
+  if (!params.allowShorts && SHORTS_ONLY_CHANNEL_RE.test(ch)) return true;
   if (SHORTS_HASH_OR_MEME_RE.test(title)) {
     if (
       params.allowShorts &&
