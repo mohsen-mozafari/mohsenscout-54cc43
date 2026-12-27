@@ -597,6 +597,14 @@ function isOfficialSpaceFindingUrl(url: string, sourceName: string): boolean {
   );
 }
 
+function normalizeAuditSourceUrl(raw?: string | null): string {
+  return (raw ?? '')
+    .trim()
+    .toLowerCase()
+    .replace(/#.*$/, '')
+    .replace(/\/+$/, '');
+}
+
 function buildDataAudit(params: {
   stories: Story[];
   videos: Video[];
@@ -800,12 +808,26 @@ function buildDataAudit(params: {
   const sessionExternalSources = researchSession?.externalSources ?? [];
   const sessionAcceptedVideos = researchSession?.audit.acceptedVideos ?? [];
   const sessionAcceptedChannels = researchSession?.audit.acceptedChannels ?? [];
-  const sessionOfficialCount =
-    sessionWebFindings.filter((w) => isOfficialSpaceFindingUrl(w.url, w.sourceName)).length +
-    sessionExternalSources.filter((s) =>
-      isOfficialSpaceFindingUrl(s.url, s.publisher ?? s.domain ?? ''),
-    ).length;
-  const sessionSourceTotal = sessionWebFindings.length + sessionExternalSources.length;
+  const uniqueSessionSourceKeys = new Set<string>();
+  const uniqueSessionOfficialKeys = new Set<string>();
+  for (const w of sessionWebFindings) {
+    const key = normalizeAuditSourceUrl(w.url) || `finding:${(w.title || w.sourceName || '').trim().toLowerCase()}`;
+    if (!key) continue;
+    uniqueSessionSourceKeys.add(key);
+    if (isOfficialSpaceFindingUrl(w.url, w.sourceName)) {
+      uniqueSessionOfficialKeys.add(key);
+    }
+  }
+  for (const s of sessionExternalSources) {
+    const key = normalizeAuditSourceUrl(s.url) || `ext:${(s.title || s.publisher || '').trim().toLowerCase()}`;
+    if (!key) continue;
+    uniqueSessionSourceKeys.add(key);
+    if (isOfficialSpaceFindingUrl(s.url, s.publisher ?? s.domain ?? '')) {
+      uniqueSessionOfficialKeys.add(key);
+    }
+  }
+  const sessionOfficialCount = uniqueSessionOfficialKeys.size;
+  const sessionSourceTotal = uniqueSessionSourceKeys.size;
   const sessionMechanismsCount =
     researchSession?.audit.episodeBrief?.keyPhysicalMechanisms.length ?? 0;
 
@@ -826,8 +848,8 @@ function buildDataAudit(params: {
       id: 'no-stories',
       severity: 'info',
       resolved: true,
-      labelFa: `${sessionWebFindings.length} یافته وب و ${sessionExternalSources.length} منبع خارجی (گزارش‌شده توسط AI خارجی — نیازمند بررسی مستقل) ثبت شد.`,
-      promptNoteEn: `${sessionWebFindings.length} web finding(s) and ${sessionExternalSources.length} external AI-reported source(s) are included in Section 6 (not independently verified by app).`,
+      labelFa: `${sessionSourceTotal} منبع یکتای وب (گزارش‌شده توسط AI خارجی — نیازمند بررسی مستقل؛ از ${sessionWebFindings.length} یافته و ${sessionExternalSources.length} رکورد خارجی) ثبت شد.`,
+      promptNoteEn: `${sessionSourceTotal} unique external AI-reported source(s) are included in Section 6 (deduplicated across ${sessionWebFindings.length} web finding(s) and ${sessionExternalSources.length} external source record(s); not independently verified by app).`,
     });
   } else {
     gaps.push({
@@ -2966,6 +2988,7 @@ function buildHumanEnglishAndViralRules(
   mode: ProjectPromptMode,
   includeCosyVoicePlan: boolean,
   workflow: PromptWorkflow = 'single',
+  targetLength?: PromptTargetLength,
 ): string {
   if (workflow === 'phase1') {
     return [
@@ -3002,11 +3025,17 @@ function buildHumanEnglishAndViralRules(
       '- **Positive Viral Engineering & Retention Blueprint:**',
       ...(mode === 'short'
         ? [
-            '  - **Short Beat Map:** `30-45s` = **75–115 words** (0–3s Hook 12–18w → Escalation 30–48w → Twist 22–32w → Loop 10–16w) | `45-60s` = **115–155 words** (0–3s Hook 14–20w → Evidence 45–60w → Re-Hook 38–50w → Loop 16–24w).',
+            targetLength === '30-45s'
+              ? '  - **Active Short Beat Map (`30-45s`):** **75–115 words** (0–3s Hook 12–18w → Escalation 30–48w → Twist 22–32w → Loop 10–16w).'
+              : '  - **Active Short Beat Map (`45-60s`):** **115–155 words** (0–3s Hook 14–20w → Evidence 45–60w → Re-Hook 38–50w → Loop 16–24w).',
             "  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Tag `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` inside Director/Visual Cue columns ONLY (NEVER in spoken narration or `Text to synthesize:`).",
           ]
         : [
-            '  - **Act Beat Map:** `8-10m` = **1,200–1,550w** (Act 1: 120–160w → Act 2: 320–420w → Act 3: 360–460w → Act 4: 260–340w → Act 5: 140–170w) | `12-15m` = **1,800–2,300w** (Act 1: 160–210w → Act 2: 450–580w → Act 3: 540–690w → Act 4: 430–560w → Act 5: 220–260w) | `18-25m` = **2,700–3,800w** (Act 1: 220–300w → Act 2: 680–950w → Act 3: 820–1,150w → Act 4: 660–920w → Act 5: 320–480w).',
+            targetLength === '8-10m'
+              ? '  - **Active Act Beat Map (`8-10m`):** **1,200–1,550w** (Act 1: 120–160w → Act 2: 320–420w → Act 3: 360–460w → Act 4: 260–340w → Act 5: 140–170w).'
+              : targetLength === '18-25m'
+                ? '  - **Active Act Beat Map (`18-25m`):** **2,700–3,800w** (Act 1: 220–300w → Act 2: 680–950w → Act 3: 820–1,150w → Act 4: 660–920w → Act 5: 320–480w).'
+                : '  - **Active Act Beat Map (`12-15m`):** **1,800–2,300w** (Act 1: 160–210w → Act 2: 450–580w → Act 3: 540–690w → Act 4: 430–560w → Act 5: 220–260w).',
             "  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Pair each section with Cavalry/Natron 2D visual + sound shift; tag overlays `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` — NEVER inside spoken narration (`clean_tts_script.txt` or `Text to synthesize:`).",
           ]),
       includeCosyVoicePlan
@@ -3098,7 +3127,18 @@ function buildEnglishOutputContract(
   matchedGlossary: GlossaryEntry[],
   workflow: PromptWorkflow = 'single',
   includeCosyVoicePlan = true,
+  targetLength?: PromptTargetLength,
 ): string {
+  const runtimeExample =
+    mode === 'short'
+      ? targetLength === '30-45s'
+        ? 'e.g., 95w ≈ `00:38`'
+        : 'e.g., 135w ≈ `00:53`'
+      : targetLength === '8-10m'
+        ? 'e.g., 1,350w ≈ `08:53`'
+        : targetLength === '18-25m'
+          ? 'e.g., 3,250w ≈ `21:23`'
+          : 'e.g., 2,050w ≈ `13:29`';
   const twoFileSpec = includeCosyVoicePlan
     ? [
         '**EXACT 2-FILE FINAL DELIVERY CONTRACT (FILE-ONLY — ZERO CHAT BLOAT):**',
@@ -3108,12 +3148,12 @@ function buildEnglishOutputContract(
         mode === 'short'
           ? '     - **TOP (Packaging & Recommendations):** 3 Short Titles (`<55` chars), 0–3s Opening Frame, Hook line.'
           : '     - **TOP (Packaging & Recommendations):** Winning Title + 2 A/B Titles (`<60` chars, keyword first 3–5 words), Thumbnail Visual (**independent 2D Scientific Animation / real NASA-ESA visual** — one clear uncluttered idea/question, **NO fixed brand hex locked before final design**, zero competitor copying) + 2–4 Word Text (zero title overlap), 0–5s Hook, and realistic runtime at **~152 WPM**.',
-        '     - **BODY (Timed Narration + CosyVoice A–Q):** `00:00`-to-end semantic sections timed at **~152 WPM** (e.g., 2,200w ≈ `14:25`). Each block:\n       `[00:00–00:45] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x`\n       `Instruction: <ONE FULL verbatim A–Q Instruction — never letter alone>`\n       `Text to synthesize: <exact verbatim spoken text matching File 2 — ZERO [PAUSE]>`',
+        `     - **BODY (Timed Narration + CosyVoice A–Q):** \`00:00\`-to-end semantic sections timed at **~152 WPM** (${runtimeExample}). Each block:\n       \`[00:00–00:45] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x\`\n       \`Instruction: <ONE FULL verbatim A–Q Instruction — never letter alone>\`\n       \`Text to synthesize: <exact verbatim spoken text matching File 2 — ZERO [PAUSE]>\``,
         mode === 'short'
           ? '     - **BOTTOM (Shorts SEO):** 1–2 punchy description lines + source credit + 3–5 hashtags.'
-          : '     - **BOTTOM (SEO + Compact Production Card):** Description (200–250w, keyword first 150 chars) + optional `00:00` Chapters (when helpful for navigation, synced to 152 WPM) + primary source credits + `Tags:` (3–5) + `Hashtags:` (3–5) + **Compact Production Card** (`AI Disclosure: YES/NO + reason`, `Evidence Labels: OBSERVED / MEASURED / MODEL / ARTIST CONCEPT`, `ESA/Webb CC BY 4.0 credit check`, `Asset Log`).',
-        '  2. **`clean_tts_script.txt` — PURE SPOKEN ENGLISH NARRATION ONLY** (zero timestamps, titles, markdown, URLs, tags, brackets, `[PAUSE]`, or parentheses; sparse `[breath]`, earned `[laughter]`, or balanced `<strong>` only when needed).',
-        `- Fallback **ONLY** if downloadable files are unsupported: wrap File 2 once in \`${OUTPUT_DELIMITERS.cleanScriptStart}\` / \`${OUTPUT_DELIMITERS.cleanScriptEnd}\` and File 1 once in \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` / \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\` (**never both files AND inline text**).`,
+          : '     - **BOTTOM (SEO + Compact Production Card):** Description (200–250w, keyword first 150 chars) + optional `00:00` Chapters (when helpful for navigation, synced to 152 WPM) + primary source credits + `Tags:` (3–5) + `Hashtags:` (3–5) + **Compact Production Card** (`AI Disclosure: YES/NO + reason`, `Evidence Labels: OBSERVED / MEASURED / MODEL / ARTIST CONCEPT`, `ESA/Webb CC BY 4.0 & ESA CC BY-SA 3.0 IGO check`, `Asset & License Log`, `Pre-Upload Checks: native English media reviewer check · 10–15 min continuous voice test · external AI voice/music commercial license · Natron 2.5.0 export check`).',
+        '  2. **`clean_tts_script.txt` — PURE SPOKEN ENGLISH NARRATION ONLY** (zero timestamps, titles, markdown, URLs, tags, brackets, `[PAUSE]`, or parentheses; sparse `[breath]`, earned `[laughter]`, or balanced `<strong>` allowed ONLY for CosyVoice 3 — keep completely tag-free if reusing with other TTS engines).',
+        `- Fallback **ONLY** if downloadable files are unsupported: wrap File 1 once in \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` / \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\` and File 2 once in \`${OUTPUT_DELIMITERS.cleanScriptStart}\` / \`${OUTPUT_DELIMITERS.cleanScriptEnd}\` (**never both files AND inline text**).`,
         "- **Plus in Chat (Concise Audit Summary Report ONLY):** web-search status, key claims vs. `[NEEDS VERIFICATION]`, 10-dimension Red Team scores, YouTube policy/disclosure/ESA-Webb verdict, and compact 2D Visual Cue Map (`[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]`).",
       ].join('\n')
     : [
@@ -3958,7 +3998,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
           effectiveSession.audit.webFindings.length > 0),
       ),
     ),
-    buildHumanEnglishAndViralRules(mode, effectiveIncludeCosyVoicePlan, workflow),
+    buildHumanEnglishAndViralRules(mode, effectiveIncludeCosyVoicePlan, workflow, targetLength),
     buildFactCheckAndSafetyRules(audit, effectiveRequireWebVerification, workflow, mode),
     buildEnglishOutputContract(
       mode,
@@ -3966,6 +4006,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       matchedGlossary,
       workflow,
       effectiveIncludeCosyVoicePlan,
+      targetLength,
     ),
     section6Header,
   ];

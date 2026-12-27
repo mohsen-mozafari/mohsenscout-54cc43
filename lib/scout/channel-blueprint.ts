@@ -1439,7 +1439,7 @@ export function buildSharedExactConstraintsText(): string {
     `    - Spoken sentence length: target **${r.targetSentenceWordsMin}–${r.targetSentenceWordsMax} words**, hard preferred cap **${r.maxSpokenSentenceWords} words** (rare dense clause max ${r.criticalSentenceWords} words; split anything longer for clean CosyVoice breath!).`,
     `    - Rhythm / burstiness: mix crisp 3–6 word beats with 12–16 word explanations (sentence-length std dev **≥ ${r.minBurstinessStdDev}**). **Per-paragraph rhythm rule:** in every paragraph of 4+ sentences, include at least ONE short 3–6 word sentence or one 15–20 word sentence — NEVER write ${r.maxConsecutiveSimilarLengthRun + 1}+ consecutive sentences within ±${r.similarLengthToleranceWords} words of each other (Bad: 11w, 10w, 12w, 11w. Good: 11w, 4w, 16w, 10w).`,
     `    - Tricolon cap: max **${r.maxTricolonsPerScript} "X, Y, and Z" three-item stacks** across the whole script (pick 2 vivid details instead!).`,
-    `    - Realistic chapter timestamps: compute chapter lengths using **~${r.defaultSpeakerWpm} spoken words/min** (e.g., 2,200 words ≈ **14:25**, NOT 13:20).`,
+    `    - Realistic chapter timestamps: compute chapter lengths using **~${r.defaultSpeakerWpm} spoken words/min** (e.g., 1,350w ≈ **08:53**, 2,050w ≈ **13:29**, 3,250w ≈ **21:23** — divide words by ${r.defaultSpeakerWpm}).`,
     `    - Em-dash cap: max **${r.maxEmDashesPer500Words} em-dashes (\`—\`) per ~500 words**.`,
     `    - Exclamation cap: max **${r.maxExclamationsPer500Words} \`!\` per ~500 words**.`,
     `    - Rhetorical questions: max **${r.maxRhetoricalQuestionsPer150Words} per ~150 words** (never one per paragraph).`,

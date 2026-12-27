@@ -490,6 +490,7 @@ function restoreAbbreviations(input: string): string {
 function splitSentences(text: string): string[] {
   const normalizedParagraphs = text
     .replace(/\r\n?/g, '\n')
+    .replace(/([.!?…])\s*\n{2,}/g, '$1 ')
     .replace(/\n{2,}/g, '. ')
     .replace(/\n/g, ' ');
   const protectedText = protectAbbreviationsForSplit(normalizedParagraphs);
@@ -695,10 +696,12 @@ export function auditEnglishScriptForHumanAndTts(
   if (longSentences.length > 0) {
     ttsScore -= Math.min(34, 10 + longSentences.length * 8);
     rhythmScore -= Math.min(18, longSentences.length * 4);
-    const longFormatted = longSentences.slice(0, 6).map((s) => {
+    const maxListed = 20;
+    const longFormatted = longSentences.slice(0, maxListed).map((s) => {
       const wc = s.split(/\s+/).filter(Boolean).length;
       return `(${wc}w) "${truncateQuote(s, 120)}"`;
     });
+    const extraLongCount = Math.max(0, longSentences.length - maxListed);
     findings.push({
       id: 'long-tts-sentences',
       category: 'tts',
@@ -713,7 +716,7 @@ export function auditEnglishScriptForHumanAndTts(
       detailFa:
         'جمله‌های بلند باعث می‌شوند CosyVoice 3 بی‌نفس، یکنواخت یا با آهنگ تکراری بخواند. آن‌ها را به جمله‌های ۸ تا ۱۸ کلمه‌ای بشکن.',
       examples: longFormatted.slice(0, 3),
-      fixInstructionEn: `Split EACH of these ${longSentences.length} sentence(s) over ${rules.maxSpokenSentenceWords} words into two crisp ${rules.targetSentenceWordsMin}–${rules.targetSentenceWordsMax} word spoken sentences with clean periods: ${longFormatted.join(' | ')}.`,
+      fixInstructionEn: `Split EACH of these ${longSentences.length} sentence(s) over ${rules.maxSpokenSentenceWords} words into two crisp ${rules.targetSentenceWordsMin}–${rules.targetSentenceWordsMax} word spoken sentences with clean periods: ${longFormatted.join(' | ')}${extraLongCount > 0 ? ` (+${extraLongCount} more over ${rules.maxSpokenSentenceWords} words)` : ''}.`,
     });
   }
 
@@ -807,29 +810,73 @@ export function auditEnglishScriptForHumanAndTts(
     });
   }
 
-  // 7. Consecutive similar-length sentence runs — collect ALL non-overlapping runs so ONE polish pass clears every single one!
+  // 7. Consecutive similar-length sentence runs — stay within paragraph boundaries so natural section resets aren't falsely flagged
   if (sentenceLengths.length >= 4) {
-    const uniformRuns: Array<{ startIdx: number; endIdx: number }> = [];
-    let runStartIdx = 0;
-    let runLen = 1;
-    for (let i = 1; i < sentenceLengths.length; i += 1) {
-      const prev = sentenceLengths[i - 1] ?? 0;
-      const curr = sentenceLengths[i] ?? 0;
-      if (Math.abs(curr - prev) <= rules.similarLengthToleranceWords) {
-        runLen += 1;
-      } else {
-        if (runLen > rules.maxConsecutiveSimilarLengthRun) {
-          uniformRuns.push({ startIdx: runStartIdx, endIdx: i - 1 });
+    const uniformRuns: Array<{ startIdx: number; endIdx: number; avgWords: number }> = [];
+    let globalOffset = 0;
+    const paraList = paragraphs.length > 0 ? paragraphs : [spokenText];
+    for (const para of paraList) {
+      const paraClean = stripCueAndCosyTagsForProse(para).replace(/[ \t]+/g, ' ').trim();
+      const paraSents = splitSentences(paraClean);
+      const paraLens = paraSents.map((s) => s.split(/\s+/).filter(Boolean).length);
+      if (paraLens.length >= 4) {
+        const pushRun = (startLocal: number, endLocal: number) => {
+          const slice = paraLens.slice(startLocal, endLocal + 1);
+          const avg = slice.reduce((a, b) => a + b, 0) / Math.max(1, slice.length);
+          uniformRuns.push({
+            startIdx: globalOffset + startLocal,
+            endIdx: globalOffset + endLocal,
+            avgWords: Number(avg.toFixed(1)),
+          });
+        };
+        let runStart = 0;
+        let runLen = 1;
+        for (let i = 1; i < paraLens.length; i += 1) {
+          const prev = paraLens[i - 1] ?? 0;
+          const curr = paraLens[i] ?? 0;
+          if (Math.abs(curr - prev) <= rules.similarLengthToleranceWords) {
+            runLen += 1;
+          } else {
+            if (runLen > rules.maxConsecutiveSimilarLengthRun) pushRun(runStart, i - 1);
+            runStart = i;
+            runLen = 1;
+          }
         }
-        runStartIdx = i;
-        runLen = 1;
+        if (runLen > rules.maxConsecutiveSimilarLengthRun) {
+          pushRun(runStart, paraLens.length - 1);
+        }
       }
+      globalOffset += paraSents.length;
     }
-    if (runLen > rules.maxConsecutiveSimilarLengthRun) {
-      uniformRuns.push({
-        startIdx: runStartIdx,
-        endIdx: sentenceLengths.length - 1,
-      });
+
+    // Fallback when paragraph split count diverges from flat splitSentences (e.g. inline delimiters)
+    if (uniformRuns.length === 0 && globalOffset !== sentences.length) {
+      let runStartIdx = 0;
+      let runLen = 1;
+      for (let i = 1; i < sentenceLengths.length; i += 1) {
+        const prev = sentenceLengths[i - 1] ?? 0;
+        const curr = sentenceLengths[i] ?? 0;
+        if (Math.abs(curr - prev) <= rules.similarLengthToleranceWords) {
+          runLen += 1;
+        } else {
+          if (runLen > rules.maxConsecutiveSimilarLengthRun) {
+            const slice = sentenceLengths.slice(runStartIdx, i);
+            const avg = slice.reduce((a, b) => a + b, 0) / Math.max(1, slice.length);
+            uniformRuns.push({ startIdx: runStartIdx, endIdx: i - 1, avgWords: Number(avg.toFixed(1)) });
+          }
+          runStartIdx = i;
+          runLen = 1;
+        }
+      }
+      if (runLen > rules.maxConsecutiveSimilarLengthRun) {
+        const slice = sentenceLengths.slice(runStartIdx);
+        const avg = slice.reduce((a, b) => a + b, 0) / Math.max(1, slice.length);
+        uniformRuns.push({
+          startIdx: runStartIdx,
+          endIdx: sentenceLengths.length - 1,
+          avgWords: Number(avg.toFixed(1)),
+        });
+      }
     }
 
     if (uniformRuns.length > 0) {
@@ -842,7 +889,11 @@ export function auditEnglishScriptForHumanAndTts(
           const wc = sentenceLengths[k] ?? 0;
           items.push(`(${wc}w) "${truncateQuote(sent, 72)}"`);
         }
-        return `Run ${idx + 1} (${r.endIdx - r.startIdx + 1} consecutive sentences within ±${rules.similarLengthToleranceWords}w): ${items.join(' | ')}`;
+        const actionHint =
+          r.avgWords <= 9
+            ? 'lengthen ONE sentence to 12–16w'
+            : 'shorten ONE sentence to 3–6w';
+        return `Run ${idx + 1} (${r.endIdx - r.startIdx + 1} consecutive sentences within ±${rules.similarLengthToleranceWords}w, avg ${r.avgWords}w — ${actionHint}): ${items.join(' | ')}`;
       });
       const firstRun = uniformRuns[0];
       const exampleItems: string[] = [];
@@ -857,6 +908,14 @@ export function auditEnglishScriptForHumanAndTts(
           );
         }
       }
+      const hasShortRun = uniformRuns.some((r) => r.avgWords <= 9);
+      const hasLongRun = uniformRuns.some((r) => r.avgWords > 9);
+      const generalFixDirective =
+        hasShortRun && hasLongRun
+          ? 'lengthen ONE sentence (12–16w) in short runs and shorten ONE sentence (3–6w) in medium/long runs'
+          : hasShortRun
+            ? 'lengthen ONE sentence inside EACH short run to a flowing 12–16 word explanation'
+            : 'shorten ONE sentence inside EACH run to a punchy 3–6 word beat';
       findings.push({
         id: 'uniform-sentence-run',
         category: 'rhythm',
@@ -868,7 +927,7 @@ export function auditEnglishScriptForHumanAndTts(
         detailFa:
           'شنونده تکرار طول یکنواخت در ۴ جمله پیاپی را به‌عنوان ریتم ماشینی و خسته‌کننده حس می‌کند. همه بخش‌های زیر دقیقاً با نقل‌قول داخل دستور اصلاح قرار گرفته‌اند.',
         examples: exampleItems,
-        fixInstructionEn: `Break ALL ${uniformRuns.length} consecutive same-length run(s) below by shortening ONE sentence inside EACH run to a punchy 3–6 word beat (do NOT merely swap two medium sentences, or you will keep the run alive): ${formattedRuns.join(' || ')}.`,
+        fixInstructionEn: `Break ALL ${uniformRuns.length} consecutive same-length run(s) below — ${generalFixDirective} (do NOT merely swap two similar-length sentences, or you will keep the run alive): ${formattedRuns.join(' || ')}.`,
       });
     }
   }
@@ -1185,7 +1244,19 @@ export function auditEnglishScriptForHumanAndTts(
 
   // 18. Optional pacing info (0 penalty so clean Pass-B scripts still score 100/100!)
   const breathPauseCount = (scriptToAudit.match(/\[breath\]/gi) ?? []).length;
-  if (wordCount >= 180 && breathPauseCount === 0) {
+  if (breathPauseCount > 0) {
+    findings.push({
+      id: 'breath-tag-portability',
+      category: 'tts',
+      severity: 'info',
+      titleFa: `یادآوری سازگاری: ${breathPauseCount} تگ [breath] در متن دیده شد`,
+      detailFa:
+        'تگ `[breath]` فقط برای CosyVoice 3 مجاز است (امتیازی کسر نشده). اگر این فایل را به موتور TTS دیگری (مثل ElevenLabs یا OpenAI) می‌دهید، قبل از صداگذاری این تگ‌ها را حذف کنید.',
+      examples: [`${breathPauseCount}× [breath] (CosyVoice 3 only)`],
+      fixInstructionEn:
+        'Keep [breath] only when rendering directly with CosyVoice 3; strip before sending to non-CosyVoice TTS engines.',
+    });
+  } else if (wordCount >= 180) {
     findings.push({
       id: 'no-pause-cues',
       category: 'tts',

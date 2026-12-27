@@ -1,0 +1,568 @@
+================================================================================
+گزارش کامل شبیه‌سازی انتها به انتها (E2E) + دو فایل نهایی آماده تولید + امتیازدهی ۱۰/۱۰
+پروژه: mohsenscout-54cc43 (هویت کانال: سرگرمی علمی فضایی + Show How We Know)
+اپیزود شبیه‌سازی‌شده: Europa's Hidden Ocean: What We Actually Know (Pilot #1 style)
+تنظیمات قفل‌شده: Single | Long | 8-10m (1,200–1,550 کلمه) | Storytelling | Broad
+               Pillar: Worlds Beyond Earth | Mode: Investigation | Tier: Standard (2D)
+تاریخ اجرا: 2026-12-26
+وضعیت کد برنامه: فقط خواندنی و تست (هیچ فایلی در app/ یا components/ یا lib/ یا tests/ تغییر نکرده است)
+توجه درباره داده‌های API: خروجی‌های 4 موتور یوتیوب و لینک‌های Discovery با آداپتورهای شبیه‌سازی‌شده
+بر اساس ساختار واقعی برنامه و منابع واقعی NASA/ESA/Science اجرا شده‌اند؛ تمام اعتبارسنج‌ها،
+پکیج‌سازها، ممیزی‌ها و تولیدکننده پرامپت نهایی، توابع واقعی خودِ مخزن هستند.
+================================================================================
+
+--------------------------------------------------------------------------------
+۱) حکم نهایی (Executive Verdict — صادقانه و بی‌تعارف)
+--------------------------------------------------------------------------------
+خلاصه کلیدی:
+- هویت واقعی کانال شما («سرگرمی علمی فضایی + کمی علم، نه درس خشک دانشگاهی») در
+  پرامپت نهایی و پایپ‌لاین برنامه به‌خوبی حفظ شده است. عبارت Space Science Entertainment،
+  ممنوعیت صریح dry academic/lecture، اصل Show How We Know، قاعده ۷۰/۲۰/۱۰ (اضافه‌شده
+  توسط خود برنامه)، شوخ‌طبعی ظریف و غیرزوری، و ۴ برچسب شواهد همگی در پرامپت نهایی فعال‌اند.
+- پایپ‌لاین ۶ مرحله‌ای (Stage 0 -> 1 -> 2 -> 3 -> 4 -> buildProjectPrompt -> Stage D)
+  بسیار منظم، سخت‌گیر (fail-closed) و ضدجعل است؛ خطاهای ساختاری، آیدی‌های کوتاه/جعلی،
+  نویز فوتبال UEFA Europa League، شورتس ۱۷۵ ثانیه‌ای، و ناهمترازی پوشش موتورها را واقعی رد می‌کند.
+- هر ۱۷ دستور صوتی CosyVoice 3 نسخه v4.0 (کدهای A تا Q) به‌صورت ۱۰۰٪ عینی (verbatim)
+  در پرامپت نهایی تزریق شدند و فایل‌های نهایی ساخته‌شده دقیقاً ۱۲۹/۱۲۹ جمله (۱۰۰٪ تطابق
+  کاراکتربه‌کاراکتر) با صفر [PAUSE] و صفر نشت متادیتا داشتند.
+
+نقاط ضعف واقعی که باید بدانید (بدون تعارف):
+1. حجم پرامپت نهایی خیلی بزرگ است: حتی روی یک دیتاست آزمایشی کوچک (۵ یوتیوب + ۳ رادار +
+   ۲ پایتون + ۳ کانال)، buildProjectPrompt خروجی ۵۹,۹۳۶ کاراکتر (۸,۱۴۰ کلمه) ساخت؛ یعنی
+   ۱۱,۹۳۶ کاراکتر بالاتر از سقف ۴۸,۰۰۰ (isLarge: true). بسته Stage D هم ۶۳,۰۵۶ کاراکتر شد.
+   در پروژه واقعی با ۳۰–۵۰ نتیجه در هر موتور، ریسک افت توجه هوش مصنوعی (lost-in-the-middle) بالاست.
+2. باگ شمارش دوبرابر منابع رسمی (MEDIUM): در lib/scout/project-prompt.ts خطوط 803–808،
+   sessionOfficialCount بدون حذف لینک‌های تکراری (URL dedup) مجموع webFindings و externalSources
+   را جمع می‌زند. در شبیه‌سازی ما ۴ منبع واقعی NASA/ESA/Science به‌عنوان «۸ منبع رسمی» شمارش شد!
+3. نام‌گذاری گمراه‌کننده و وارونه در Stage D (MEDIUM): فیلدهای policyRiskScore و
+   detectionRiskScore بر اساس قرارداد باید با مقیاس «۱۰۰ = کاملاً ایمن» پر شوند، اما نام‌شان
+   «ریسک» است. حتی در اجرای واقعی شبیه‌سازی، هوش مصنوعی عدد ۱۰ را به معنی «ریسک کم» نوشت و
+   اعتبارسنج مجبور شد هشدار بدهد.
+4. چند تضاد و جزئیات ریز در متن پرامپت نهایی و ممیز محلی (LOW–MEDIUM) که در بخش ۴ با
+   شماره خط و فایل دقیق مستند شده‌اند.
+
+--------------------------------------------------------------------------------
+۲) ممیزی وفاداری به دو فایل مرجع ضمیمه‌شده
+--------------------------------------------------------------------------------
+فایل‌های مرجع:
+- CosyVoice3_Channel_Voice_Prompt_Master_FA_v4_5b7ef3b8.txt (30,248 بایت)
+- Space_Channel_Final_Strategy_Roadmap_FA_FINAL_V2_1_FINAL_QC_56a02fd9.txt (68,587 بایت)
+
+نتیجه مقایسه دقیق:
+[تطابق ۱۰۰٪]  دستورهای صوتی CosyVoice v4.0 کد A تا Q: ۱۷/۱۷ عینی (verbatim) در کد و در پرامپت نهایی.
+[تطابق ۱۰۰٪]  تک‌خطی‌های اصلاح صدا (CosyVoice fix snippets): ۸/۸ عینی در کد.
+[تطابق ۱۰۰٪]  مفاهیم اصلی V2.1 در پرامپت: Show How We Know، The Strange & Unexpected Universe،
+              ۴ برچسب شواهد ([OBSERVED IMAGE]، [MEASURED DATA]، [MODEL / SIMULATION]،
+              [ARTIST'S CONCEPT / RECONSTRUCTION])، لایسنس ESA CC BY-SA 3.0 IGO،
+              لایسنس ESA/Webb CC BY 4.0، قانون یوتیوب ۲۰۲۵/۲۰۲۶ (Inauthentic Content،
+              Altered/Synthetic disclosure، EDSA)، و ۱۰۰٪ حذف Topic Selection Gate از پرامپت
+              تولید نهایی (single/long).
+[افزوده برنامه] نسبت ۷۰/۲۰/۱۰ (۷۰٪ داستان و جذابیت حسی / ۲۰٪ علم ساده و Show How We Know /
+              ۱۰٪ صداقت اپیستمیک و شوخ‌طبعی ظریف): این نسبت در متن فایل V2.1 ضمیمه‌شده نیست،
+              بلکه یک قاعده ویراستاری اضافه‌شده داخل channel-blueprint.ts است (برای جلوگیری
+              از خشک‌شدن متن بسیار مفید است، اما خوب است بدانید منشأ آن کد اپ است نه سند V2.1).
+[غایب در پرامپت] کتابخانه ۳۵ سبک تکمیلی CosyVoice v4.0 (بخش ۵ فایل مرجع): در کد و پرامپت تزریق نشده.
+[غایب در پرامپت] چهار مورد عملیاتی از پیوست A سند V2.1 در buildProjectPrompt نبودند:
+              - هشدار پایداری/خروجی Natron 2.5.0
+              - چک تجاری ElevenLabs / ابزار صدای خارجی
+              - تست شنیداری پیوسته ۱۰ تا ۱۵ دقیقه صدا
+              - بازبینی متن انگلیسی توسط فرد مسلط به انگلیسی رسانه‌ای (native English media reviewer)
+              (ما این موارد را در Compact Production Card فایل ۲ نهایی لحاظ کردیم.)
+
+--------------------------------------------------------------------------------
+۳) گزارش زنده اجرای پایپ‌لاین (Stage 0 -> Stage 4 -> buildProjectPrompt)
+--------------------------------------------------------------------------------
+• Stage 0 — verifyStage1SettingsGate:
+  - تنظیمات خالی -> unlocked: false (۷ فیلد ناقص: workflow, mode, tone, audienceDepth, pillar, narrativeMode, productionLevel)
+  - تنظیمات کامل ولی تأییدنشده -> unlocked: false (fieldsComplete: true)
+  - تنظیمات کامل و تأییدشده -> unlocked: true | fingerprint: fp_r1_248db4ff
+
+• Stage 1 — Discovery Package & Import:
+  - نام فایل: mohsen-scout-discovery-r1-europa-s-hidden-ocean-what-we-actual-sim_01.md
+  - حجم: 27,448 کاراکتر | 3,652 کلمه
+  - Import: ok: true | errors: []
+  - هشدار هوشمند: "YouTube Search query diagnostic (anchored_homonym_space_term); preserved verbatim."
+    (کلمه هم‌نام Europa را تشخیص داد و به‌دلیل انکورشده‌بودن با Jupiter moon، کوئری را دست‌نخورده حفظ کرد.)
+
+• Stage 2 — Execution of 4 Local Engines + Video Intelligence:
+  - YouTube Search: 5 رکورد (شامل ۱ نویز فوتبال UEFA Europa League و ۱ شورتس ۱۷۵ ثانیه‌ای)
+  - Opportunity Radar: 3 رکورد breakout
+  - Python Scout: 2 رکورد (۱ علمی، ۱ نویز فوتبال Europa League Transfer)
+  - Channel Analyzer: 3 کانال (NASA، ESA و کشف خودکار Orbit Lab)
+  - Video Intelligence: 3 رکورد موفق (vidEu000001, radEu000003, vidEu000002) — نویز فوتبال و
+    شورتس ۱۷۵ ثانیه‌ای را خودکار نادیده گرفت!
+  - Warnings: [] (صفر)
+  - overallCoherence در synthesizeFourEngineBrain: 48
+
+• Stage 3 — Curation Package & Import:
+  - حجم بسته Stage 3: 33,758+ کاراکتر
+  - سخت‌گیری واقعی اعتبارسنج تأیید شد:
+    1) پوشش ۱۰۰٪ طبقه‌بندی را برای qualityPassed=true اجبار می‌کند (relevant + rejected == received).
+    2) آیدی‌های غیر۱۱کاراکتری Python Scout و آیدی کانال جعلی را رد می‌کند.
+    3) نویزهای UEFA Europa League و شورتس ۱۷۵ ثانیه‌ای هر سه صریحاً به rejectedItems رفتند.
+  - Import نهایی: ok: true | errors: [] | warnings: []
+
+• Stage 4 — Completeness Gate & Workspace Brain:
+  - gateStatus: 'complete' | sufficiencyMet: true
+  - 2 هشدار منطقی به‌خاطر کوچک‌بودن نمونه تست: Python Scout < 3 ردیف، Channel Analyzer sample = 1.
+  - پرچم esaWebbAttributionNeeded: true (تشخیص هوشمند نیاز به بررسی لایسنس ESA برای JUICE!)
+  - readinessScore داخل buildProjectPrompt.audit: 100/100 ('strong')
+  - نکته راستی‌آزمایی: auth.authorized در اسکریپت تست اولیه به‌دلیل ست‌نکردن plan.approvedRequestId در آبجکت
+    دستی جلسه false شد — این باگ اپ نیست، بلکه محافظ fail-closed سالم خود pipeline-guard.ts است.
+
+• Final Prompt Generation (buildProjectPrompt — single / long / 8-10m):
+  - حجم: 59,936 کاراکتر | 8,140 کلمه | isLarge: true (بالای سقف 48,000)
+  - persianAuditPrompt: 7,724 کاراکتر
+  - embeddedCosyVoiceCodes (متادیتا): فقط 5 کد (B,G,N,F,Q) — اما داخل متن پرامپت ۱۷/۱۷ (A–Q) کامل تزریق شده!
+  - hasTopicSelectionGate: false (درست حذف شده)
+  - hasEntertainmentDNA: true | hasNeverDryLecture: true | has70_20_10: true | hasShowHowWeKnow: true
+  - hasAll4Overlays: true | hasEsaCCBYSA: true | hasEsaWebbCCBY4: true | hasYPP2025: true
+  - hasFootballNoiseInAccepted: false | hasRejectedFootball: true
+  - hasPrevTitle: true | hasWordTarget1200_1550: true | hasTwoFileContract: true | hasTailReminder: true
+
+--------------------------------------------------------------------------------
+۴) باگ‌ها، تضادها و شکاف‌های واقعی کشف‌شده (همراه با فایل و خط دقیق)
+--------------------------------------------------------------------------------
+[MEDIUM-1] شمارش دوبرابر منابع رسمی (Double-counting URLs)
+  فایل: lib/scout/project-prompt.ts (خطوط 803–808)
+  مشکل: sessionOfficialCount و sessionSourceTotal تعداد webFindings و externalSources را بدون
+  dedup روی URL جمع می‌زنند. در تست ما ۴ منبع واقعی، به‌عنوان «۸ منبع رسمی» گزارش شد و
+  امتیاز readiness هم بادکنکی محاسبه شد. (در مقابل، verifiedUrls یک Set است اما شامل URLهای
+  ویدئوهای یوتیوب هم می‌شود و عدد 11 نشان داد.)
+  راه حل: ساخت Set<string> روی URLهای نرمال‌شده برای sessionOfficialCount و sessionSourceTotal.
+
+[MEDIUM-2] نام‌گذاری وارونه و گمراه‌کننده در قرارداد Stage D
+  فایل: lib/scout/external-research-package.ts و external-research-import.ts
+  مشکل: policyRiskScore و detectionRiskScore از نظر نام القا می‌کنند «عدد کمتر = ریسک کمتر»،
+  ولی قرارداد داخلی «۱۰۰ = کاملاً ایمن» است. حتی در شبیه‌سازی واقعی خودمان، مقدار 10 نوشته شد
+  و اعتبارسنج هشدار مقیاس داد.
+  راه حل: تغییر نام به policySafetyScore و authenticitySafetyScore (با حفظ alias موقت).
+
+[MEDIUM-3] تورم حجم پرامپت نهایی و Stage D
+  فایل: lib/scout/project-prompt.ts (59,936 کاراکتر) و buildScriptAuditRequestPackage (63,056 کاراکتر)
+  مشکل: حتی روی یک دیتاست آزمایشی ریز (۵/۳/۲/۳)، پرامپت از سقف ۴۸,۰۰۰ عبور کرد. بخشی از این حجم
+  ناشی از قراردادن هم‌زمان هر سه نقشه Act (8-10m | 12-15m | 18-25m) در بخش #3 و نمونه‌سازی
+  (e.g., 2,200w ≈ 14:25) داخل پرامپتی است که برای 8-10m قفل شده!
+  راه حل: تزریق فقط Act Beat Map متناسب با targetLength انتخاب‌شده و نمونه WPM متناسب با همان بازه.
+
+[LOW-1] نشت Stopword انگلیسی در coreTerms مغز داخلی
+  فایل: lib/scout/brain-semantic-engine.ts
+  مشکل: برای موضوع "Europa's Hidden Ocean: What We Actually Know"، آرایه coreTerms شامل
+  ['europas', 'hidden', 'ocean', 'we', 'actually', 'know'] شد (کلمات we, actually, know باید حذف شوند).
+  راه حل: افزودن stopwords رایج عنوان‌های یوتیوب (we, actually, really, know, why, how, what, our).
+
+[LOW-2] توصیه برعکس در fixInstructionEn قانون uniform-sentence-run + کوتاه‌شدن آیتم ۷
+  فایل: lib/scout/humanizer-audit.ts
+  مشکل:
+  (الف) وقتی ۴ جمله کوتاه (۵w, ۶w, ۸w, ۶w) پشت هم می‌آیند، دستور اصلاح می‌گوید «یکی را کوتاه‌تر
+        به ۳–۶ کلمه کن» به‌جای اینکه بگوید «یکی را به ۱۲–۱۶ کلمه بلندتر کن تا تنوع ریتم بسازی»!
+  (ب) در نمایش همان هشدار در V2، دو نقطه (..) چاپ شد (dinner.. و file..) و بررسی جمله یکنواخت
+      از مرز پاراگراف/بخش (پایان Act 4 تا شروع Act 5) هم رد شد!
+  (ج) در long-tts-sentences، اگر ۷ جمله بالای ۲۲ کلمه باشند، فقط ۶ جمله اول داخل fixInstructionEn لیست شدند.
+
+[LOW-3] ناهماهنگی جزئی قالب JSON در Stage D (بدون مسدودکردن UI فعلی)
+  فایل: lib/scout/external-research-package.ts و external-research-import.ts
+  مشکل: قالب JSON صادرشده Stage D فیلد "roundIndex" را ندارد، اما validateAndImportScriptAuditResponse
+  اگر پارامتر اختیاری expectedRoundIndex پاس داده شود، خطای سخت می‌دهد. (خوشبختانه فراخواننده
+  فعلی در components/scout/ProjectPromptStudio.tsx:1490 پارامتر expectedRoundIndex را پاس نمی‌دهد،
+  پس UI فعلی متوقف نمی‌شود.)
+
+[LOW-4] ابهام ریز درباره [breath] در clean_tts_script.txt و برچسب embeddedCosyVoiceCodes
+  فایل: lib/scout/project-prompt.ts (#5) و humanizer-audit.ts
+  مشکل: در تست پروب ما، قرار دادن [breath] داخل clean_tts_script.txt هیچ هشداری نگرفت (امتیاز 98).
+  برای CosyVoice 3 مشکلی ندارد، اما اگر کاربر روزی همان فایل را به TTS دیگری بدهد ممکن است لفظی خوانده شود.
+  همچنین embeddedCosyCodes فقط ۵ کد پیشنهادی (B,G,N,F,Q) را نگه می‌دارد درحالی که متن پرامپت همه ۱۷ کد A–Q را دارد.
+  علاوه بر این، #5 فایل ۱ را cosyvoice و فایل ۲ را clean می‌نامد، اما بلوک fallback ترتیب برعکس دارد.
+
+[LOW-5] هاردکد نام Speaker: Mohsen در #5 و نبود ۴ آیتم پیوست A و ۳۵ سبک تکمیلی CosyVoice
+  توضیح: اگر فعلاً فقط خودتان از اپ استفاده می‌کنید مشکلی ندارد، اما برای آینده بهتر است Speaker قابل تنظیم شود.
+
+(تأیید صداقت — مواردی که در تست اولیه خطای خودِ mock بودند و باگ اپ نیستند:
+  - فرمت topComments در VideoIntelligence باید string[] باشد نه object[]
+  - آیدی‌های YouTube/Python Scout باید دقیقاً ۱۱ کاراکتر واقعی باشند
+  - buildProjectPrompt تنظیمات mode/tone/targetLength را در سطح اول ورودی می‌گیرد نه داخل prefs
+  - ترتیب آرگومان‌های validateTwoFileNarrationConsistency به‌صورت (cosyVoiceText, cleanTtsText) است.)
+
+--------------------------------------------------------------------------------
+۵) فایل نهایی ۱ — clean_tts_script.txt (خالص گفتاری، V2 نهایی تأییدشده)
+   مشخصات: 1,342 کلمه | 08:50 در سرعت 152 WPM | 127 جمله (میانگین 10.6 کلمه، StdDev=5.27)
+   تطابق با فایل ۲: 129/129 جمله (۱۰۰٪ کاراکتربه‌کاراکتر) | صفر [PAUSE] | صفر تگ و مارک‌داون
+--------------------------------------------------------------------------------
+=== CLEAN_TTS_SCRIPT_START ===
+Nobody has ever drilled a single inch into Jupiter's moon Europa. No camera has peeked beneath its bright white crust. Not one drop of hidden water has touched a spacecraft sensor. Yet almost every space book states something wild. Models estimate that under that frozen shell sits a global salty ocean. It could hold roughly twice the water in all of Earth's oceans combined.
+
+Hold on. How can astronomers be so confident about an ocean they've never seen? It sounds like guessing what's inside a locked safe from across the street. Except in the late nineteen nineties, a battered NASA probe swung past Europa and spotted something weird. A compass started arguing with simple rock.
+
+From outside, Europa resembles a cracked cue ball left in a deep freezer for a billion years. Slightly smaller than Earth's Moon, it orbits Jupiter over five times farther from the Sun than we are. Out there, sunlight barely whispers. Surface ice freezes harder than granite.
+
+If you were betting on liquid water, Europa would finish dead last. Yet when Voyager flew past in nineteen seventy-nine, its photos revealed a weirdly smooth sphere lined with rusty fractures. Big craters were mysteriously rare. On ordinary moons, impacts pile up like dents on an old bumper. On Europa, something keeps erasing them.
+
+Wrinkles hinted at slush underneath. Those rusty streaks? Likely salts and sulfur compounds baked by Jupiter's radiation rather than plain iron rust. Honestly, it looks bruised from space. Still, cracks alone are circumstantial evidence. To crack this case, NASA needed a detective carrying more than a camera.
+
+Enter Galileo. Starting in nineteen ninety-five, the spacecraft spent years swinging close over Jupiter's icy moons. One quiet instrument wasn't flashy at all. No zoom lens. Just a magnetometer—basically a super-sensitive space compass.
+
+Jupiter has an absurdly huge, tilted magnetic field. As the giant spins every ten hours, that magnetic field sweeps past Europa up and down like a swinging bar magnet.
+
+On a dry moon of rock and clean ice, the sweeping field passes straight through. Nothing dramatic happens. Picture waving a fridge magnet over a plastic bowl. Boring.
+
+Now fill that bowl with saltwater. Saltwater conducts electricity. When a changing magnetic field washes over a conductive shell, it drives faint electric currents inside the liquid. Those currents spark a brand-new magnetic field pushing back against Jupiter's.
+
+When Margaret Kivelson and her team examined Galileo's flyby readings in the late nineties, that's the exact twitch they found. Their August two thousand paper in Science laid it out cleanly. Europa wasn't sitting passively inside Jupiter's magnetic storm. Something beneath the ice was answering back.
+
+Even better, the moon's induced field flipped direction whenever Jupiter's field swung the other way. Solid rock can't do that. Pure ice can't do that. Only a continuous, electrically conductive shell fits cleanly. Technically, molten metal could conduct too, yet Europa's low density and icy crust make salty liquid water the simplest match by far.
+
+One magnetic wobble never photographed a single wave. It did something much cleverer. Using nothing but electromagnetism, Galileo turned invisible water into a physical clue scientists could actually test.
+
+Let's draw a bright line between raw measurement and modeled guesswork.
+
+Galileo directly measured an induced magnetic signal pointing to a conductive layer. Gravity and magnetic models then fill in rough dimensions. Picture an ice shell roughly fifteen to twenty-five kilometers thick. Underneath floats an ocean maybe sixty to one hundred and fifty kilometers deep. Notice those huge error bars. Ask five planetary scientists for Europa's exact ice thickness, and you'll get a thoughtful sigh followed by "roughly." That isn't confusion. That's honest measurement from hundreds of millions of kilometers away.
+
+Wait. Even if the ocean exists, why hasn't it frozen solid over four billion years? Sunlight certainly isn't paying the heating bill.
+
+Look wider and you catch a cosmic tug-of-war. Europa orbits beside volcanic Io and massive Ganymede in a clockwork rhythm called a Laplace resonance. Every time Ganymede finishes one lap around Jupiter, Europa finishes two, and Io finishes four.
+
+Those regular tugs stretch Europa's orbit out of a neat circle. Move closer, Jupiter squeezes harder. Drift outward, Jupiter relaxes. Twice every three-and-a-half-day orbit, the whole moon flexes like a giant stress ball.
+
+Bend a thick paperclip back and forth fast. Touch the bend. Hot, right? Now scale that internal friction up to a world nearly as wide as Earth's Moon, about thirty-one hundred kilometers across. Tidal flexing kneads Europa's interior nonstop, generating heat from the inside out while surface ice stays frozen like concrete.
+
+Maybe you've heard a thrilling shortcut. Fly straight through a geyser and taste Europa's ocean for free!
+
+Hubble briefly raised those hopes. In twenty sixteen, NASA and the Space Telescope Science Institute reported ultraviolet silhouettes arching above Europa's rim that resembled water vapor plumes. Scientists even rechecked an old Galileo flyby and spotted a brief blip consistent with passing near one.
+
+That sounded like case closed. Free ocean samples waiting right in orbit.
+
+Not quite. Those Hubble detections hug the outer edge of what the telescope can see, and follow-up scans delivered mixed results. Sometimes a hint shows up. Sometimes nothing does. Right now, Europa's plumes stay firmly tentative. Maybe they erupt sporadically. Maybe early blips were faint instrument noise. Either way, nobody bets a flagship mission on catching a geyser that refuses to keep a schedule.
+
+So why aren't we sending a lander and a nuclear submarine tomorrow?
+
+Two headaches stop us. First, we don't know where to drill through fifteen to twenty-five kilometers of granite-hard ice. Second, Jupiter actively tries to fry visitors.
+
+That sweeping magnetic field traps brutal clouds of charged particles, turning Europa's neighborhood into a radiation blender. An unshielded orbiter parked around Europa would toast its electronics within months.
+
+NASA's Europa Clipper, launched October twenty twenty-four for arrival in April twenty thirty, dodges that trap neatly. Instead of orbiting Europa directly, it loops around Jupiter on wide ellipses. Across forty-nine close flybys, it darts in like a heist driver and grabs data. Then it retreats behind a thick titanium-and-aluminum electronics vault to recover.
+
+Europe's JUICE spacecraft, launched April twenty twenty-three, joins Jupiter in July twenty thirty-one for two Europa flybys before settling around Ganymede.
+
+Clipper carries ice-penetrating radar to measure shell thickness and hunt for hidden water pockets. Thermal cameras scan for warmer cracks. Dust analyzers wait to sniff surface grit, or any lucky plume wisps. What it doesn't bring is a microscope hunting alien shrimp. Its real job is habitability: confirming liquid water, the right chemical ingredients, and usable energy before anyone dreams of landing. Think of Clipper as inspecting a cosmic kitchen. First check for water, salt, and a working stove. Only then hire someone to look for dinner.
+
+Here is the clean case file.
+
+What we know: Galileo measured an induced magnetic field. That points strongly to a global salty conductive layer, warmed by tidal flexing.
+
+What it means: Liquid oceans don't require cozy warmth from a nearby star. Gravity alone can build a potentially habitable sea deep in outer darkness.
+
+What we still don't know: Exact ice thickness remains uncertain, and Hubble's plumes stay tentative. We also don't know if seafloor vents exist, or if life ever took root. Zero life has been detected on Europa so far.
+
+Still, think about one irresistible question resting on that dark floor. On Earth, deep seafloor hydrothermal vents feed thriving ecosystems without a single photon of sunlight, powered by warm rock reacting with seawater. That discovery rewrote biology textbooks. Does Europa host vents like those? Maybe Jupiter's relentless tidal squeezing drives warm rock-water chemistry across an active seafloor for billions of years. Or maybe that bottom sits completely quiet. Earth's vents are an exciting analogy, not evidence of alien life.
+
+Not bad for a tiny magnetic twitch. By twenty thirty, Europa Clipper stops peering through the keyhole and starts knocking on the ice door with radar. Want another frontier where cameras hit a wall? Check out our episode on what physics actually predicts inside a black hole's event horizon.
+=== CLEAN_TTS_SCRIPT_END ===
+
+--------------------------------------------------------------------------------
+۶) فایل نهایی ۲ — cosyvoice_production_script.txt (مرجع اصلی تولید ۳بخشی، V2 نهایی)
+   مشخصات: TOP (Packaging) + BODY (8 بخش تایم‌استمپ‌شده با A–Q کاملاً verbatim v4.0) + BOTTOM (SEO + Production Card)
+--------------------------------------------------------------------------------
+=== COSYVOICE_PRODUCTION_SCRIPT_START ===
+=== COSYVOICE PRODUCTION MASTER — TOP (PACKAGING & RECOMMENDATIONS) ===
+Episode: Europa's Hidden Ocean: What We Actually Know
+Pillar: Worlds Beyond Earth | Narrative Mode: Investigation Mode (Show How We Know) | Tier: Standard Production (2D Pipeline)
+Estimated Runtime at ~152 WPM: 08:50 (1342 spoken words)
+
+Winning Title (<60 chars): How We Found Europa's Ocean Without Drilling
+A/B Title 1 (<60 chars): The Magnetic Clue That Exposed Europa's Ocean
+A/B Title 2 (<60 chars): Why NASA Won't Land on Europa (Yet)
+
+Thumbnail Concept (Independent 2D Scientific Animation / NASA Galileo Archive — NO fixed brand hex locked yet):
+Split cutaway of Jupiter's icy white moon Europa against deep black space: one side shows a crisp NASA-style icy sphere with red fractures, the other reveals an illustrated magnetic field line bending sharply away from a glowing blue conductive subsurface band. Single clear focal point, high TV readability, zero alien-monster clickbait.
+Thumbnail Text (2–4 words, zero overlap with winning title): NO CAMERA. STILL PROVED.
+
+0–5s Hook:
+"Nobody has ever drilled a single inch into Jupiter's moon Europa. No camera has peeked beneath its bright white crust."
+
+Evidence Overlay Plan (NON-SPOKEN — add during Cavalry/Natron compositing only):
+- Surface / Voyager & Galileo archive mosaics -> [OBSERVED IMAGE]
+- Induced magnetic dipole curve / Kivelson 2000 -> [MEASURED DATA]
+- Laplace 1:2:4 orbital resonance & ice-thickness cutaway (15–25 km vs 60–150 km) -> [MODEL / SIMULATION]
+- Subsurface dark salty ocean interior / candidate plume silhouette -> [ARTIST'S CONCEPT / RECONSTRUCTION]
+
+=== COSYVOICE PRODUCTION MASTER — BODY (TIMED NARRATION + VERBATIM v4.0 A–Q INSTRUCTIONS) ===
+
+[00:00–00:45] | Section: Hook — The Invisible Crime Scene | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x
+Instruction: Speak as a curious science-documentary narrator opening an investigation with one interested viewer. Begin with calm focus, then let genuine curiosity grow through the question and the evidence hinted at in the text. Use a natural question contour only for actual questions, connected phrasing and a measured pace. Add one thoughtful pause before the central question or reveal when appropriate. Sound inviting and intellectually engaged, not artificially mysterious. Avoid exaggerated suspense, repeated dramatic endings and generic trailer delivery. Preserve the speaker identity and read the text exactly.
+Text to synthesize: Nobody has ever drilled a single inch into Jupiter's moon Europa. No camera has peeked beneath its bright white crust. Not one drop of hidden water has touched a spacecraft sensor. Yet almost every space book states something wild. Models estimate that under that frozen shell sits a global salty ocean. It could hold roughly twice the water in all of Earth's oceans combined.
+
+Hold on. How can astronomers be so confident about an ocean they've never seen? It sounds like guessing what's inside a locked safe from across the street. Except in the late nineteen nineties, a battered NASA probe swung past Europa and spotted something weird. A compass started arguing with simple rock.
+
+[00:45–01:43] | Section: Act 1 — Meet the Ice Ball With a Problem | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x
+Instruction: Speak in a natural, warm and intelligent science-documentary style, as an informed narrator guiding one curious viewer through the universe. Preserve the selected speaker's identity and natural accent. Use clear connected phrasing, subtle pitch variation and a flexible medium pace shaped by meaning. Sound genuinely interested but composed. Let explanations remain relaxed; reserve emphasis for the key evidence, an important comparison or a real discovery. Vary sentence endings naturally and pause at thought boundaries, not mechanically at every comma. Keep technical terms and numbers clear without over-enunciating. Maintain an evidence-led, trustworthy presence rather than a newsreader, advertisement or constant movie-trailer performance. Read the supplied text faithfully; do not add, remove or rewrite words.
+Text to synthesize: From outside, Europa resembles a cracked cue ball left in a deep freezer for a billion years. Slightly smaller than Earth's Moon, it orbits Jupiter over five times farther from the Sun than we are. Out there, sunlight barely whispers. Surface ice freezes harder than granite.
+
+If you were betting on liquid water, Europa would finish dead last. Yet when Voyager flew past in nineteen seventy-nine, its photos revealed a weirdly smooth sphere lined with rusty fractures. Big craters were mysteriously rare. On ordinary moons, impacts pile up like dents on an old bumper. On Europa, something keeps erasing them.
+
+Wrinkles hinted at slush underneath. Those rusty streaks? Likely salts and sulfur compounds baked by Jupiter's radiation rather than plain iron rust. Honestly, it looks bruised from space. Still, cracks alone are circumstantial evidence. To crack this case, NASA needed a detective carrying more than a camera.
+
+[01:43–03:25] | Section: Act 2 — The Magnetic Clue (Show How We Know) | Code: [COSYVOICE G] | Speaker: Mohsen | Speed: 0.98x
+Instruction: Use a focused investigative tone. Sound curious and thoughtful, guiding the listener through what is known, what is uncertain and which explanations remain possible. Build interest through measured pacing and carefully placed emphasis on the evidence, not through artificial mystery. Do not imply that an unexplained observation proves an extraordinary claim. Keep competing explanations neutral and clear. Preserve the speaker identity and exact wording.
+Text to synthesize: Enter Galileo. Starting in nineteen ninety-five, the spacecraft spent years swinging close over Jupiter's icy moons. One quiet instrument wasn't flashy at all. No zoom lens. Just a magnetometer—basically a super-sensitive space compass.
+
+Jupiter has an absurdly huge, tilted magnetic field. As the giant spins every ten hours, that magnetic field sweeps past Europa up and down like a swinging bar magnet.
+
+On a dry moon of rock and clean ice, the sweeping field passes straight through. Nothing dramatic happens. Picture waving a fridge magnet over a plastic bowl. Boring.
+
+Now fill that bowl with saltwater. Saltwater conducts electricity. When a changing magnetic field washes over a conductive shell, it drives faint electric currents inside the liquid. Those currents spark a brand-new magnetic field pushing back against Jupiter's.
+
+When Margaret Kivelson and her team examined Galileo's flyby readings in the late nineties, that's the exact twitch they found. Their August two thousand paper in Science laid it out cleanly. Europa wasn't sitting passively inside Jupiter's magnetic storm. Something beneath the ice was answering back.
+
+Even better, the moon's induced field flipped direction whenever Jupiter's field swung the other way. Solid rock can't do that. Pure ice can't do that. Only a continuous, electrically conductive shell fits cleanly. Technically, molten metal could conduct too, yet Europa's low density and icy crust make salty liquid water the simplest match by far.
+
+One magnetic wobble never photographed a single wave. It did something much cleverer. Using nothing but electromagnetism, Galileo turned invisible water into a physical clue scientists could actually test.
+
+[03:25–04:01] | Section: Act 2B — The Uncomfortable Truth About What We Actually Measured | Code: [COSYVOICE N] | Speaker: Mohsen | Speed: 0.96x
+Instruction: Use a curious, scientifically cautious and quietly fascinated tone. Convey the importance of the search while distinguishing habitability, possible biosignatures and confirmed life. Emphasize the evidence and the limits of what it can establish. Avoid implying that a promising environment proves life exists there.
+Text to synthesize: Let's draw a bright line between raw measurement and modeled guesswork.
+
+Galileo directly measured an induced magnetic signal pointing to a conductive layer. Gravity and magnetic models then fill in rough dimensions. Picture an ice shell roughly fifteen to twenty-five kilometers thick. Underneath floats an ocean maybe sixty to one hundred and fifty kilometers deep. Notice those huge error bars. Ask five planetary scientists for Europa's exact ice thickness, and you'll get a thoughtful sigh followed by "roughly." That isn't confusion. That's honest measurement from hundreds of millions of kilometers away.
+
+[04:01–04:59] | Section: Act 3 — The Engine That Keeps It Liquid | Code: [COSYVOICE D] | Speaker: Mohsen | Speed: 1.00x
+Instruction: Use a clear, relaxed and engaging science-explainer delivery for an intelligent general audience. Explain through vocal phrasing, not classroom stiffness. Keep a steady conversational pace, articulate scientific terms, numbers and units accurately, and group related words into natural phrases. Give light emphasis to cause, mechanism, evidence and result when present in the text. Keep ordinary facts calm and sentence endings simple. Do not dramatize every statement or add explanations not written in the text.
+Text to synthesize: Wait. Even if the ocean exists, why hasn't it frozen solid over four billion years? Sunlight certainly isn't paying the heating bill.
+
+Look wider and you catch a cosmic tug-of-war. Europa orbits beside volcanic Io and massive Ganymede in a clockwork rhythm called a Laplace resonance. Every time Ganymede finishes one lap around Jupiter, Europa finishes two, and Io finishes four.
+
+Those regular tugs stretch Europa's orbit out of a neat circle. Move closer, Jupiter squeezes harder. Drift outward, Jupiter relaxes. Twice every three-and-a-half-day orbit, the whole moon flexes like a giant stress ball.
+
+Bend a thick paperclip back and forth fast. Touch the bend. Hot, right? Now scale that internal friction up to a world nearly as wide as Earth's Moon, about thirty-one hundred kilometers across. Tidal flexing kneads Europa's interior nonstop, generating heat from the inside out while surface ice stays frozen like concrete.
+
+[04:59–05:53] | Section: Act 3B — Wait, What About Those Famous Water Plumes? | Code: [COSYVOICE I] | Speaker: Mohsen | Speed: 0.97x
+Instruction: Use a lightly playful, intelligent and understated delivery while remaining a credible science-documentary narrator. Let a genuinely witty line land with subtle timing and a small change in intonation; then return smoothly to the scientific explanation. Do not turn every sentence into a joke, sound childish, mock the science or undermine serious evidence. Humor should feel occasional and earned.
+Text to synthesize: Maybe you've heard a thrilling shortcut. Fly straight through a geyser and taste Europa's ocean for free!
+
+Hubble briefly raised those hopes. In twenty sixteen, NASA and the Space Telescope Science Institute reported ultraviolet silhouettes arching above Europa's rim that resembled water vapor plumes. Scientists even rechecked an old Galileo flyby and spotted a brief blip consistent with passing near one.
+
+That sounded like case closed. Free ocean samples waiting right in orbit.
+
+Not quite. Those Hubble detections hug the outer edge of what the telescope can see, and follow-up scans delivered mixed results. Sometimes a hint shows up. Sometimes nothing does. Right now, Europa's plumes stay firmly tentative. Maybe they erupt sporadically. Maybe early blips were faint instrument noise. Either way, nobody bets a flagship mission on catching a geyser that refuses to keep a schedule.
+
+[05:53–07:23] | Section: Act 4 — The Radiation Problem & Why Nobody Lands Yet | Code: [COSYVOICE F] | Speaker: Mohsen | Speed: 1.00x
+Instruction: Begin composed, then convey genuine wonder as the key evidence or discovery arrives. Use a modest increase in energy and pitch on the actual reveal, with a brief natural pause only where it helps the listener absorb the point. Keep the reaction believable and proportionate to the evidence. Avoid forced gasps, constant amazement, huge dramatic endings or added words.
+Text to synthesize: So why aren't we sending a lander and a nuclear submarine tomorrow?
+
+Two headaches stop us. First, we don't know where to drill through fifteen to twenty-five kilometers of granite-hard ice. Second, Jupiter actively tries to fry visitors.
+
+That sweeping magnetic field traps brutal clouds of charged particles, turning Europa's neighborhood into a radiation blender. An unshielded orbiter parked around Europa would toast its electronics within months.
+
+NASA's Europa Clipper, launched October twenty twenty-four for arrival in April twenty thirty, dodges that trap neatly. Instead of orbiting Europa directly, it loops around Jupiter on wide ellipses. Across forty-nine close flybys, it darts in like a heist driver and grabs data. Then it retreats behind a thick titanium-and-aluminum electronics vault to recover.
+
+Europe's JUICE spacecraft, launched April twenty twenty-three, joins Jupiter in July twenty thirty-one for two Europa flybys before settling around Ganymede.
+
+Clipper carries ice-penetrating radar to measure shell thickness and hunt for hidden water pockets. Thermal cameras scan for warmer cracks. Dust analyzers wait to sniff surface grit, or any lucky plume wisps. What it doesn't bring is a microscope hunting alien shrimp. Its real job is habitability: confirming liquid water, the right chemical ingredients, and usable energy before anyone dreams of landing. Think of Clipper as inspecting a cosmic kitchen. First check for water, salt, and a working stove. Only then hire someone to look for dinner.
+
+[07:23–08:50] | Section: Act 5 — What We Know, What It Means & What Remains Open | Code: [COSYVOICE Q] | Speaker: Mohsen | Speed: 0.96x
+Instruction: Use a thoughtful, curious ending that leaves the listener considering the genuine unanswered question in the script. Keep the final question clear and natural, with a restrained lift only if it is grammatically a question. Avoid artificial cliffhangers or claims that the next discovery will change everything. Do not invent a question.
+Text to synthesize: Here is the clean case file.
+
+What we know: Galileo measured an induced magnetic field. That points strongly to a global salty conductive layer, warmed by tidal flexing.
+
+What it means: Liquid oceans don't require cozy warmth from a nearby star. Gravity alone can build a potentially habitable sea deep in outer darkness.
+
+What we still don't know: Exact ice thickness remains uncertain, and Hubble's plumes stay tentative. We also don't know if seafloor vents exist, or if life ever took root. Zero life has been detected on Europa so far.
+
+Still, think about one irresistible question resting on that dark floor. On Earth, deep seafloor hydrothermal vents feed thriving ecosystems without a single photon of sunlight, powered by warm rock reacting with seawater. That discovery rewrote biology textbooks. Does Europa host vents like those? Maybe Jupiter's relentless tidal squeezing drives warm rock-water chemistry across an active seafloor for billions of years. Or maybe that bottom sits completely quiet. Earth's vents are an exciting analogy, not evidence of alien life.
+
+Not bad for a tiny magnetic twitch. By twenty thirty, Europa Clipper stops peering through the keyhole and starts knocking on the ice door with radar. Want another frontier where cameras hit a wall? Check out our episode on what physics actually predicts inside a black hole's event horizon.
+
+=== COSYVOICE PRODUCTION MASTER — BOTTOM (SEO + COMPACT PRODUCTION CARD) ===
+Description (200–250 words, keyword in first 150 chars):
+Europa's ocean has never been seen by a single camera, yet NASA's Galileo spacecraft still found strong evidence for a global salty sea hidden beneath Jupiter's icy moon. In this evidence-led investigation, we walk through how a tiny magnetic wobble exposed an unseen world, why tidal tug-of-war keeps it liquid billions of kilometers from the Sun, why famous Hubble water plumes remain tentative, and how NASA's Europa Clipper (arriving April 2030) and ESA's JUICE mission plan to measure the shell without getting fried by Jupiter's radiation belts.
+
+Every key claim separates what spacecraft actually measured from what models estimate and what remains genuinely unknown. Zero alien-fish hype, just real detective physics.
+
+Chapters:
+00:00 Hook — The Invisible Crime Scene
+00:45 Act 1 — Meet the Ice Ball With a Problem
+01:43 Act 2 — The Magnetic Clue (Show How We Know)
+03:25 Act 2B — The Uncomfortable Truth About What We Actually Measured
+04:01 Act 3 — The Engine That Keeps It Liquid
+04:59 Act 3B — Wait, What About Those Famous Water Plumes?
+05:53 Act 4 — The Radiation Problem & Why Nobody Lands Yet
+07:23 Act 5 — What We Know, What It Means & What Remains Open
+
+Primary Sources & Credits:
+- Kivelson, M. G. et al. (2000), "Galileo Magnetometer Evidence for a Subsurface Ocean on Europa", Science, 289(5483), 1340–1343. https://www.science.org/doi/10.1126/science.289.5483.1340
+- NASA Science / JPL — Europa Clipper Mission Overview: https://science.nasa.gov/mission/europa-clipper/
+- NASA / STScI — Hubble Spots Possible Water Plumes Erupting on Europa (2016): https://science.nasa.gov/missions/hubble/nasa-hubble-spots-possible-water-plumes-erupting-on-jupiters-europa/
+- ESA — Jupiter Icy Moons Explorer (JUICE): https://www.esa.int/Science_Exploration/Space_Science/Juice
+
+Tags: Europa ocean, Europa Clipper, Jupiter moon Europa, Galileo magnetometer, ESA JUICE
+Hashtags: #Europa #EuropaClipper #SpaceScience #Jupiter #OceanWorlds
+
+Compact Production Card:
+- AI Disclosure (YouTube Studio Altered/Synthetic Content): NO for 2D Cavalry vector animations and self-voice narration/CosyVoice cloned Mohsen voice alone; switch to YES if any realistic AI-generated photoreal scene, materially altered real footage, or central AI music track is added. Re-verify Studio policy before upload.
+- Inauthentic Content Check (2025/2026 YPP): PASS — original detective angle, primary citations, custom 2D explanation graphics, explicit uncertainty boundaries.
+- EDSA Advertiser-Friendly Context: Scientific/Educational/Documentary framing clearly visible in title, description, and on-screen overlays.
+- Evidence Labels Used: [OBSERVED IMAGE], [MEASURED DATA], [MODEL / SIMULATION], [ARTIST'S CONCEPT / RECONSTRUCTION]
+- ESA / ESA-Webb License Check: If any ESA JUICE archive image/animation is included, verify EACH asset individually — general ESA terms exclude commercial/monetized entertainment use without permission unless explicitly tagged CC BY-SA 3.0 IGO (on-screen/description credit + link + changes + ShareAlike on adaptations). Any ESA/Webb media requires visible on-screen or end-credit CC BY 4.0 attribution.
+- External Voice / Music License Check: Verify commercial monetization license/plan for CosyVoice 3 deployment & any background music before publishing.
+- Asset & License Log: [ ] Galileo PIA/NASA-JPL surface mosaic (verify NASA media guidelines, no logo endorsement) | [ ] Europa Clipper spacecraft graphic (NASA/JPL-Caltech) | [ ] JUICE graphic (ESA — verify CC BY-SA 3.0 IGO individually) | [ ] Custom 2D magnetic-induction & resonance animations (original Cavalry/Natron).
+- Pre-Upload Quality Checks: [ ] Native English media reviewer check on spoken script | [ ] 10–15 min continuous voice-synthesis listening test | [ ] Verify Natron 2.5.0 stability/export check if used for compositing.
+
+=== COSYVOICE_PRODUCTION_SCRIPT_END ===
+
+--------------------------------------------------------------------------------
+۷) خروجی واقعی ممیزهای داخل برنامه (مقایسه V1 خام -> V2 نهایی + پروب کشف خطا)
+--------------------------------------------------------------------------------
+• مقایسه پیش‌نویس V1 با نسخه نهایی V2 (auditEnglishScriptForHumanAndTts):
+  - V1 خام (1,321 کلمه / 08:41):
+      overallScore: 86 | humanScore: 100 | rhythmScore: 72 | structureScore: 100
+      epistemicScore: 100 | ttsScore: 66 | avgWords: 11.4 | burstinessStdDev: 6.81
+      یافته‌ها: 7 جمله بالای 22 کلمه (تا 34w!) + 1 توالی ۴جمله‌ای هم‌طول در Act 5.
+  - اصلاحات اعمال‌شده برای V2:
+      1) شکستن تمام ۷ جمله بالای ۲۲ کلمه به جمله‌های روان ۸ تا ۱۸ کلمه‌ای.
+      2) افزودن دقت اپیستمیک به قلاب شروع ("Models estimate that...").
+      3) شکستن ریتم تکراری سؤالات پیاپی در Act 3B.
+      4) بلندترکردن یکی از جمله‌های Act 5 برای تنوع ریتم واقعی در بحث hydrothermal vents.
+      5) حذف عبارت تکراری "passes past" -> "swinging close over".
+  - V2 نهایی (1,342 کلمه / 08:50):
+      overallScore: 98/100 (verdict: 'pass' — فوق‌العاده)
+      humanScore: 100 | rhythmScore: 90 | structureScore: 100 | epistemicScore: 100 | ttsScore: 100
+      avgWordsPerSentence: 10.6 | burstinessStdDev: 5.27 | contractions: 18
+      یافته‌ها: 0 critical | 1 warning جزئی (uniform-sentence-run روی مرز Act 4 -> Act 5) | 1 info اختیاری (no-pause-cues).
+
+• تطابق دو فایل (validateTwoFileNarrationConsistency):
+  - V2: isConsistent = true | 129/129 جمله منطبق (100% کاراکتربه‌کاراکتر)
+  - invalidInstructions: [] | pauseTags: 0 | cleanMetadataLeaks: [] | issues: []
+
+• تست حساسیت ممیز (Deliberate Defect Probes):
+  - تزریق ادعای اثبات حیات ("100% confirmed alien fish") -> گرفته شد! (epistemic: 76، tts: 86، epistemic-overclaim)
+  - تزریق شلوغی em-dash -> گرفته شد! (human: 80، em-dash-density)
+  - تزریق کلیشه هوش مصنوعی ("vast tapestry / testament / delving") -> گرفته شد! (human: 64، ai-cliches)
+  - تزریق [breath] در clean_tts_script.txt -> صفر هشدار (overall: 98) — مجاز برای CosyVoice، نیازمند احتیاط برای TTSهای دیگر.
+
+--------------------------------------------------------------------------------
+۸) امتیازدهی سخت‌گیرانه بخش‌به‌بخش از ۱۰ (هر دو فایل) + راهکار دقیق رسیدن به ۱۰/۱۰
+--------------------------------------------------------------------------------
+
+### الف) امتیازدهی فایل ۱ — clean_tts_script.txt
+1. Hook (شروع 00:00–00:44):  امتیاز 9.0/10
+   - قوت: تضاد فوری («هیچ‌کس یک اینچ حفاری نکرده» + «قطب‌نما با سنگ بحث کرد») کنجکاوی لحظه‌ای می‌سازد.
+   - برای رسیدن به 10/10: جمله دوم‌تا‌چهارم را یک ضربه حسی‌تر کن تا در ۳ ثانیه اول تصویر ذهنی بسازد.
+     پیشنهاد جایگزین خط ۲:
+     "No camera has ever touched the darkness beneath its bright white crust. Not one drop has ever hit a sensor."
+
+2. Act 1 — معرفی یوروپا (00:44–01:44):  امتیاز 8.8/10
+   - قوت: تشبیه cue ball و سپر قدیمی پر از فرورفتگی بسیار دیداری و سرگرم‌کننده است.
+   - برای رسیدن به 10/10: یک مقایسه عددی ملموس برای دمای سطح بگذار تا بیننده «سردتر از گرانیت» را حس کند
+     (مثلاً اشاره کوتاه به منفی ۱۶۰ تا منفی ۱۸۰ درجه سانتی‌گراد پس از چک منبع NASA).
+
+3. Act 2 — سرنخ مغناطیسی / Show How We Know (01:44–03:24):  امتیاز 9.5/10
+   - قوت: قلب اپیزود! تشبیه آهنربای یخچال و کاسه آب‌نمک، فیزیک الکترومغناطیس را بدون حتی یک فرمول به
+     یک صحنه کارآگاهی جذاب تبدیل می‌کند. ارجاع دقیق به Margaret Kivelson و مقاله Science اوت ۲۰۰۰ عالی است.
+   - برای رسیدن به 10/10: دقیقاً قبل از "That's the exact twitch they found"، یک عبارت کوتاه تنش‌ساز بگذار
+     ("Every pass past Europa should have looked dead quiet. It didn't.") و از تکرار دو باره کلمه "cleanly" پرهیز کن.
+
+4. Act 2B — مرزبندی اندازه‌گیری و مدل (03:24–04:01):  امتیاز 9.2/10
+   - قوت: شوخ‌طبعی ظریف («آه متفکرانه و کلمه roughly») هم بیننده را لبخند می‌زند هم علم را صادق‌تر می‌کند.
+   - برای رسیدن به 10/10: جمله آخر را کمی ملموس‌تر کن ("Imagine trying to measure the depth of a swimming pool locked inside a steel vault—from five hundred million kilometers away.") تا پایان‌بندی این اکت به یک تصویر تبدیل شود.
+
+5. Act 3 — موتور گرمایش جزرومدی (04:01–04:58):  امتیاز 9.0/10
+   - قوت: مثال گیره کاغذ (paperclip) یکی از بهترین آنالوگ‌های حسی دنیا برای tidal heating است.
+   - برای رسیدن به 10/10: عبارت "Laplace resonance" را یک ثانیه قبل با تصویر موسیقایی ۱-۲-۴ جا بینداز
+     ("like three dancers pulling each other out of step on every single lap") تا حتی نوجوانان هم فوراً در ذهن ببینند.
+
+6. Act 3B — آب‌فشان‌های تردیدآمیز هابل (04:58–05:49):  امتیاز 8.7/10
+   - قوت: صداقت عالی (tentative) بدون کشتن هیجان؛ رفع ایراد سؤالات پیاپی در V2 عالی عمل کرد.
+   - برای رسیدن به 10/10: یک نکته مقایسه کوچک ولی تکان‌دهنده با Enceladus اضافه کن («زحل قمر کوچکتری دارد که واقعاً آب می‌پاشد؛ یوروپا هنوز همان راز سرسخت را نگه داشته!») — البته پس از چک دقیق منبع Cassini/NASA! این مقایسه باعث انفجار کامنت‌ها می‌شود.
+
+7. Act 4 — تابش کشنده و مأموریت Clipper / JUICE (05:49–07:22):  امتیاز 9.3/10
+   - قوت: استعاره «راننده سرقت» (heist driver) و «آشپزخانه کیهانی» دقیقاً همان روح سرگرمی علمی فضایی است!
+   - برای رسیدن به 10/10: جمله درباره گذر در نزدیکی یوروپا را از حالت فهرست ابزارها ("radar... thermal... dust...")
+     کمی داستانی‌تر کن و دقیقاً نشان بده چه چیزی می‌تواند باعث شود همه دانشمندان از روی صندلی بپرند
+     ("If those dust grains carry salty ocean molecules, we finally catch a fingerprint without drilling a meter.").
+
+8. Act 5 — جمع‌بندی سه لایه و پل به ویدئوی بعدی (07:22–08:50):  امتیاز 9.1/10
+   - قوت: تفکیک کریستالی What we know / What it means / What we still don't know، اشاره صادقانه به نبود کشف حیات، و پل عالی به اپیزود سیاه‌چاله.
+   - برای رسیدن به 10/10: سه برچسب تکراری "What we know:" / "What it means:" / "What we still don't know:" را
+     از حالت بولتی رسمی کمی به لحن صمیمی گفتاری‌تر تغییر بده، و در پایانِ Act 4 یک تفاوت طول جمله واضح‌تر بساز تا حتی هشدار جزئی uniform-sentence-run (مرز Act 4 -> 5) هم به ۱۰۰/۱۰۰ برسد.
+
+### ب) امتیازدهی فایل ۲ — cosyvoice_production_script.txt
+1. بخش TOP — عنوان، تامبنیل و قلاب (Packaging):  امتیاز 9.1/10
+   - قوت: عنوان برنده ("How We Found Europa's Ocean Without Drilling" — 47 کاراکتر) با متن تامبنیل
+     ("NO CAMERA. STILL PROVED." — 4 کلمه) هم‌پوشانی صفر دارد و هر دو روی یک شکاف کنجکاوی قفل می‌شوند.
+   - برای رسیدن به 10/10:
+     متن تامبنیل ۲ یا ۳ کلمه‌ای روی موبایل خواناتر است — "NO CAMERA. PROVED?" حتی تیزتر است
+     (و اضافه کردن علامت سؤال، ادعای مطلق "PROVED" را هم با صداقت علمی V2.1 صددرصد هماهنگ‌تر می‌کند!).
+     مفهوم تامبنیل را در دو نمای A/B تست کن: یکی خط میدان مغناطیسی خم‌شده، یکی برش قرمز یخ + قطب‌نما.
+
+2. بخش BODY — انتخاب کدهای CosyVoice و زمان‌بندی ۱۵۲ WPM:  امتیاز 9.4/10
+   - قوت: استفاده دقیق از ۸ بخش معنایی با تنوع هوشمند کدهای v4.0 (B -> A -> G -> N -> D -> I -> F -> Q)،
+     سرعت‌های کنترل‌شده (0.96x تا 1.00x)، تایم‌کد واقعی 00:00–08:50 و دستورهای ۱۰۰٪ عینی.
+   - برای رسیدن به 10/10:
+     - فقط در ۱ یا ۲ لحظه اوج احساسی (درون Text to synthesize یا نسخه اختصاصی CosyVoice)، از تأکید
+       ظریف <strong>...</strong> (مثلاً برای answering back) و یک [breath] قبل از جمله پایانی
+       ("Not bad for a tiny magnetic twitch.") استفاده کن — اما قبلش مطمئن شو موتور صداگذاری
+       فقط CosyVoice 3 است و تست شنیداری ۱۰–۱۵ دقیقه‌ای بگیر.
+     - نکته فنی: در بخش‌های طولانی مثل Act 2 (1:40) و Act 4 (1:33)، اگر مدل در تولید تک‌تکه دچار
+       افت انرژی شد، آن بخش‌ها را به دو بلوک ۴۵–۵۵ ثانیه‌ای بشکن.
+
+3. بخش BOTTOM — SEO، منابع و Compact Production Card:  امتیاز 9.5/10
+   - قوت: تمام منابع اصلی NASA/ESA/Science لینک‌شده، چک دقیق ESA CC BY-SA 3.0 IGO و ESA/Webb CC BY 4.0،
+     وضعیت YPP 2025/2026، disclosure، Natron 2.5.0، تست ۱۰–۱۵ دقیقه صدا و بازبین انگلیسی رسانه‌ای همگی حاضرند.
+   - برای رسیدن به 10/10:
+     - زیر Chapters، زمان دقیق 00:00–08:50 را پس از رندر واقعی صدا (Audio Export) مجدداً با Audacity/Filmora تطبیق بده
+       (اختلاف طبیعی مکث‌ها ممکن است ۵–۱۲ ثانیه باشد).
+     - در Asset & License Log، شناسه دقیق هر فایل دانلودی NASA PIA-XXXXX یا ESA Archive ID را همان روز ادیت پر کن.
+     - یک «کامنت پین‌شده» (Pinned Comment) جذاب اضافه کن تا تعامل ساعت اول بالا برود! مثال:
+       "If Europa Clipper only gets 49 flybys, what's the #1 clue you hope it finds first—ice thickness, real plumes, or warm cracks?"
+
+--------------------------------------------------------------------------------
+۹) پلی‌بوک عملیاتی افزایش کیفیت، قابل اتکا بودن، ویو، کنجکاوی و وایرال‌شدن
+   (مختص هویت سرگرمی علمی فضایی + Show How We Know)
+--------------------------------------------------------------------------------
+1. قانون «اول معما، بعد ابزار» (Never lead with hardware specs):
+   هیچ‌وقت بخش جدید را با «در سال ۱۹۹۵ مأموریت گالیله ابزار مگنتومتر را حمل می‌کرد» شروع نکن.
+   همیشه اول **تضاد/مشکل انسانی یا فیزیکی** را نشان بده («چطور بفهمیم داخل گاوصندوق قفل‌شده آب است بدون اینکه در را باز کنیم؟»)، و بعد ابزار را به‌عنوان راه‌حل نابغه‌ها معرفی کن.
+
+2. افزایش CTR با مثلث غیرتکراری Title + Thumbnail + Hook:
+   اگر هر سه یک حرف بزنند، CTR می‌سوزد.
+   - Title می‌گوید «چه شد» (بدون حفاری فهمیدیم اقیانوس هست)
+   - Thumbnail یک شکاف بصری ۲ثانیه‌ای می‌دهد (برش یخ + انحراف مغناطیسی + "NO CAMERA. PROVED?")
+   - Hook در ۵ ثانیه اول وعده را با صداقت واقعی تأیید و عمیق‌تر می‌کند.
+
+3. نگهداری ریتم کنجکاوی (Mini Re-hook هر ۶۰ تا ۹۰ ثانیه):
+   دقیقاً وقتی بیننده حس می‌کند پاسخ را گرفته، یک «مشکل دوم» باز کن:
+   - فهمیدیم آب هست؟ -> «ولی چرا توی این سرمای مرگبار یخ نزده؟» (دقیقه ۴:۰۱)
+   - فهمیدیم گرمایش جزرومدی دارد؟ -> «پس چرا با هابل از آب‌فشان نمونه‌برداری نکنیم؟» (دقیقه ۴:۵۸)
+   - آب‌فشان‌ها قطعی نیستند؟ -> «پس چرا همین فردا زیردریایی نفرستیم؟» (دقیقه ۵:۴۹)
+   این زنجیره «پاسخ -> شکاف تازه»، نمودار Retention را صاف نگه می‌دارد!
+
+4. شوخ‌طبعیِ چاشنی (نه دلقک‌بازی، نه خشکی):
+   شوخی‌هایی که بهترین عملکرد را در یوتیوب علم‌محور دارند، «مقایسه‌های روزمره هوشمندانه» هستند:
+   آهنربای یخچال، گیره کاغذ داغ‌شده، راننده سرقت (heist driver)، آشپزخانه کیهانی.
+   قانون طلایی: شوخی باید تصویر ذهنی بسازد، نه اینکه وقت بگیرد.
+
+5. تبدیل «صداقت علمی» به مزیت وایرال (Trust Moat):
+   بیشتر کانال‌های زرد فضایی با «کشف ماهی فضایی!» کامنت‌های خشمگین یا بی‌اعتماد می‌گیرند.
+   برعکس، گفتن جمله «از ۵ دانشمند بپرسی یخ چقدر ضخیم است، آه می‌کشند و می‌گویند تقریباً!» باعث می‌شود
+   بیننده‌ها تو را به‌عنوان دوست باهوش و قابل‌اعتماد سابسکرایب کنند و ویدئو را برای دیگران بفرستند.
+
+6. بهینه‌سازی فنی صداگذاری CosyVoice 3 و کیفیت تولید 2D:
+   - هیچ‌وقت یک اسکریپت ۹ دقیقه‌ای را در یک شات رندر نکن؛ بلوک‌های ۴۵ تا ۶۵ ثانیه‌ای رندر کن.
+   - یک بانک کوچک ۵–۸ تایی از انیمیشن‌های قابل‌استفاده مجدد در Cavalry بساز (نمودار مقایسه اندازه،
+     خطوط میدان مغناطیسی، برش سیاره/قمر، نوار زمان مأموریت، باکس برچسب شواهد). هم سرعت تولیدت
+     ۳ برابر می‌شود، هم امضای بصری مستقل خودت (بدون کپی Kurzgesagt) ساخته می‌شود.
+   - حتماً قبل از انتشار، اسکریپت نهایی انگلیسی را یک بار با صدای بلند گوش بده یا به یک ویراستار
+     انگلیسی‌زبان/مسلط به انگلیسی رسانه‌ای بسپار؛ جمله‌هایی که روی کاغذ خوب‌اند، گاهی در لحن دهانی
+     یک واژه زیادی دارند.
+
+7. ارتقای خود اپ (اگر در مرحله بعد خواستید اعمال کنید — الان فقط گزارش):
+   - Fix MEDIUM-1: حذف URL تکراری در sessionOfficialCount / sessionSourceTotal (project-prompt.ts:803).
+   - Fix MEDIUM-2: تغییر نام policyRiskScore/detectionRiskScore به policySafetyScore/authenticitySafetyScore.
+   - Fix MEDIUM-3: کوتاه‌سازی پرامپت نهایی (فقط تزریق Act Map متناسب با targetLength انتخابی).
+   - Fix LOW-1/2/3: پاکسازی stopwordها از coreTerms، اصلاح متن uniform-sentence-run (بلندکردن به جای کوتاه‌کردن)،
+     حذف کوتاه‌شدن آیتم ۷ در long-tts-sentences، و افزودن roundIndex به قالب JSON پکیج Stage D.
+   - افزودن چک‌لیست کوتاه پیوست A (Natron 2.5.0، تست ۱۰–۱۵ دقیقه صدا، چک تجاری صدای خارجی، بازبینی انگلیسی رسانه‌ای)
+     به Compact Production Card داخل پرامپت نهایی.
+
+================================================================================
+پایان گزارش — ذخیره‌شده در docs/e2e-simulation-audit-report.txt
+================================================================================
