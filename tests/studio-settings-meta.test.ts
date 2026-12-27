@@ -90,7 +90,14 @@ void test('computeStudioRequiredProgress handles modes with and without duration
   );
   assert.deepEqual(
     computeStudioRequiredProgress({
-      missingFields: ['longLength', 'tone', 'audienceDepth', 'pillar', 'narrativeMode', 'productionLevel'],
+      missingFields: [
+        'longLength',
+        'tone',
+        'audienceDepth',
+        'pillar',
+        'narrativeMode',
+        'productionLevel',
+      ],
       mode: 'long',
     }),
     {

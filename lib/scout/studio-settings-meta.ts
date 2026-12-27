@@ -34,13 +34,15 @@ export const WORKFLOW_EXPLANATIONS: Readonly<Record<PromptWorkflow, StudioSettin
     titleFa: 'مرحله ۱: بسته‌بندی (تیتر و قلاب)',
     summaryFa:
       'فقط گزینه‌های تیتر، متن کوتاه تامنیل، کانسپت بصری ۲D و قلاب آغازین ۰ تا ۵ ثانیه ساخته می‌شود (بدون راهنمای CosyVoice 3).',
-    detailFa: 'مناسب وقتی می‌خواهی قبل از نوشتن سناریو، بهترین زاویه کلیک و ورود بیننده را انتخاب کنی.',
+    detailFa:
+      'مناسب وقتی می‌خواهی قبل از نوشتن سناریو، بهترین زاویه کلیک و ورود بیننده را انتخاب کنی.',
   },
   phase2: {
     titleFa: 'مرحله ۲: سناریو روی تیتر برنده',
     summaryFa:
       'سناریوی کامل و ۲ فایل TTS/CosyVoice 3 دقیقاً روی تیتر، تامنیل و قلاب انتخاب‌شده از مرحله ۱ قفل می‌شود.',
-    detailFa: 'فیلدهای مرحله ۱ را می‌توانی با یک کلیک از پاسخ AI استخراج کنی تا تناقضی بین تیتر و متن نباشد.',
+    detailFa:
+      'فیلدهای مرحله ۱ را می‌توانی با یک کلیک از پاسخ AI استخراج کنی تا تناقضی بین تیتر و متن نباشد.',
   },
 };
 
@@ -49,7 +51,8 @@ export const MODE_EXPLANATIONS: Readonly<Record<ProjectPromptMode, StudioSetting
     titleFa: 'سناریوی بلند (Long-form)',
     summaryFa:
       'اپیزود کامل مستند-علمی با روایت «Show How We Know»، برچسب‌های شواهد (OBSERVED IMAGE / MEASURED DATA / MODEL / ARTIST CONCEPT) و ۲ فایل TTS.',
-    detailFa: 'شامل ساختار فصل‌بندی، نکات تدوین ۲D (Cavalry / Natron / Affinity / Filmora) و چک‌لیست حقوقی.',
+    detailFa:
+      'شامل ساختار فصل‌بندی، نکات تدوین ۲D (Cavalry / Natron / Affinity / Filmora) و چک‌لیست حقوقی.',
   },
   short: {
     titleFa: 'Shorts (۳۰ تا ۶۰ ثانیه)',
@@ -84,7 +87,8 @@ export const LENGTH_EXPLANATIONS: Readonly<
   },
   '18-25m': {
     titleFa: '۱۸ تا ۲۵ دقیقه · ۲٬۷۰۰ تا ۳٬۸۰۰ کلمه',
-    summaryFa: 'اپیزود عمیق و پرونده‌محور با فصل‌بندی کامل، بررسی فرضیه‌های رقیب واقعی و مقیاس‌سازی بصری.',
+    summaryFa:
+      'اپیزود عمیق و پرونده‌محور با فصل‌بندی کامل، بررسی فرضیه‌های رقیب واقعی و مقیاس‌سازی بصری.',
   },
   '30-45s': {
     titleFa: '۳۰ تا ۴۵ ثانیه · ۷۵ تا ۱۱۵ کلمه',
@@ -92,7 +96,8 @@ export const LENGTH_EXPLANATIONS: Readonly<
   },
   '45-60s': {
     titleFa: '۴۵ تا ۶۰ ثانیه · ۱۱۵ تا ۱۵۵ کلمه',
-    summaryFa: 'شورت با فضای کافی برای طرح پرسش، اشاره کوتاه به مدرک علمی و یک جمع‌بندی به‌یادماندنی.',
+    summaryFa:
+      'شورت با فضای کافی برای طرح پرسش، اشاره کوتاه به مدرک علمی و یک جمع‌بندی به‌یادماندنی.',
   },
 };
 
