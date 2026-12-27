@@ -4,6 +4,16 @@ import path from 'node:path';
 import test from 'node:test';
 
 import type { Story } from '../lib/scout/feed';
+import {
+  acquireSharedResourceSlot,
+  cancelPipelineRun,
+  getActivePipelineRunCount,
+  getActivePipelineRunIds,
+  getProjectActiveTasks,
+  runStudioConcurrentTask,
+  startPipelineBackgroundTask,
+  usePipelineRuntime,
+} from '../lib/scout/pipeline-runtime-store';
 import { buildProjectPrompt, type BuildProjectPromptInput } from '../lib/scout/project-prompt';
 import type {
   EngineExecutionPlan,
@@ -408,4 +418,288 @@ void test('Multitasking locks, export resolution, and workflow modes (Single / P
   // Research store uses single-pass serialization & text-file-io wraps Android bridges in try/catch
   assert.ok(storeSrc.includes('serializeSessionsAndBytes'));
   assert.ok(ioSrc.includes('try {'));
+});
+
+void test('Studio crash guards: FastPressable opts out of React Compiler, removes backfaceVisibility/transform, wraps handlers; StudioErrorBoundary & safe route transition are active', () => {
+  const fastPressableSrc = readRepoFile('components/scout/FastPressable.tsx');
+  const projectPromptScreenSrc = readRepoFile('app/project-prompt.tsx');
+  const layoutSrc = readRepoFile('app/_layout.tsx');
+
+  assert.ok(fastPressableSrc.includes("'use no memo'"));
+  assert.equal(/backfaceVisibility\s*:/.test(fastPressableSrc), false);
+  assert.equal(/transform\s*:\s*\[\s*\{\s*scale/.test(fastPressableSrc), false);
+  assert.ok(fastPressableSrc.includes('accessibilityState={mergedAccessibilityState}'));
+  assert.ok(fastPressableSrc.includes('recordException('));
+
+  assert.ok(projectPromptScreenSrc.includes('class StudioErrorBoundary'));
+  assert.ok(projectPromptScreenSrc.includes('<StudioErrorBoundary'));
+  assert.ok(projectPromptScreenSrc.includes('</StudioErrorBoundary>'));
+
+  assert.ok(layoutSrc.includes('name="project-prompt"'));
+  assert.equal(layoutSrc.includes('fade_from_bottom'), false);
+});
+
+void test('Pipeline runtime supports concurrent multi-project runs, independent cancel, stale-reset protection, and reactive activeRunsByProject', async () => {
+  const projectA = 'mt_proj_a';
+  const projectB = 'mt_proj_b';
+  let releaseA!: () => void;
+  let releaseB!: () => void;
+  let abortedA = false;
+  let abortedB = false;
+  let savedAfterReset = false;
+
+  const runA = startPipelineBackgroundTask({
+    projectId: projectA,
+    topic: 'JWST K2-18b',
+    initialProgress: {
+      engineId: 'youtubeSearch',
+      status: 'running',
+      messageFa: 'شروع A',
+      completedCount: 0,
+      totalCount: 3,
+    },
+    runningSession: {
+      ...makeSession(),
+      topic: 'JWST K2-18b',
+      workflowState: 'local_research_running',
+    },
+    onSaveSession: () => undefined,
+    execute: ({ signal, onProgress }) =>
+      new Promise((resolve, reject) => {
+        const onAbort = () => {
+          abortedA = true;
+          const err = new Error('Aborted A');
+          err.name = 'AbortError';
+          reject(err);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        onProgress({
+          engineId: 'opportunityRadar',
+          status: 'running',
+          messageFa: 'در حال اجرای رادار A',
+          completedCount: 1,
+          totalCount: 3,
+        });
+        releaseA = () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve({
+            nextSession: {
+              ...makeSession(),
+              topic: 'JWST K2-18b',
+              workflowState: 'local_research_complete',
+            },
+            noticeMsg: 'A done',
+          });
+        };
+      }),
+    onAbortSession: () => ({
+      ...makeSession(),
+      topic: 'JWST K2-18b',
+      workflowState: 'local_research_partial',
+    }),
+    onFailureSession: () => ({
+      ...makeSession(),
+      topic: 'JWST K2-18b',
+      workflowState: 'local_research_partial',
+    }),
+  });
+
+  const runB = startPipelineBackgroundTask({
+    projectId: projectB,
+    topic: 'Europa Clipper',
+    initialProgress: {
+      engineId: 'youtubeSearch',
+      status: 'running',
+      messageFa: 'شروع B',
+      completedCount: 0,
+      totalCount: 3,
+    },
+    runningSession: {
+      ...makeSession(),
+      topic: 'Europa Clipper',
+      workflowState: 'local_research_running',
+    },
+    onSaveSession: () => undefined,
+    execute: ({ signal }) =>
+      new Promise((resolve, reject) => {
+        const onAbort = () => {
+          abortedB = true;
+          const err = new Error('Aborted B');
+          err.name = 'AbortError';
+          reject(err);
+        };
+        signal.addEventListener('abort', onAbort, { once: true });
+        releaseB = () => {
+          signal.removeEventListener('abort', onAbort);
+          resolve({
+            nextSession: {
+              ...makeSession(),
+              topic: 'Europa Clipper',
+              workflowState: 'local_research_complete',
+            },
+            noticeMsg: 'B done',
+          });
+        };
+      }),
+    onAbortSession: () => ({
+      ...makeSession(),
+      topic: 'Europa Clipper',
+      workflowState: 'local_research_partial',
+    }),
+    onFailureSession: () => ({
+      ...makeSession(),
+      topic: 'Europa Clipper',
+      workflowState: 'local_research_partial',
+    }),
+  });
+
+  assert.equal(getActivePipelineRunCount() >= 2, true);
+  assert.ok(getActivePipelineRunIds().includes(projectA));
+  assert.ok(getActivePipelineRunIds().includes(projectB));
+  assert.equal(usePipelineRuntime.getState().activeRunsByProject[projectA]?.completedCount, 1);
+  assert.equal(
+    usePipelineRuntime.getState().activeRunsByProject[projectB]?.topic,
+    'Europa Clipper',
+  );
+
+  // Cancelling Project A must NOT abort Project B
+  assert.equal(cancelPipelineRun(projectA), true);
+  assert.equal(usePipelineRuntime.getState().activeRunsByProject[projectA]?.status, 'cancelling');
+  await runA;
+  assert.equal(abortedA, true);
+  assert.equal(abortedB, false);
+  assert.equal(usePipelineRuntime.getState().activeRunsByProject[projectA], undefined);
+  assert.ok(usePipelineRuntime.getState().activeRunsByProject[projectB]);
+
+  releaseB();
+  await runB;
+  assert.equal(usePipelineRuntime.getState().activeRunsByProject[projectB], undefined);
+
+  // resetProjectRuntime invalidates token so late abort never writes ghost session
+  const projectC = 'mt_proj_c';
+  const runC = startPipelineBackgroundTask({
+    projectId: projectC,
+    topic: 'Voyager 1',
+    initialProgress: {
+      engineId: 'youtubeSearch',
+      status: 'running',
+      messageFa: 'شروع C',
+      completedCount: 0,
+      totalCount: 3,
+    },
+    runningSession: {
+      ...makeSession(),
+      topic: 'Voyager 1',
+      workflowState: 'local_research_running',
+    },
+    onSaveSession: (sess) => {
+      if (sess.workflowState === 'local_research_partial') {
+        savedAfterReset = true;
+      }
+    },
+    execute: ({ signal }) =>
+      new Promise((_resolve, reject) => {
+        signal.addEventListener(
+          'abort',
+          () => {
+            const err = new Error('Aborted C');
+            err.name = 'AbortError';
+            reject(err);
+          },
+          { once: true },
+        );
+      }),
+    onAbortSession: () => ({
+      ...makeSession(),
+      topic: 'Voyager 1',
+      workflowState: 'local_research_partial',
+    }),
+    onFailureSession: () => ({
+      ...makeSession(),
+      topic: 'Voyager 1',
+      workflowState: 'local_research_partial',
+    }),
+  });
+  usePipelineRuntime.getState().resetProjectRuntime(projectC);
+  await runC;
+  assert.equal(savedAfterReset, false);
+  assert.equal(usePipelineRuntime.getState().activeRunsByProject[projectC], undefined);
+  assert.equal(releaseA !== undefined, true);
+});
+
+void test('runStudioConcurrentTask deduplicates identical (projectId, kind) while allowing distinct kinds in parallel', async () => {
+  const projectId = 'mt_tasks_proj';
+  let releaseExport!: () => void;
+  const exportStarted = new Promise<void>((res) => res());
+
+  const firstExport = runStudioConcurrentTask({
+    projectId,
+    kind: 'discovery_export',
+    labelFa: 'ساخت بسته ۱',
+    execute: async () => {
+      await exportStarted;
+      await new Promise<void>((resolve) => {
+        releaseExport = resolve;
+      });
+      return 'exported';
+    },
+  });
+
+  // Same (projectId, kind) must be deduplicated
+  const duplicateExport = await runStudioConcurrentTask({
+    projectId,
+    kind: 'discovery_export',
+    labelFa: 'ساخت بسته ۱ تکراری',
+    execute: async () => 'duplicate',
+  });
+  assert.equal(duplicateExport.ran, false);
+
+  // Different kind on the same project must run concurrently
+  const parallelTranslate = await runStudioConcurrentTask({
+    projectId,
+    kind: 'manual_translate',
+    labelFa: 'ترجمه',
+    execute: async () => 'translated',
+  });
+  assert.equal(parallelTranslate.ran, true);
+  assert.equal(parallelTranslate.result, 'translated');
+  assert.equal(getProjectActiveTasks(projectId).length, 1);
+
+  releaseExport();
+  const exportOutcome = await firstExport;
+  assert.equal(exportOutcome.ran, true);
+  assert.equal(exportOutcome.result, 'exported');
+  assert.equal(getProjectActiveTasks(projectId).length, 0);
+});
+
+void test('acquireSharedResourceSlot serializes access in FIFO order and removes aborted waiters cleanly', async () => {
+  const order: string[] = [];
+  const positions: (number | null)[] = [];
+
+  const release1 = await acquireSharedResourceSlot('python_scout');
+  order.push('acquired-1');
+
+  const abortController = new AbortController();
+  const waiter2Promise = acquireSharedResourceSlot(
+    'python_scout',
+    abortController.signal,
+    (pos) => {
+      positions.push(pos);
+    },
+  );
+  const waiter3Promise = acquireSharedResourceSlot('python_scout').then((rel) => {
+    order.push('acquired-3');
+    return rel;
+  });
+
+  // Waiter 2 is queued at position 1; aborting it promotes waiter 3 cleanly
+  assert.ok(positions.includes(1));
+  abortController.abort();
+  await assert.rejects(waiter2Promise, { name: 'AbortError' });
+
+  release1();
+  const release3 = await waiter3Promise;
+  release3();
+
+  assert.deepEqual(order, ['acquired-1', 'acquired-3']);
 });

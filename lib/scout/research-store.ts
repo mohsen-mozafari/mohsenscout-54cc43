@@ -354,8 +354,8 @@ function trimMapPreferActiveProjects<T>(
   if (droppedActive.length > 0) {
     recordDiagnostic(
       'storage',
-      'warning',
       `${kindLabel} limit (${max}) evicted ${droppedActive.length} active project entry(ies)`,
+      { level: 'warn' },
     );
   }
   return Object.fromEntries(kept);
@@ -921,10 +921,6 @@ export function compactResearchSessionsForStorage(
 function getSerializedCompactedSessionsJson(
   sessions: Record<string, ExternalResearchSession>,
 ): string {
-  if (sessions === lastSerializedSessionsRef) {
-    return lastSerializedSessionsJson;
-  }
-  compactResearchSessionsForStorage(sessions);
   if (sessions === lastSerializedSessionsRef) {
     return lastSerializedSessionsJson;
   }

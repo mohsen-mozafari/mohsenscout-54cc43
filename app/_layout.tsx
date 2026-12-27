@@ -244,7 +244,7 @@ export default function RootLayout() {
                 options={{
                   title: 'Prompt Studio',
                   headerShown: false,
-                  animation: Platform.OS === 'ios' ? 'default' : 'fade_from_bottom',
+                  animation: Platform.OS === 'ios' ? 'default' : 'slide_from_right',
                 }}
               />
               <Stack.Screen

@@ -25,6 +25,7 @@ import {
   SlidersHorizontal,
   Sparkles,
   Volume2,
+  X,
 } from 'lucide-react-native';
 import {
   startTransition,
@@ -41,7 +42,6 @@ import {
   I18nManager,
   Platform,
   ScrollView,
-  StyleSheet,
   Text,
   TextInput,
   useWindowDimensions,
@@ -115,7 +115,10 @@ import {
   verifyStage1SettingsGate,
 } from '@/lib/scout/pipeline-guard';
 import {
+  cancelPipelineRun,
   EMPTY_PIPELINE_RUNTIME,
+  EMPTY_PROJECT_TASKS,
+  runStudioConcurrentTask,
   usePipelineRuntime,
   type ExternalScriptAuditState,
   type ScriptAuditPackageMeta,
@@ -352,6 +355,18 @@ export function ProjectPromptStudio({
 
   const projectRuntime = usePipelineRuntime(
     (s) => s.byProject[project.id] ?? EMPTY_PIPELINE_RUNTIME,
+  );
+  const activeRunsByProject = usePipelineRuntime((s) => s.activeRunsByProject);
+  const activeProjectTasksMap = usePipelineRuntime(
+    (s) => s.tasksByProject[project.id] ?? EMPTY_PROJECT_TASKS,
+  );
+  const activeRunsList = useMemo(
+    () => Object.values(activeRunsByProject).sort((a, b) => a.startedAt - b.startedAt),
+    [activeRunsByProject],
+  );
+  const activeSubTasks = useMemo(
+    () => Object.values(activeProjectTasksMap).filter((t) => t.kind !== 'research_pipeline'),
+    [activeProjectTasksMap],
   );
   const scriptCheckInput = projectRuntime.scriptCheckInput;
   const cosyPairInput = projectRuntime.cosyPairInput;
@@ -1382,39 +1397,46 @@ export function ProjectPromptStudio({
       persianSourceNotice;
     patchStudioRuntime(targetProjectId, { scriptAuditImportOpen: true });
     try {
-      if (copyOnly) {
-        await Clipboard.setStringAsync(pkg.content);
-        setProjectExternalAuditState(targetProjectId, (prev) => ({
-          result: prev?.result ?? null,
-          error: '',
-          notice: `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) کپی شد؛ به AI خارجی بدهید و فایل پاسخ JSON را Import کنید.`,
-        }));
-        return;
-      }
-      const saved = await exportUtf8TextFile(
-        pkg.fileName,
-        pkg.content,
-        'text/markdown;charset=utf-8',
-      );
-      if (saved.ok) {
-        setProjectExternalAuditState(targetProjectId, (prev) => ({
-          result: prev?.result ?? null,
-          error: '',
-          notice:
-            saved.method === 'android-downloads'
-              ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در Downloads ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
-              : saved.method === 'android-saf'
-                ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در پوشه اندروید ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
-                : `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) آماده شد؛ به AI خارجی بدهید و JSON را Import کنید.`,
-        }));
-      } else {
-        await Clipboard.setStringAsync(pkg.content).catch(() => undefined);
-        setProjectExternalAuditState(targetProjectId, (prev) => ({
-          result: prev?.result ?? null,
-          error: saved.error ?? 'دانلود فایل انجام نشد؛ متن بسته در کلیپ‌بورد کپی شد.',
-          notice: '',
-        }));
-      }
+      await runStudioConcurrentTask({
+        projectId: targetProjectId,
+        kind: 'script_audit_export',
+        labelFa: 'ساخت بسته ممیزی اسکریپت',
+        execute: async () => {
+          if (copyOnly) {
+            await Clipboard.setStringAsync(pkg.content);
+            setProjectExternalAuditState(targetProjectId, (prev) => ({
+              result: prev?.result ?? null,
+              error: '',
+              notice: `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) کپی شد؛ به AI خارجی بدهید و فایل پاسخ JSON را Import کنید.`,
+            }));
+            return;
+          }
+          const saved = await exportUtf8TextFile(
+            pkg.fileName,
+            pkg.content,
+            'text/markdown;charset=utf-8',
+          );
+          if (saved.ok) {
+            setProjectExternalAuditState(targetProjectId, (prev) => ({
+              result: prev?.result ?? null,
+              error: '',
+              notice:
+                saved.method === 'android-downloads'
+                  ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در Downloads ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
+                  : saved.method === 'android-saf'
+                    ? `بسته کامل ممیزی «${pkg.fileName}» (${bundleDesc}) در پوشه اندروید ذخیره شد؛ به AI خارجی بدهید و JSON را Import کنید.`
+                    : `بسته ممیزی «${pkg.fileName}» (${bundleDesc}) آماده شد؛ به AI خارجی بدهید و JSON را Import کنید.`,
+            }));
+          } else {
+            await Clipboard.setStringAsync(pkg.content).catch(() => undefined);
+            setProjectExternalAuditState(targetProjectId, (prev) => ({
+              result: prev?.result ?? null,
+              error: saved.error ?? 'دانلود فایل انجام نشد؛ متن بسته در کلیپ‌بورد کپی شد.',
+              notice: '',
+            }));
+          }
+        },
+      });
     } catch (err: unknown) {
       await Clipboard.setStringAsync(pkg.content).catch(() => undefined);
       setProjectExternalAuditState(targetProjectId, (prev) => ({
@@ -1460,40 +1482,47 @@ export function ProjectPromptStudio({
       }));
       return;
     }
-    const res = validateAndImportScriptAuditResponse({
-      rawText,
-      expectedRequestId: pkgMeta.requestId,
-      acceptedRequestIds: pkgMeta.acceptedRequestIds,
-      expectedProjectFingerprint: expectedFingerprint,
-    });
-    if (!res.ok || !res.result) {
-      setProjectExternalAuditState(targetProjectId, (prev) => ({
-        result: prev?.result ?? null,
-        error: `پاسخ ممیزی رد شد: ${res.errors.join(' | ')}`,
-        notice: '',
-      }));
-      return;
-    }
-    const matchedId = res.matchedRequestId ?? pkgMeta.requestId;
-    const isOlderRequest = matchedId !== pkgMeta.requestId;
-    const stampedHash =
-      pkgMeta.requestHashes?.[matchedId] ??
-      (matchedId === pkgMeta.requestId ? pkgMeta.scriptContentHash : undefined);
-    const importedResult = {
-      ...res.result,
-      ...(stampedHash ? { auditedContentHash: stampedHash } : {}),
-    };
-    const staleImportWarning = isOlderRequest
-      ? ' · توجه: این پاسخ مربوط به بسته requestId قدیمی‌تر است و ممکن است منقضی (Stale) باشد'
-      : '';
-    setProjectExternalAuditState(targetProjectId, () => ({
-      result: importedResult,
-      error: '',
-      notice: `پاسخ ممیزی Import شد (${importedResult.issues.length} مورد بررسی‌شدنی${res.warnings.length > 0 ? ` · ${res.warnings.length} هشدار` : ''}${staleImportWarning}).`,
-    }));
-    patchStudioRuntime(targetProjectId, {
-      scriptAuditImportDraft: '',
-      scriptAuditImportOpen: false,
+    await runStudioConcurrentTask({
+      projectId: targetProjectId,
+      kind: 'script_audit_import',
+      labelFa: 'اعتبارسنجی پاسخ ممیزی',
+      execute: async () => {
+        const res = validateAndImportScriptAuditResponse({
+          rawText,
+          expectedRequestId: pkgMeta.requestId,
+          acceptedRequestIds: pkgMeta.acceptedRequestIds,
+          expectedProjectFingerprint: expectedFingerprint,
+        });
+        if (!res.ok || !res.result) {
+          setProjectExternalAuditState(targetProjectId, (prev) => ({
+            result: prev?.result ?? null,
+            error: `پاسخ ممیزی رد شد: ${res.errors.join(' | ')}`,
+            notice: '',
+          }));
+          return;
+        }
+        const matchedId = res.matchedRequestId ?? pkgMeta.requestId;
+        const isOlderRequest = matchedId !== pkgMeta.requestId;
+        const stampedHash =
+          pkgMeta.requestHashes?.[matchedId] ??
+          (matchedId === pkgMeta.requestId ? pkgMeta.scriptContentHash : undefined);
+        const importedResult = {
+          ...res.result,
+          ...(stampedHash ? { auditedContentHash: stampedHash } : {}),
+        };
+        const staleImportWarning = isOlderRequest
+          ? ' · توجه: این پاسخ مربوط به بسته requestId قدیمی‌تر است و ممکن است منقضی (Stale) باشد'
+          : '';
+        setProjectExternalAuditState(targetProjectId, () => ({
+          result: importedResult,
+          error: '',
+          notice: `پاسخ ممیزی Import شد (${importedResult.issues.length} مورد بررسی‌شدنی${res.warnings.length > 0 ? ` · ${res.warnings.length} هشدار` : ''}${staleImportWarning}).`,
+        }));
+        patchStudioRuntime(targetProjectId, {
+          scriptAuditImportDraft: '',
+          scriptAuditImportOpen: false,
+        });
+      },
     });
   };
 
@@ -1527,60 +1556,67 @@ export function ProjectPromptStudio({
     setCopyError('', targetProjectId);
     setTranslatingManual(true);
     try {
-      let topicUpdated = false;
-      let briefUpdated = false;
-      let topicUnchangedOrPersian = false;
-      let briefUnchangedOrPersian = false;
-      if (hasPersianScript(topicToTranslate)) {
-        const enTopic = (await translateToEnglishOnline(topicToTranslate)).trim();
-        const latestPrefs = useResearch.getState().projectStudioPrefsByProject[targetProjectId];
-        if (enTopic && enTopic !== topicToTranslate.trim() && !hasPersianScript(enTopic)) {
-          persistPrefs(
-            {
-              ...(latestPrefs ? { manualBrief: latestPrefs.manualBrief } : {}),
-              manualTopic: enTopic,
-            },
-            targetProjectId,
-          );
-          topicUpdated = true;
-        } else {
-          topicUnchangedOrPersian = true;
-        }
-      }
-      if (hasPersianScript(briefToTranslate)) {
-        const enBrief = (await translateToEnglishOnline(briefToTranslate)).trim();
-        const latestPrefs = useResearch.getState().projectStudioPrefsByProject[targetProjectId];
-        if (enBrief && enBrief !== briefToTranslate.trim() && !hasPersianScript(enBrief)) {
-          persistPrefs(
-            {
-              ...(latestPrefs ? { manualTopic: latestPrefs.manualTopic } : {}),
-              manualBrief: enBrief,
-            },
-            targetProjectId,
-          );
-          briefUpdated = true;
-        } else {
-          briefUnchangedOrPersian = true;
-        }
-      }
-      if (isSameActiveProject(targetProjectId)) {
-        if (
-          (topicUpdated || briefUpdated) &&
-          !topicUnchangedOrPersian &&
-          !briefUnchangedOrPersian
-        ) {
-          setManualTranslateNote('موضوع/توضیحات با موتور داخلی به انگلیسی ترجمه شد.');
-          resetFeedback();
-        } else if (topicUpdated || briefUpdated) {
-          setManualTranslateNote(
-            'بخشی از متن به انگلیسی ترجمه شد، اما بخش دیگر هنوز شامل فارسی یا بدون تغییر است.',
-          );
-        } else {
-          setManualTranslateNote(
-            'ترجمه انگلیسی کامل برگردانده نشد؛ لطفاً متن را مستقیم به انگلیسی بازنویسی کنید.',
-          );
-        }
-      }
+      await runStudioConcurrentTask({
+        projectId: targetProjectId,
+        kind: 'manual_translate',
+        labelFa: 'ترجمه خودکار موضوع به انگلیسی',
+        execute: async () => {
+          let topicUpdated = false;
+          let briefUpdated = false;
+          let topicUnchangedOrPersian = false;
+          let briefUnchangedOrPersian = false;
+          if (hasPersianScript(topicToTranslate)) {
+            const enTopic = (await translateToEnglishOnline(topicToTranslate)).trim();
+            const latestPrefs = useResearch.getState().projectStudioPrefsByProject[targetProjectId];
+            if (enTopic && enTopic !== topicToTranslate.trim() && !hasPersianScript(enTopic)) {
+              persistPrefs(
+                {
+                  ...(latestPrefs ? { manualBrief: latestPrefs.manualBrief } : {}),
+                  manualTopic: enTopic,
+                },
+                targetProjectId,
+              );
+              topicUpdated = true;
+            } else {
+              topicUnchangedOrPersian = true;
+            }
+          }
+          if (hasPersianScript(briefToTranslate)) {
+            const enBrief = (await translateToEnglishOnline(briefToTranslate)).trim();
+            const latestPrefs = useResearch.getState().projectStudioPrefsByProject[targetProjectId];
+            if (enBrief && enBrief !== briefToTranslate.trim() && !hasPersianScript(enBrief)) {
+              persistPrefs(
+                {
+                  ...(latestPrefs ? { manualTopic: latestPrefs.manualTopic } : {}),
+                  manualBrief: enBrief,
+                },
+                targetProjectId,
+              );
+              briefUpdated = true;
+            } else {
+              briefUnchangedOrPersian = true;
+            }
+          }
+          if (isSameActiveProject(targetProjectId)) {
+            if (
+              (topicUpdated || briefUpdated) &&
+              !topicUnchangedOrPersian &&
+              !briefUnchangedOrPersian
+            ) {
+              setManualTranslateNote('موضوع/توضیحات با موتور داخلی به انگلیسی ترجمه شد.');
+              resetFeedback();
+            } else if (topicUpdated || briefUpdated) {
+              setManualTranslateNote(
+                'بخشی از متن به انگلیسی ترجمه شد، اما بخش دیگر هنوز شامل فارسی یا بدون تغییر است.',
+              );
+            } else {
+              setManualTranslateNote(
+                'ترجمه انگلیسی کامل برگردانده نشد؛ لطفاً متن را مستقیم به انگلیسی بازنویسی کنید.',
+              );
+            }
+          }
+        },
+      });
     } catch {
       if (isSameActiveProject(targetProjectId)) {
         setManualTranslateNote(
@@ -1658,9 +1694,21 @@ export function ProjectPromptStudio({
     studioStep === 'workspace' ? 'settings' : studioStep;
 
   const resetTabScrolls = useCallback(() => {
-    researchScrollRef.current?.scrollTo({ y: 0, animated: false });
-    settingsScrollRef.current?.scrollTo({ y: 0, animated: false });
-    workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
+    try {
+      researchScrollRef.current?.scrollTo({ y: 0, animated: false });
+    } catch {
+      // ignore detached/hidden ScrollView refs on Android Fabric
+    }
+    try {
+      settingsScrollRef.current?.scrollTo({ y: 0, animated: false });
+    } catch {
+      // ignore detached/hidden ScrollView refs on Android Fabric
+    }
+    try {
+      workspaceScrollRef.current?.scrollTo({ y: 0, animated: false });
+    } catch {
+      // ignore detached/hidden ScrollView refs on Android Fabric
+    }
   }, []);
 
   const switchStudioStep = useCallback((next: StudioStepTab) => {
@@ -4242,6 +4290,7 @@ export function ProjectPromptStudio({
             {projects.map((candidate) => {
               const selected = candidate.id === project.id;
               const candidateFa = hasPersianScript(candidate.name);
+              const candidateRun = activeRunsByProject[candidate.id];
               return (
                 <FastPressable
                   key={candidate.id}
@@ -4257,6 +4306,21 @@ export function ProjectPromptStudio({
                   }}
                   style={[styles.projectChip, selected && styles.projectChipActive]}
                 >
+                  {candidateRun && (
+                    <View
+                      style={[
+                        styles.activeDot,
+                        {
+                          backgroundColor:
+                            candidateRun.status === 'cancelling'
+                              ? palette.danger
+                              : candidateRun.status === 'queued'
+                                ? palette.amber
+                                : palette.accent,
+                        },
+                      ]}
+                    />
+                  )}
                   <Text
                     numberOfLines={1}
                     style={[
@@ -4266,6 +4330,9 @@ export function ProjectPromptStudio({
                     ]}
                   >
                     {candidateFa ? displayFaText(candidate.name) : candidate.name}
+                    {candidateRun
+                      ? ` (${candidateRun.completedCount}/${candidateRun.totalCount})`
+                      : ''}
                   </Text>
                 </FastPressable>
               );
@@ -4405,6 +4472,82 @@ export function ProjectPromptStudio({
           </FastPressable>
         </View>
       )}
+
+      {(activeRunsList.length > 0 || activeSubTasks.length > 0) && (
+        <View style={styles.multitaskBar}>
+          {activeRunsList.map((run) => {
+            const isCurrent = run.projectId === project.id;
+            const runTitle =
+              projects.find((p) => p.id === run.projectId)?.name || run.topic || 'پروژه تحقیق';
+            const runFa = hasPersianScript(runTitle);
+            const runStatusFa =
+              run.status === 'cancelling'
+                ? 'در حال لغو…'
+                : run.status === 'queued'
+                  ? `در صف (${run.completedCount}/${run.totalCount})`
+                  : `${run.completedCount}/${run.totalCount}`;
+            return (
+              <View
+                key={`run-${run.projectId}`}
+                style={[styles.multitaskChip, isCurrent && styles.multitaskChipCurrent]}
+              >
+                <FastPressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`رفتن به پروژه در حال اجرا ${runTitle}`}
+                  onPress={() => {
+                    if (!isCurrent) {
+                      resetFeedback();
+                      resetTabScrolls();
+                      onSelectProject(run.projectId);
+                    }
+                  }}
+                  style={styles.multitaskChipMain}
+                >
+                  <ActivityIndicator
+                    size="small"
+                    color={
+                      run.status === 'cancelling'
+                        ? palette.danger
+                        : run.status === 'queued'
+                          ? palette.amber
+                          : palette.accent
+                    }
+                  />
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.multitaskChipTitle, runFa && styles.faRtl]}
+                  >
+                    {runFa ? displayFaText(runTitle) : runTitle}
+                  </Text>
+                  <Text style={styles.multitaskChipMeta}>{runStatusFa}</Text>
+                </FastPressable>
+                <FastPressable
+                  accessibilityRole="button"
+                  accessibilityLabel={`لغو اجرای ${runTitle}`}
+                  hitSlop={6}
+                  isDisabled={run.status === 'cancelling'}
+                  onPress={() => {
+                    cancelPipelineRun(run.projectId);
+                  }}
+                  style={styles.multitaskCancelBtn}
+                >
+                  <X size={12} color={palette.danger} strokeWidth={2.2} />
+                </FastPressable>
+              </View>
+            );
+          })}
+          {activeSubTasks.map((task) => (
+            <View key={task.id} style={styles.multitaskSubTaskPill}>
+              <ActivityIndicator size="small" color={palette.amber} />
+              <Text numberOfLines={1} style={[styles.multitaskSubTaskText, styles.faRtl]}>
+                {displayFaText(
+                  task.queuePosition ? `${task.labelFa} (صف ${task.queuePosition})` : task.labelFa,
+                )}
+              </Text>
+            </View>
+          ))}
+        </View>
+      )}
     </View>
   );
 
@@ -4540,7 +4683,7 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
   const glassSurface = palette.isObsidian ? palette.panel : 'rgba(10, 17, 30, 0.72)';
   const glassSurfaceElevated = palette.isObsidian ? palette.raised : 'rgba(16, 26, 46, 0.78)';
 
-  return StyleSheet.create({
+  return {
     screenRoot: {
       flex: 1,
       backgroundColor: 'transparent',
@@ -5727,5 +5870,72 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       fontSize: 11,
       lineHeight: 17,
     },
-  });
+    activeDot: {
+      width: 6,
+      height: 6,
+      borderRadius: 3,
+      marginEnd: 5,
+    },
+    multitaskBar: {
+      flexDirection: 'row',
+      flexWrap: 'wrap',
+      alignItems: 'center',
+      gap: 6,
+      paddingTop: 2,
+    },
+    multitaskChip: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      maxWidth: '100%',
+      paddingVertical: 4,
+      paddingHorizontal: 8,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      backgroundColor: glassSurface,
+    },
+    multitaskChipCurrent: {
+      borderColor: palette.accentBorder,
+      backgroundColor: palette.accentSoft,
+    },
+    multitaskChipMain: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 6,
+      flexShrink: 1,
+    },
+    multitaskChipTitle: {
+      color: palette.text,
+      fontSize: 11.5,
+      fontWeight: '700',
+      maxWidth: 150,
+    },
+    multitaskChipMeta: {
+      color: palette.accent,
+      fontSize: 10.5,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    multitaskCancelBtn: {
+      padding: 2,
+      borderRadius: 6,
+    },
+    multitaskSubTaskPill: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 5,
+      paddingVertical: 4,
+      paddingHorizontal: 8,
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurfaceElevated,
+    },
+    multitaskSubTaskText: {
+      color: palette.secondary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+  };
 });

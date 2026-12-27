@@ -6,6 +6,7 @@ import {
 import { buildFourEngineSnapshot } from './four-engine-research';
 import { analyzeOpportunityVideos, type OpportunityAnalysis } from './opportunity';
 import { fingerprintMatches } from './pipeline-guard';
+import { acquireSharedResourceSlot } from './pipeline-runtime-store';
 import type { AndroidPythonScoutResponse } from './python-scout';
 import {
   buildSmartEnglishFallbackQueries,
@@ -1194,7 +1195,27 @@ export async function runFourLocalEnginesFromPlan(params: {
             statuses.pythonScout = 'skipped';
             return;
           }
+          let releasePythonSlot: (() => void) | null = null;
           try {
+            releasePythonSlot = await acquireSharedResourceSlot('python_scout', signal, (pos) => {
+              if (pos !== null) {
+                onProgress?.({
+                  engineId: 'pythonScout',
+                  status: 'running',
+                  messageFa: `Python Scout در صف اجرای همزمان است (نوبت ${pos})...`,
+                  completedCount: 2,
+                  totalCount: 4,
+                });
+              } else {
+                onProgress?.({
+                  engineId: 'pythonScout',
+                  status: 'running',
+                  messageFa: 'در حال اجرای Python Scout...',
+                  completedCount: 2,
+                  totalCount: 4,
+                });
+              }
+            });
             const pyPass = await runWithTransientRetry({
               fn: () =>
                 pyFn(
@@ -1254,6 +1275,8 @@ export async function runFourLocalEnginesFromPlan(params: {
             asyncResults.pythonError = err instanceof Error ? err.message : String(err);
             statuses.pythonScout = 'failed';
             warnings.push(`Python Scout ناموفق بود: ${asyncResults.pythonError}`);
+          } finally {
+            releasePythonSlot?.();
           }
           executionLog.push({
             engineId: 'pythonScout',

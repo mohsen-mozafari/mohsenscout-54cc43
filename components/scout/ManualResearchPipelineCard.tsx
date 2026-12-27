@@ -101,6 +101,7 @@ import {
 import {
   cancelPipelineRun,
   EMPTY_PIPELINE_RUNTIME,
+  runStudioConcurrentTask,
   startPipelineBackgroundTask,
   usePipelineRuntime,
   type ImportStage,
@@ -529,6 +530,13 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
   const [hasYtKey, setHasYtKey] = useState(true);
   const [brainDetailsOpen, setBrainDetailsOpen] = useState(false);
   const runtime = usePipelineRuntime((s) => s.byProject[projectId] ?? EMPTY_PIPELINE_RUNTIME);
+  const otherActiveRunCount = usePipelineRuntime((s) => {
+    let count = 0;
+    for (const id of Object.keys(s.activeRunsByProject)) {
+      if (id !== projectId) count += 1;
+    }
+    return count;
+  });
   const {
     busy,
     progress,
@@ -917,30 +925,37 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     }
     exportInFlightRef.current = true;
     try {
-      const ytKey = await getKey().catch(() => '');
-      const roundIndex = (session?.roundsCompleted ?? 0) + 1;
-      const reuseId = resolveReusableRequestId(session, 'discovery', roundIndex, fingerprint);
-      const pkg = buildDiscoveryRequestPackage({
+      await runStudioConcurrentTask({
         projectId,
-        topic,
-        brief,
-        prefs,
-        roundIndex,
-        isAndroid,
-        hasYouTubeApiKey: Boolean(ytKey),
-        creatorSeedReferences,
-        previousEpisodes: crossEpisodeMemory,
-        useResearchIdentityFingerprint: true,
-        requestId: reuseId,
+        kind: 'discovery_export',
+        labelFa: 'ساخت بسته مرحله ۱',
+        execute: async () => {
+          const ytKey = await getKey().catch(() => '');
+          const roundIndex = (session?.roundsCompleted ?? 0) + 1;
+          const reuseId = resolveReusableRequestId(session, 'discovery', roundIndex, fingerprint);
+          const pkg = buildDiscoveryRequestPackage({
+            projectId,
+            topic,
+            brief,
+            prefs,
+            roundIndex,
+            isAndroid,
+            hasYouTubeApiKey: Boolean(ytKey),
+            creatorSeedReferences,
+            previousEpisodes: crossEpisodeMemory,
+            useResearchIdentityFingerprint: true,
+            requestId: reuseId,
+          });
+          const next = ensureBaseSession({
+            workflowState: 'discovery_package_ready',
+            activeRequestId: pkg.metadata.requestId,
+            packages: appendPackageIfNew(session?.packages, pkg.metadata),
+          });
+          onSaveSession(next);
+          setActiveImportStage('discovery');
+          await deliverPackage(pkg.fileName, pkg.content, copyOnly);
+        },
       });
-      const next = ensureBaseSession({
-        workflowState: 'discovery_package_ready',
-        activeRequestId: pkg.metadata.requestId,
-        packages: appendPackageIfNew(session?.packages, pkg.metadata),
-      });
-      onSaveSession(next);
-      setActiveImportStage('discovery');
-      await deliverPackage(pkg.fileName, pkg.content, copyOnly);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'ساخت بسته مرحله ۱ با خطا مواجه شد.');
     } finally {
@@ -957,45 +972,53 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       );
       return;
     }
+    const snapshot = session.researchSnapshot;
     exportInFlightRef.current = true;
     try {
-      const roundIndex =
-        (session.imports?.filter(
-          (imp) =>
-            imp.stage === 'curation' &&
-            imp.valid &&
-            fingerprintMatches(fingerprint, imp.projectFingerprint, imp.researchFingerprint),
-        ).length ?? 0) + 1;
-      const reuseId = resolveReusableRequestId(session, 'curation', roundIndex, fingerprint);
-      const pkg = buildCurationRequestPackage({
+      await runStudioConcurrentTask({
         projectId,
-        topic,
-        brief,
-        prefs,
-        plan: session.plan,
-        snapshot: session.researchSnapshot,
-        roundIndex,
-        parentRequestId: findLatestPackage(session, 'discovery')?.requestId,
-        negativeConstraints: session.negativeConstraints,
-        previousEpisodes: crossEpisodeMemory,
-        claimMatrix,
-        hookCommentClusters,
-        useResearchIdentityFingerprint: true,
-        requestId: reuseId,
+        kind: 'curation_export',
+        labelFa: 'ساخت بسته مرحله ۳',
+        execute: async () => {
+          const roundIndex =
+            (session.imports?.filter(
+              (imp) =>
+                imp.stage === 'curation' &&
+                imp.valid &&
+                fingerprintMatches(fingerprint, imp.projectFingerprint, imp.researchFingerprint),
+            ).length ?? 0) + 1;
+          const reuseId = resolveReusableRequestId(session, 'curation', roundIndex, fingerprint);
+          const pkg = buildCurationRequestPackage({
+            projectId,
+            topic,
+            brief,
+            prefs,
+            plan: session.plan,
+            snapshot,
+            roundIndex,
+            parentRequestId: findLatestPackage(session, 'discovery')?.requestId,
+            negativeConstraints: session.negativeConstraints,
+            previousEpisodes: crossEpisodeMemory,
+            claimMatrix,
+            hookCommentClusters,
+            useResearchIdentityFingerprint: true,
+            requestId: reuseId,
+          });
+          const stampedMeta: ResearchPackageMetadata = {
+            ...pkg.metadata,
+            snapshotCapturedAt: snapshot.collectedAt,
+            snapshotPlanRequestId: snapshot.planRequestId,
+          };
+          const next = ensureBaseSession({
+            workflowState: 'curation_package_ready',
+            activeRequestId: stampedMeta.requestId,
+            packages: appendPackageIfNew(session?.packages, stampedMeta),
+          });
+          onSaveSession(next);
+          setActiveImportStage('curation');
+          await deliverPackage(pkg.fileName, pkg.content, copyOnly);
+        },
       });
-      const stampedMeta: ResearchPackageMetadata = {
-        ...pkg.metadata,
-        snapshotCapturedAt: session.researchSnapshot.collectedAt,
-        snapshotPlanRequestId: session.researchSnapshot.planRequestId,
-      };
-      const next = ensureBaseSession({
-        workflowState: 'curation_package_ready',
-        activeRequestId: stampedMeta.requestId,
-        packages: appendPackageIfNew(session?.packages, stampedMeta),
-      });
-      onSaveSession(next);
-      setActiveImportStage('curation');
-      await deliverPackage(pkg.fileName, pkg.content, copyOnly);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'ساخت بسته ممیزی مرحله ۳ با خطا مواجه شد.');
     } finally {
@@ -1011,45 +1034,54 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     }
     exportInFlightRef.current = true;
     try {
-      const localGate = evaluateLocalCompletenessGate({
-        snapshot: session.researchSnapshot,
-        session,
-        isAndroid,
-        hasYouTubeApiKey: hasYtKey,
-        quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
-        userOverride: session.completenessOverride,
-        currentFingerprint: fingerprint,
-      });
-      const gaps =
-        localGate.structuredGaps && localGate.structuredGaps.length > 0
-          ? localGate.structuredGaps
-          : localGate.gaps.length > 0
-            ? localGate.gaps
-            : ['Find newer primary scientific sources and stronger differentiated viral angles.'];
-      const roundIndex = computeNextFollowupRoundIndex(session.roundsCompleted);
-      const reuseId = resolveReusableRequestId(session, 'followup', roundIndex, fingerprint);
-      const pkg = buildFollowupRequestPackage({
+      await runStudioConcurrentTask({
         projectId,
-        topic,
-        brief,
-        prefs,
-        session,
-        gaps,
-        negativeConstraints: session.negativeConstraints,
-        previousEpisodes: crossEpisodeMemory,
-        claimMatrix,
-        hookCommentClusters,
-        useResearchIdentityFingerprint: true,
-        requestId: reuseId,
+        kind: 'followup_export',
+        labelFa: 'ساخت بسته پیگیری',
+        execute: async () => {
+          const localGate = evaluateLocalCompletenessGate({
+            snapshot: session.researchSnapshot,
+            session,
+            isAndroid,
+            hasYouTubeApiKey: hasYtKey,
+            quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
+            userOverride: session.completenessOverride,
+            currentFingerprint: fingerprint,
+          });
+          const gaps =
+            localGate.structuredGaps && localGate.structuredGaps.length > 0
+              ? localGate.structuredGaps
+              : localGate.gaps.length > 0
+                ? localGate.gaps
+                : [
+                    'Find newer primary scientific sources and stronger differentiated viral angles.',
+                  ];
+          const roundIndex = computeNextFollowupRoundIndex(session.roundsCompleted);
+          const reuseId = resolveReusableRequestId(session, 'followup', roundIndex, fingerprint);
+          const pkg = buildFollowupRequestPackage({
+            projectId,
+            topic,
+            brief,
+            prefs,
+            session,
+            gaps,
+            negativeConstraints: session.negativeConstraints,
+            previousEpisodes: crossEpisodeMemory,
+            claimMatrix,
+            hookCommentClusters,
+            useResearchIdentityFingerprint: true,
+            requestId: reuseId,
+          });
+          const next = ensureBaseSession({
+            workflowState: 'followup_package_ready',
+            activeRequestId: pkg.metadata.requestId,
+            packages: appendPackageIfNew(session?.packages, pkg.metadata),
+          });
+          onSaveSession(next);
+          setActiveImportStage('followup');
+          await deliverPackage(pkg.fileName, pkg.content, copyOnly);
+        },
       });
-      const next = ensureBaseSession({
-        workflowState: 'followup_package_ready',
-        activeRequestId: pkg.metadata.requestId,
-        packages: appendPackageIfNew(session?.packages, pkg.metadata),
-      });
-      onSaveSession(next);
-      setActiveImportStage('followup');
-      await deliverPackage(pkg.fileName, pkg.content, copyOnly);
     } catch (err: unknown) {
       setErrorMsg(err instanceof Error ? err.message : 'ساخت بسته پیگیری با خطا مواجه شد.');
     } finally {
@@ -1796,32 +1828,40 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     patchRuntimeFor(targetProjectId, { activeImportStage: stage, errorMsg: '' });
     let pendingContent: string | null = null;
     try {
-      const picked = await pickUtf8TextFile();
-      if (picked.cancelled) return;
-      if (picked.candidates && picked.candidates.length > 0) {
-        patchRuntimeFor(targetProjectId, {
-          safCandidates: { stage, items: picked.candidates },
-          noticeMsg: 'چند فایل پیدا شد — روی نام فایل پاسخ موردنظر بزنید.',
-        });
-        return;
-      }
-      if (!picked.ok || !picked.content) {
-        patchRuntimeFor(targetProjectId, {
-          safCandidates: null,
-          errorMsg: picked.error ?? 'فایل خوانده نشد. می‌توانید متن JSON را Paste کنید.',
-        });
-        return;
-      }
-      pendingContent = picked.content;
-      patchRuntimeFor(targetProjectId, {
-        safCandidates: null,
-        noticeMsg: `فایل «${picked.fileName || 'response.json'}» بارگذاری شد (${picked.content.length.toLocaleString()} کاراکتر). در حال اعتبارسنجی…`,
-      });
-      const rt = usePipelineRuntime.getState();
-      rt.setImportDraft(targetProjectId, stage, picked.content);
-      rt.setLastPickedFile(targetProjectId, stage, {
-        name: picked.fileName || 'response.json',
-        bytes: picked.content.length,
+      await runStudioConcurrentTask({
+        projectId: targetProjectId,
+        kind: 'file_import',
+        labelFa: 'خواندن فایل پاسخ AI',
+        resourceKey: 'file_picker',
+        execute: async () => {
+          const picked = await pickUtf8TextFile();
+          if (picked.cancelled) return;
+          if (picked.candidates && picked.candidates.length > 0) {
+            patchRuntimeFor(targetProjectId, {
+              safCandidates: { stage, items: picked.candidates },
+              noticeMsg: 'چند فایل پیدا شد — روی نام فایل پاسخ موردنظر بزنید.',
+            });
+            return;
+          }
+          if (!picked.ok || !picked.content) {
+            patchRuntimeFor(targetProjectId, {
+              safCandidates: null,
+              errorMsg: picked.error ?? 'فایل خوانده نشد. می‌توانید متن JSON را Paste کنید.',
+            });
+            return;
+          }
+          pendingContent = picked.content;
+          patchRuntimeFor(targetProjectId, {
+            safCandidates: null,
+            noticeMsg: `فایل «${picked.fileName || 'response.json'}» بارگذاری شد (${picked.content.length.toLocaleString()} کاراکتر). در حال اعتبارسنجی…`,
+          });
+          const rt = usePipelineRuntime.getState();
+          rt.setImportDraft(targetProjectId, stage, picked.content);
+          rt.setLastPickedFile(targetProjectId, stage, {
+            name: picked.fileName || 'response.json',
+            bytes: picked.content.length,
+          });
+        },
       });
     } catch (err: unknown) {
       patchRuntimeFor(targetProjectId, {
@@ -1853,20 +1893,28 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     filePickInFlightRef.current = true;
     let loadedContent: string | null = null;
     try {
-      const loaded = await readAndroidSafTextFile(candidate.uri);
-      if (!loaded.ok || !loaded.content) {
-        patchRuntimeFor(targetProjectId, {
-          errorMsg: loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.',
-        });
-        return;
-      }
-      loadedContent = loaded.content;
-      patchRuntimeFor(targetProjectId, { safCandidates: null });
-      const rt = usePipelineRuntime.getState();
-      rt.setImportDraft(targetProjectId, targetStage, loaded.content);
-      rt.setLastPickedFile(targetProjectId, targetStage, {
-        name: loaded.fileName || candidate.name,
-        bytes: loaded.content.length,
+      await runStudioConcurrentTask({
+        projectId: targetProjectId,
+        kind: 'file_import',
+        labelFa: 'خواندن فایل انتخاب‌شده',
+        resourceKey: 'file_picker',
+        execute: async () => {
+          const loaded = await readAndroidSafTextFile(candidate.uri);
+          if (!loaded.ok || !loaded.content) {
+            patchRuntimeFor(targetProjectId, {
+              errorMsg: loaded.error ?? 'خواندن فایل انتخاب‌شده ناموفق بود.',
+            });
+            return;
+          }
+          loadedContent = loaded.content;
+          patchRuntimeFor(targetProjectId, { safCandidates: null });
+          const rt = usePipelineRuntime.getState();
+          rt.setImportDraft(targetProjectId, targetStage, loaded.content);
+          rt.setLastPickedFile(targetProjectId, targetStage, {
+            name: loaded.fileName || candidate.name,
+            bytes: loaded.content.length,
+          });
+        },
       });
     } catch (err: unknown) {
       patchRuntimeFor(targetProjectId, {
@@ -1978,6 +2026,8 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
 
     await startPipelineBackgroundTask({
       projectId,
+      topic,
+      targetEngines,
       initialProgress: {
         engineId: 'youtubeSearch',
         status: 'running',
@@ -2903,6 +2953,9 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                   <Text style={[styles.progressText, styles.faRtl]}>
                     {displayFaText(progress.messageFa)} ({progress.completedCount}/
                     {progress.totalCount})
+                    {otherActiveRunCount > 0
+                      ? ` · ${otherActiveRunCount} پروژه دیگر هم همزمان در حال اجراست`
+                      : ''}
                   </Text>
                 </View>
               )}

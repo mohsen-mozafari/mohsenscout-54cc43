@@ -15,6 +15,7 @@ import {
 import * as Clipboard from 'expo-clipboard';
 import { PressableFeedback } from 'heroui-native';
 import {
+  ActivityIndicator,
   I18nManager,
   KeyboardAvoidingView,
   Platform,
@@ -38,7 +39,7 @@ import { SettingsGearButton } from '@/components/scout/SettingsGearButton';
 import { useConnection } from '@/lib/scout/connection';
 import { computeResearchIdentityFingerprintFromPrefs } from '@/lib/scout/external-research-package';
 import { useNews, useSaved } from '@/lib/scout/news-store';
-import { usePipelineRuntime } from '@/lib/scout/pipeline-runtime-store';
+import { cancelPipelineRun, usePipelineRuntime } from '@/lib/scout/pipeline-runtime-store';
 import {
   assessWorkspaceBrainState,
   resolveActiveProjectTopicAndBrief,
@@ -111,6 +112,11 @@ export default function ProjectsScreen() {
   const deleteProject = useResearch((s) => s.deleteProject);
   const researchSessionsByProject = useResearch((s) => s.researchSessionsByProject);
   const pipelineRuntimeByProject = usePipelineRuntime((s) => s.byProject);
+  const activeRunsByProject = usePipelineRuntime((s) => s.activeRunsByProject);
+  const activeRunsList = useMemo(
+    () => Object.values(activeRunsByProject).sort((a, b) => a.startedAt - b.startedAt),
+    [activeRunsByProject],
+  );
   const projectStudioPrefsByProject = useResearch((s) => s.projectStudioPrefsByProject);
   const setProjectStudioPrefs = useResearch((s) => s.setProjectStudioPrefs);
   const glossary = useResearch((s) => s.glossary);
@@ -592,6 +598,72 @@ export default function ProjectsScreen() {
               {!!packError && <ErrorBanner>{packError}</ErrorBanner>}
               {!!packProgress && <Text style={styles.successText}>{packProgress}</Text>}
 
+              {activeRunsList.length > 0 && (
+                <View style={styles.activeRunsStrip}>
+                  <Text style={[styles.activeRunsHeading, styles.faRtlInline]}>
+                    {displayFaText(`${activeRunsList.length} تحقیق همزمان در پس‌زمینه فعال است:`)}
+                  </Text>
+                  <View style={styles.activeRunsRow}>
+                    {activeRunsList.map((run) => {
+                      const runProject = projects.find((p) => p.id === run.projectId);
+                      const runLabel = runProject?.name || run.topic || 'پروژه تحقیق';
+                      const runFa = hasPersianScript(runLabel);
+                      const metaFa =
+                        run.status === 'cancelling'
+                          ? 'در حال لغو…'
+                          : run.status === 'queued'
+                            ? `در صف · ${run.completedCount}/${run.totalCount}`
+                            : `${run.completedCount}/${run.totalCount}`;
+                      return (
+                        <View key={`bg-run-${run.projectId}`} style={styles.activeRunChip}>
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            accessibilityLabel={`Open running project ${runLabel}`}
+                            onPress={() => {
+                              router.push({
+                                pathname: '/project-prompt',
+                                params: { projectId: run.projectId },
+                              });
+                            }}
+                            style={styles.activeRunChipMain}
+                          >
+                            <ActivityIndicator
+                              size="small"
+                              color={
+                                run.status === 'cancelling'
+                                  ? palette.danger
+                                  : run.status === 'queued'
+                                    ? palette.amber
+                                    : palette.accent
+                              }
+                            />
+                            <Text
+                              numberOfLines={1}
+                              style={[styles.activeRunTitle, runFa && styles.faRtlInline]}
+                            >
+                              {runFa ? displayFaText(runLabel) : runLabel}
+                            </Text>
+                            <Text style={styles.activeRunMeta}>{metaFa}</Text>
+                          </PressableFeedback>
+                          <PressableFeedback
+                            accessibilityRole="button"
+                            accessibilityLabel={`Cancel running project ${runLabel}`}
+                            hitSlop={6}
+                            isDisabled={run.status === 'cancelling'}
+                            onPress={() => {
+                              cancelPipelineRun(run.projectId);
+                            }}
+                            style={styles.activeRunCancelBtn}
+                          >
+                            <X size={12} color={palette.danger} strokeWidth={2.2} />
+                          </PressableFeedback>
+                        </View>
+                      );
+                    })}
+                  </View>
+                </View>
+              )}
+
               {/* Projects List */}
               <View style={styles.sectionBlock}>
                 <View style={styles.sectionHeader}>
@@ -635,15 +707,22 @@ export default function ProjectsScreen() {
                         savedSession !== undefined && sessionSourceTotal > 0;
 
                       const runtime = pipelineRuntimeByProject[project.id];
-                      const isBackgroundRunning = runtime?.busy ?? false;
+                      const activeRun = activeRunsByProject[project.id];
+                      const isBackgroundRunning = Boolean(activeRun || runtime?.busy);
                       const readinessPct = Math.max(
                         0,
                         Math.min(100, brain?.readinessScore ?? (isManualProject ? 100 : 5)),
                       );
                       const statusLabel = isBackgroundRunning
-                        ? runtime?.progress
-                          ? `در حال اجرا (${runtime.progress.completedCount}/${runtime.progress.totalCount})`
-                          : 'در حال اجرا در پس‌زمینه…'
+                        ? activeRun?.status === 'cancelling'
+                          ? 'در حال لغو…'
+                          : activeRun?.status === 'queued'
+                            ? `در صف همزمان (${activeRun.completedCount}/${activeRun.totalCount})`
+                            : activeRun
+                              ? `در حال اجرا (${activeRun.completedCount}/${activeRun.totalCount})`
+                              : runtime?.progress
+                                ? `در حال اجرا (${runtime.progress.completedCount}/${runtime.progress.totalCount})`
+                                : 'در حال اجرا در پس‌زمینه…'
                         : isManualProject
                           ? 'حالت دستی'
                           : brain?.nextAction.target === 'complete_settings'
@@ -656,7 +735,11 @@ export default function ProjectsScreen() {
                                   ? `در جریان · ${readinessPct}٪`
                                   : `آماده تحقیق · ${readinessPct}٪`;
                       const statusColor = isBackgroundRunning
-                        ? palette.accent
+                        ? activeRun?.status === 'cancelling'
+                          ? palette.danger
+                          : activeRun?.status === 'queued'
+                            ? palette.amber
+                            : palette.accent
                         : isManualProject
                           ? palette.amber
                           : brain?.nextAction.priority === 'ready'
@@ -1519,5 +1602,58 @@ const getStyles = createThemedStyles((p) => ({
     fontSize: 12,
     lineHeight: 17,
     fontWeight: '600',
+  },
+  activeRunsStrip: {
+    borderRadius: 14,
+    borderWidth: 1,
+    borderColor: p.accentBorder,
+    backgroundColor: p.accentSoft,
+    paddingHorizontal: 12,
+    paddingVertical: 10,
+    gap: 8,
+  },
+  activeRunsHeading: {
+    color: p.text,
+    fontSize: 12,
+    fontWeight: '700',
+  },
+  activeRunsRow: {
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 8,
+  },
+  activeRunChip: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    maxWidth: '100%',
+    paddingVertical: 5,
+    paddingHorizontal: 9,
+    borderRadius: 10,
+    borderWidth: 1,
+    borderColor: p.lineStrong,
+    backgroundColor: p.panel,
+  },
+  activeRunChipMain: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    flexShrink: 1,
+  },
+  activeRunTitle: {
+    color: p.text,
+    fontSize: 11.5,
+    fontWeight: '700',
+    maxWidth: 160,
+  },
+  activeRunMeta: {
+    color: p.accent,
+    fontSize: 10.5,
+    fontWeight: '700',
+    fontVariant: ['tabular-nums'],
+  },
+  activeRunCancelBtn: {
+    padding: 2,
+    borderRadius: 6,
   },
 }));
