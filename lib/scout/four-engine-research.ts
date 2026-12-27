@@ -1630,17 +1630,19 @@ export function formatFourEngineSnapshotForPrompt(
           `- **${vi.title}** (\`${vi.videoId}\` · ${vi.channel}) | Transcript Source: \`${vi.transcriptSource}\`${vi.transcriptSource === 'captions' ? ` (~${vi.wordCount} words)` : ' (captions unavailable — description is NOT treated as spoken transcript)'}`,
         );
         if (vi.openingHook) lines.push(`  * Opening Hook (0–20s): "${vi.openingHook}"`);
-        if (vi.chapters.length > 0) {
+        const chapters = Array.isArray(vi.chapters) ? vi.chapters : [];
+        const topComments = Array.isArray(vi.topComments) ? vi.topComments : [];
+        if (chapters.length > 0) {
           lines.push(
-            `  * Chapters: ${vi.chapters
+            `  * Chapters: ${chapters
               .slice(0, 8)
               .map((c) => `${c.timestamp} ${c.title}`)
               .join(' · ')}`,
           );
         }
-        if (vi.topComments.length > 0) {
+        if (topComments.length > 0) {
           lines.push(
-            `  * Top Comments: ${vi.topComments
+            `  * Top Comments: ${topComments
               .slice(0, 4)
               .map((c) => `"${c}"`)
               .join(' | ')}`,

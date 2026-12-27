@@ -5,10 +5,18 @@ import { TARGET_WORD_BUDGETS } from '../lib/scout/channel-blueprint';
 import { buildTopicSemanticProfile } from '../lib/scout/research-brain';
 import { isLikelyShortsFarmOrOffTopicCandidate } from '../lib/scout/research-quality-helpers';
 import { auditEnglishScriptForHumanAndTts } from '../lib/scout/humanizer-audit';
-import { buildScriptAuditRequestPackage } from '../lib/scout/external-research-package';
+import {
+  buildDiscoveryRequestPackage,
+  buildScriptAuditRequestPackage,
+} from '../lib/scout/external-research-package';
 import { validateAndImportScriptAuditResponse } from '../lib/scout/external-research-import';
 import { buildProjectPrompt } from '../lib/scout/project-prompt';
-import type { ExternalResearchSession } from '../lib/scout/research-types';
+import { formatFourEngineSnapshotForPrompt } from '../lib/scout/four-engine-research';
+import type {
+  ExternalResearchSession,
+  FourEngineResearchSnapshot,
+  VideoIntelligenceRecord,
+} from '../lib/scout/research-types';
 
 void test('Topic semantic profile filters YouTube title filler stopwords out of coreTerms', () => {
   const profile = buildTopicSemanticProfile("Europa's Hidden Ocean: What We Actually Know");
@@ -558,3 +566,303 @@ void test('Studio key-based state reset, deduped persistPrefs, ManualResearchPip
     );
   }
 });
+
+void test('Dynamic live-policy/SEO framing, Phase 2 winner lock, Short/Titles ESA licensing, and Stage D 152 WPM calibration', () => {
+  const stageA = buildDiscoveryRequestPackage({
+    projectId: 'proj_live_policy',
+    topic: 'Enceladus Phosphorus Discovery',
+    prefs: { mode: 'long', longLength: '8-10m', updatedAt: 1 },
+    useResearchIdentityFingerprint: true,
+    requestId: 'disc_live_1',
+    createdAt: '2026-12-27T12:00:00Z',
+  });
+  assert.match(stageA.content, /never assume historical rules stayed static/i);
+
+  const stageD = buildScriptAuditRequestPackage({
+    projectId: 'proj_live_policy',
+    topic: 'Enceladus Phosphorus Discovery',
+    scriptText: 'A tiny icy moon hides an ocean.',
+    cleanScriptText: 'A tiny icy moon hides an ocean.',
+    cosyVoiceScriptText:
+      'Instruction: Hook\nText to synthesize: A tiny icy moon hides an ocean.\n',
+    prefs: { mode: 'long', longLength: '8-10m', updatedAt: 1 },
+    useResearchIdentityFingerprint: true,
+    requestId: 'audit_live_1',
+    createdAt: '2026-12-27T12:00:00Z',
+  });
+  assert.match(stageD.content, /strictly as a starting historical baseline/i);
+  assert.match(stageD.content, /cumulative spoken words ÷ ~152 WPM/i);
+  assert.match(stageD.content, /CC BY-SA 3\.0 IGO/);
+  assert.match(stageD.content, /CC BY 4\.0/);
+
+  const baseProject = {
+    id: 'proj_live_policy',
+    name: 'Enceladus Phosphorus Discovery',
+    description: 'Cassini plume grains reveal phosphate salts.',
+    storyIds: [],
+    videoIds: [],
+    createdAt: 1735300000000,
+    updatedAt: 1735300000000,
+  };
+
+  for (const [label, opts] of [
+    ['long', { mode: 'long' as const, workflow: 'single' as const }],
+    ['phase1', { mode: 'long' as const, workflow: 'phase1' as const }],
+    [
+      'phase2',
+      {
+        mode: 'long' as const,
+        workflow: 'phase2' as const,
+        selectedAngle: "Why Saturn's Tiny Ice Moon Just Triggered a Habitability Paradox",
+        selectedOpeningHook: 'Five hundred kilometers wide, yet Cassini tasted phosphorus in its plumes.',
+        selectedOpeningCode: 'B' as const,
+      },
+    ],
+    ['short', { mode: 'short' as const, workflow: 'single' as const }],
+    ['titles', { mode: 'titles' as const, workflow: 'single' as const }],
+    ['audit', { mode: 'audit' as const, workflow: 'single' as const }],
+  ] as const) {
+    const built = buildProjectPrompt({
+      project: baseProject,
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      mode: opts.mode,
+      workflow: opts.workflow,
+      tone: 'storytelling',
+      selectedAngle: 'selectedAngle' in opts ? opts.selectedAngle : undefined,
+      selectedOpeningHook: 'selectedOpeningHook' in opts ? opts.selectedOpeningHook : undefined,
+      selectedOpeningCode: 'selectedOpeningCode' in opts ? opts.selectedOpeningCode : undefined,
+      capturedAt: 1735300000000,
+    });
+
+    assert.equal(
+      /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(built.prompt),
+      false,
+      `${label} prompt must contain zero Persian leakage`,
+    );
+
+    if (opts.workflow !== 'phase1') {
+      assert.match(built.prompt, /CC BY-SA 3\.0 IGO/, `${label} must include ESA CC BY-SA 3.0 IGO`);
+      assert.match(built.prompt, /CC BY 4\.0/, `${label} must include ESA/Webb CC BY 4.0`);
+      assert.match(
+        built.prompt,
+        /Verify Current Live Updates First|Baseline Reference/i,
+        `${label} must frame SEO/policy as live-verified baseline`,
+      );
+    } else {
+      assert.match(built.prompt, /Live SEO & Policy Hygiene/i);
+    }
+
+    if (opts.workflow === 'phase2') {
+      assert.match(built.prompt, /LOCKED WINNER CONTRACT \(ZERO RE-PITCHING\)/);
+      assert.match(built.prompt, /Five hundred kilometers wide/);
+    }
+  }
+});
+
+void test('formatFourEngineSnapshotForPrompt and buildProjectPrompt tolerate missing VideoIntelligence chapters/topComments arrays', () => {
+  const legacyVi: VideoIntelligenceRecord = {
+    videoId: 'vid_legacy_1',
+    title: 'Enceladus Legacy Telemetry Clip',
+    url: 'https://youtube.com/watch?v=vid_legacy_1',
+    channel: 'Space Archive',
+    description: 'Cassini magnetometer summary',
+    transcriptSource: 'unavailable',
+    openingHook: 'Why did Saturn magnetic lines bend?',
+    transcriptExcerpt: null,
+    wordCount: 0,
+    chapters: [],
+    topComments: [],
+    retrievedAt: '2026-12-27T12:00:00Z',
+    fromCache: false,
+  };
+  Reflect.deleteProperty(legacyVi, 'chapters');
+  Reflect.deleteProperty(legacyVi, 'topComments');
+
+  const snapshot: FourEngineResearchSnapshot = {
+    collectedAt: '2026-12-27T12:00:00Z',
+    freshness: 'live',
+    youtubeSearch: {
+      status: 'ok',
+      query: 'enceladus ocean',
+      retrievedAt: '2026-12-27T12:00:00Z',
+      fromCache: false,
+      totalAvailable: 0,
+      includedCount: 0,
+      omittedCount: 0,
+      records: [],
+    },
+    opportunityRadar: {
+      status: 'ok',
+      query: 'enceladus ocean',
+      methodology: 'outlier',
+      medianViews: null,
+      medianViewsPerDay: null,
+      retrievedAt: '2026-12-27T12:00:00Z',
+      fromCache: false,
+      totalAvailable: 0,
+      includedCount: 0,
+      omittedCount: 0,
+      records: [],
+    },
+    pythonScout: {
+      status: 'skipped',
+      topic: 'enceladus ocean',
+      ok: true,
+      retrievedAt: '2026-12-27T12:00:00Z',
+      fromCache: false,
+      totalAvailable: 0,
+      includedCount: 0,
+      omittedCount: 0,
+      warnings: [],
+      records: [],
+    },
+    channelAnalyzer: {
+      status: 'ok',
+      targetIds: [],
+      retrievedAt: '2026-12-27T12:00:00Z',
+      fromCache: false,
+      totalAvailable: 0,
+      includedCount: 0,
+      omittedCount: 0,
+      errors: [],
+      channels: [],
+    },
+    videoIntelligence: {
+      status: 'ok',
+      records: [legacyVi],
+      errors: [],
+    },
+  };
+
+  const formatted = formatFourEngineSnapshotForPrompt(snapshot);
+  assert.ok(formatted.some((line) => line.includes('vid_legacy_1')));
+
+  const session: ExternalResearchSession = {
+    topic: 'Enceladus Ocean',
+    workflowState: 'ready_for_prompt',
+    resolvedPillar: 'worlds_beyond_earth',
+    resolvedNarrativeMode: 'investigation',
+    selectedCosyCodes: ['B', 'M', 'D', 'K', 'E', 'F', 'G', 'Q'],
+    roundsCompleted: 1,
+    sufficiencyMet: true,
+    sufficiencyStatus: 'sufficient',
+    sufficiencyReason: 'OK',
+    projectFingerprint: 'fp_legacy_vi',
+    plan: {
+      source: 'external_ai_validated',
+      rationaleFa: 'Test',
+      youtubeSearch: {
+        query: 'enceladus ocean',
+        order: 'relevance',
+        duration: 'medium',
+        days: 0,
+        count: 10,
+        language: 'en',
+        region: '',
+        definition: 'any',
+        caption: 'any',
+        eventType: 'any',
+      },
+      opportunityRadar: {
+        query: 'enceladus ocean',
+        order: 'viewCount',
+        duration: 'any',
+        days: 365,
+        count: 10,
+        language: 'en',
+        region: '',
+      },
+      pythonScout: {
+        enabled: false,
+        topic: 'enceladus ocean',
+        since: 'year',
+        length: 'any',
+        sort: 'breakout',
+        maxResults: 10,
+      },
+      channelAnalyzerTargets: [],
+      videoIntelEnabled: true,
+      videoIntelMaxVideos: 3,
+      externalWebResearchQueries: [],
+      warnings: [],
+    },
+    audit: {
+      qualityPassed: true,
+      refinementNeeded: false,
+      completenessNoteFa: 'OK',
+      engineCoverage: [],
+      acceptedVideos: [],
+      acceptedChannels: [],
+      rejectedItems: [],
+      crossEngineInsights: [],
+      channelInsights: [],
+      titleAndHookSignals: [],
+      scienceGaps: [],
+      productionResearchNeeds: [],
+      missingRequirements: [],
+      candidateAngles: [],
+      factClaims: [],
+      webFindings: [],
+      episodeBrief: {
+        unfairAdvantageAngle: 'Archival phosphate detective twist',
+        keyPhysicalMechanisms: ['Tidal heating'],
+        commonMisconceptions: [],
+        openQuestions: [],
+        recommendedTitles: [],
+        recommendedHooks: [],
+        seoPrimaryKeywords: ['Enceladus ocean'],
+        disambiguatedSearchQueries: [],
+        persianSummaryFa: 'خلاصه تست',
+        executiveSummary: 'Summary',
+      },
+    },
+    researchSnapshot: snapshot,
+    externalSources: [],
+    searchQueries: [],
+    counts: {
+      youtubeRaw: 0,
+      youtubeAccepted: 0,
+      radarRaw: 0,
+      radarAccepted: 0,
+      pythonRaw: 0,
+      pythonAccepted: 0,
+      channelsRaw: 0,
+      channelsAccepted: 0,
+      webSources: 0,
+      externalSourcesAccepted: 0,
+      invalidRefsRejected: 0,
+      localRuns: 0,
+      cachedRuns: 0,
+      failedRuns: 0,
+    },
+    completedAt: '2026-12-27T12:00:00Z',
+  };
+
+  const promptResult = buildProjectPrompt({
+    project: {
+      id: 'proj_legacy_vi',
+      name: 'Enceladus Ocean',
+      description: 'Cassini magnetometer evidence',
+      storyIds: [],
+      videoIds: [],
+      createdAt: 1735300000000,
+      updatedAt: 1735300000000,
+    },
+    stories: [],
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    mode: 'long',
+    workflow: 'single',
+    tone: 'storytelling',
+    researchSession: session,
+    capturedAt: 1735300000000,
+  });
+
+  assert.match(promptResult.prompt, /vid_legacy_1/);
+});
+
+
