@@ -1,5 +1,6 @@
 import { collectSnapshotUrls, formatFourEngineSnapshotForPrompt } from './four-engine-research';
 import { evaluateLocalCompletenessGate } from './research-coordinator';
+import { toEnglishPromptDiagnostic } from './research-quality-helpers';
 import type { ExternalResearchSession } from './research-types';
 import type { LiveResearchSummary } from './live-research-types';
 import {
@@ -10,6 +11,7 @@ import {
   getProductionLevelMeta,
   OUTPUT_DELIMITERS,
   selectContextCosyVoiceCodes,
+  TARGET_WORD_BUDGETS,
   type ChannelPillarId,
   type CosyVoiceInstructionCode,
   type NarrativeModeId,
@@ -197,18 +199,18 @@ export const LONG_LENGTH_OPTIONS: ReadonlyArray<{
 }> = [
   {
     id: '8-10m',
-    label: '۸ تا ۱۰ دقیقه',
-    targetWords: '1,200–1,550 spoken words (~152 wpm)',
+    label: TARGET_WORD_BUDGETS['8-10m'].labelFa,
+    targetWords: TARGET_WORD_BUDGETS['8-10m'].targetWordsEn,
   },
   {
     id: '12-15m',
-    label: '۱۲ تا ۱۵ دقیقه',
-    targetWords: '1,800–2,300 spoken words (~152 wpm)',
+    label: TARGET_WORD_BUDGETS['12-15m'].labelFa,
+    targetWords: TARGET_WORD_BUDGETS['12-15m'].targetWordsEn,
   },
   {
     id: '18-25m',
-    label: '۱۸ تا ۲۵ دقیقه',
-    targetWords: '2,700–3,800 spoken words (~152 wpm)',
+    label: TARGET_WORD_BUDGETS['18-25m'].labelFa,
+    targetWords: TARGET_WORD_BUDGETS['18-25m'].targetWordsEn,
   },
 ];
 
@@ -219,13 +221,13 @@ export const SHORT_LENGTH_OPTIONS: ReadonlyArray<{
 }> = [
   {
     id: '30-45s',
-    label: '۳۰ تا ۴۵ ثانیه',
-    targetWords: '75–115 spoken words (~152 wpm)',
+    label: TARGET_WORD_BUDGETS['30-45s'].labelFa,
+    targetWords: TARGET_WORD_BUDGETS['30-45s'].targetWordsEn,
   },
   {
     id: '45-60s',
-    label: '۴۵ تا ۶۰ ثانیه',
-    targetWords: '115–155 spoken words (~152 wpm)',
+    label: TARGET_WORD_BUDGETS['45-60s'].labelFa,
+    targetWords: TARGET_WORD_BUDGETS['45-60s'].targetWordsEn,
   },
 ];
 
@@ -1186,6 +1188,107 @@ function buildDataAudit(params: {
   };
 }
 
+interface ResearchFilterSets {
+  acceptedVideoIds: Set<string>;
+  acceptedChannelIds: Set<string>;
+  rejectedVideoIds: Set<string>;
+  rejectedChannelIds: Set<string>;
+  rejectedUrls: Set<string>;
+}
+
+function extractYouTubeVideoIdToken(raw?: string | null): string | null {
+  const s = (raw ?? '').trim();
+  if (!s) return null;
+  if (/^[A-Za-z0-9_-]{11}$/.test(s)) return s;
+  const watchMatch = s.match(/[?&]v=([A-Za-z0-9_-]{11})/);
+  if (watchMatch?.[1]) return watchMatch[1];
+  const shortMatch = s.match(/(?:youtu\.be\/|\/shorts\/|\/embed\/)([A-Za-z0-9_-]{11})/);
+  if (shortMatch?.[1]) return shortMatch[1];
+  return null;
+}
+
+function buildResearchFilterSets(session: ExternalResearchSession | null): ResearchFilterSets {
+  const acceptedVideoIds = new Set<string>();
+  const acceptedChannelIds = new Set<string>();
+  const acceptedUrls = new Set<string>();
+  const rejectedVideoIds = new Set<string>();
+  const rejectedChannelIds = new Set<string>();
+  const rejectedUrls = new Set<string>();
+
+  if (!session) {
+    return {
+      acceptedVideoIds,
+      acceptedChannelIds,
+      rejectedVideoIds,
+      rejectedChannelIds,
+      rejectedUrls,
+    };
+  }
+
+  for (const v of session.audit.acceptedVideos) {
+    const vid = v.videoId?.trim() || extractYouTubeVideoIdToken(v.url);
+    if (vid) acceptedVideoIds.add(vid);
+    if (v.url?.trim()) acceptedUrls.add(v.url.trim().toLowerCase().replace(/\/+$/, ''));
+  }
+  for (const c of session.audit.acceptedChannels) {
+    if (c.channelId?.trim()) acceptedChannelIds.add(c.channelId.trim());
+  }
+
+  for (const r of session.audit.rejectedItems) {
+    const candidates = [r.idOrHandle, r.recordId].filter(
+      (item): item is string => typeof item === 'string' && item.trim().length > 0,
+    );
+    const urlMatches = `${r.idOrHandle ?? ''} ${r.recordId ?? ''} ${r.label ?? ''}`.match(
+      /https?:\/\/[^\s<>"')]+/gi,
+    );
+    for (const rawUrl of urlMatches ?? []) {
+      const clean = rawUrl
+        .replace(/[.,;!?]+$/, '')
+        .trim()
+        .toLowerCase()
+        .replace(/\/+$/, '');
+      if (clean && !acceptedUrls.has(clean)) rejectedUrls.add(clean);
+    }
+
+    if (r.tab === 'channelAnalyzer') {
+      for (const c of candidates) {
+        const clean = c.trim();
+        if (clean && !acceptedChannelIds.has(clean)) rejectedChannelIds.add(clean);
+      }
+      continue;
+    }
+
+    for (const c of candidates) {
+      const vid = extractYouTubeVideoIdToken(c);
+      if (vid && !acceptedVideoIds.has(vid)) {
+        rejectedVideoIds.add(vid);
+        rejectedUrls.add(`https://www.youtube.com/watch?v=${vid}`.toLowerCase());
+      } else if (/^UC[A-Za-z0-9_-]{22}$/.test(c.trim()) && !acceptedChannelIds.has(c.trim())) {
+        rejectedChannelIds.add(c.trim());
+      }
+    }
+  }
+
+  // Accepted records always take precedence over rejected entries.
+  for (const vid of acceptedVideoIds) rejectedVideoIds.delete(vid);
+  for (const ch of acceptedChannelIds) rejectedChannelIds.delete(ch);
+
+  return {
+    acceptedVideoIds,
+    acceptedChannelIds,
+    rejectedVideoIds,
+    rejectedChannelIds,
+    rejectedUrls,
+  };
+}
+
+function normalizeDiagnosticForEnglishPrompt(raw?: string | null): string {
+  const s = (raw ?? '').trim();
+  if (!s) return '';
+  if (!/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(s)) return s;
+  return toEnglishPromptDiagnostic(s);
+}
+
 function formatEnrichedDataPacket(params: {
   project: ResearchProject;
   stories: Story[];
@@ -1281,13 +1384,28 @@ function formatEnrichedDataPacket(params: {
       `YouTube ref: ${video.channel}`,
     );
   }
+  const researchFilters = buildResearchFilterSets(isManualMode ? null : researchSession);
+  const isRejectedUrl = (url: string): boolean => {
+    const norm = url.trim().toLowerCase().replace(/\/+$/, '');
+    if (researchFilters.rejectedUrls.has(norm)) return true;
+    const vid = extractYouTubeVideoIdToken(url);
+    return Boolean(vid && researchFilters.rejectedVideoIds.has(vid));
+  };
+
   if (researchSession && !isManualMode) {
     if (researchSession.researchSnapshot) {
-      for (const u of collectSnapshotUrls(researchSession.researchSnapshot)) {
-        pushAllowUrl(u, 'Four-Engine Research Snapshot');
+      for (const u of collectSnapshotUrls(researchSession.researchSnapshot, {
+        excludeVideoIds: researchFilters.rejectedVideoIds,
+        excludeChannelIds: researchFilters.rejectedChannelIds,
+        excludeUrls: researchFilters.rejectedUrls,
+        acceptedVideoIds: researchFilters.acceptedVideoIds,
+        acceptedChannelIds: researchFilters.acceptedChannelIds,
+      })) {
+        if (!isRejectedUrl(u)) pushAllowUrl(u, 'Four-Engine Research Snapshot');
       }
     }
     for (const wf of researchSession.audit.webFindings) {
+      if (wf.url && isRejectedUrl(wf.url)) continue;
       pushAllowUrl(
         wf.url,
         `AI-reported Web Finding (unverified by app): ${wf.sourceName || wf.title || 'Source'}`,
@@ -1299,6 +1417,7 @@ function formatEnrichedDataPacket(params: {
       }
     }
     for (const src of researchSession.externalSources) {
+      if (src.url && isRejectedUrl(src.url)) continue;
       pushAllowUrl(src.url, `AI-reported External Source (unverified by app): ${src.title}`);
     }
   }
@@ -1644,8 +1763,27 @@ function formatEnrichedDataPacket(params: {
       );
 
       if (workflow === 'phase1') {
-        const ytTop = snap.youtubeSearch.records.slice(0, 5);
-        const radarTop = snap.opportunityRadar.records.slice(0, 5);
+        const ytTop = snap.youtubeSearch.records
+          .filter((r) => !researchFilters.rejectedVideoIds.has(r.videoId))
+          .slice(0, 5);
+        const radarTop = snap.opportunityRadar.records
+          .filter((r) => !researchFilters.rejectedVideoIds.has(r.videoId))
+          .slice(0, 5);
+        const pyTop = snap.pythonScout.records
+          .filter((row) => {
+            const vid =
+              readPythonScalar(row['Video ID']) ||
+              readPythonScalar(row['videoId']) ||
+              readPythonScalar(row['video_id']) ||
+              extractYouTubeVideoIdToken(
+                readPythonScalar(row['URL']) || readPythonScalar(row['url']),
+              );
+            return !vid || !researchFilters.rejectedVideoIds.has(vid);
+          })
+          .slice(0, 5);
+        const chTop = snap.channelAnalyzer.channels
+          .filter((ch) => !researchFilters.rejectedChannelIds.has(ch.channelId))
+          .slice(0, 5);
         lines.push(
           '',
           '### Compact Packaging Signal Snapshot (Phase 1 — Full Raw Engine Rows Reserved for Phase 2)',
@@ -1660,7 +1798,7 @@ function formatEnrichedDataPacket(params: {
               `  * \`${r.videoId}\` | ${r.title} (v/sub=${r.viewsPerSub ?? 'n/a'}, momentum=${r.momentumScore ?? 'n/a'})`,
           ),
           `- **Python Scout (${snap.pythonScout.status}):** ${snap.pythonScout.records.length} row(s), topic="${snap.pythonScout.topic}"`,
-          ...snap.pythonScout.records.slice(0, 5).map((row) => {
+          ...pyTop.map((row) => {
             const title =
               readPythonScalar(row['Title']) ||
               readPythonScalar(row['title']) ||
@@ -1689,7 +1827,7 @@ function formatEnrichedDataPacket(params: {
             return `  * ${videoId ? `\`${videoId}\` | ` : ''}${title} (${channel}${metrics.length > 0 ? `, ${metrics.join(', ')}` : ''})`;
           }),
           `- **Channel Analyzer (${snap.channelAnalyzer.status}):** ${snap.channelAnalyzer.channels.length} channel(s)`,
-          ...snap.channelAnalyzer.channels.slice(0, 5).map(
+          ...chTop.map(
             (ch) =>
               `  * **${ch.title}** (median=${ch.medianViews ?? 'n/a'}) — Winning words: ${ch.winningTitleWords.slice(0, 8).join(', ') || 'n/a'} | Top outliers: ${ch.topOutliers
                 .slice(0, 3)
@@ -1698,27 +1836,26 @@ function formatEnrichedDataPacket(params: {
           ),
         );
         if (snap.videoIntelligence && snap.videoIntelligence.records.length > 0) {
-          lines.push('', '- **Video Intelligence Opening Hooks & Angles (Top Signals):**');
-          for (const vi of snap.videoIntelligence.records.slice(0, 5)) {
-            lines.push(
-              `  * \`${vi.videoId}\` — **${vi.title}** (${vi.channel})${vi.openingHook ? ` | Opening Hook: "${vi.openingHook}"` : ''}${
-                vi.chapters && vi.chapters.length > 0
-                  ? ` | Chapters: ${vi.chapters
-                      .slice(0, 5)
-                      .map((c) => `${c.timestamp} ${c.title}`)
-                      .join(' → ')}`
-                  : ''
-              }`,
-            );
+          const viTop = snap.videoIntelligence.records
+            .filter((vi) => !researchFilters.rejectedVideoIds.has(vi.videoId))
+            .slice(0, 5);
+          if (viTop.length > 0) {
+            lines.push('', '- **Video Intelligence Opening Hooks & Angles (Top Signals):**');
+            for (const vi of viTop) {
+              lines.push(
+                `  * \`${vi.videoId}\` — **${vi.title}** (${vi.channel})${vi.openingHook ? ` | Opening Hook: "${vi.openingHook}"` : ''}${
+                  vi.chapters && vi.chapters.length > 0
+                    ? ` | Chapters: ${vi.chapters
+                        .slice(0, 5)
+                        .map((c) => `${c.timestamp} ${c.title}`)
+                        .join(' → ')}`
+                    : ''
+                }`,
+              );
+            }
           }
         }
       } else {
-        const acceptedVideoIds = new Set(
-          researchSession.audit.acceptedVideos.map((v) => v.videoId).filter(Boolean),
-        );
-        const acceptedChannelIds = new Set(
-          researchSession.audit.acceptedChannels.map((c) => c.channelId).filter(Boolean),
-        );
         lines.push(
           '',
           '### Four-Engine Internal Research Snapshot (Engines 1–4 Only — Zero App News Tabs)',
@@ -1726,8 +1863,10 @@ function formatEnrichedDataPacket(params: {
           ...formatFourEngineSnapshotForPrompt(snap, {
             compactForScriptPrompt: true,
             tightCompact: compactBudgetLevel >= 2,
-            acceptedVideoIds,
-            acceptedChannelIds,
+            acceptedVideoIds: researchFilters.acceptedVideoIds,
+            acceptedChannelIds: researchFilters.acceptedChannelIds,
+            rejectedVideoIds: researchFilters.rejectedVideoIds,
+            rejectedChannelIds: researchFilters.rejectedChannelIds,
           }),
         );
       }
@@ -1918,7 +2057,9 @@ function formatEnrichedDataPacket(params: {
       const visibleRejected = researchSession.audit.rejectedItems.slice(0, maxRejectedCount);
       lines.push('', '- **Filtered Noise & Rejected Items to Avoid:**');
       for (const r of visibleRejected) {
-        lines.push(`  * Rejected [${r.tab}] "${r.label}" — ${r.reason}`);
+        const label = normalizeDiagnosticForEnglishPrompt(r.label);
+        const reason = normalizeDiagnosticForEnglishPrompt(r.reason);
+        lines.push(`  * Rejected [${r.tab}] "${label}" — ${reason}`);
       }
       if (researchSession.audit.rejectedItems.length > visibleRejected.length) {
         lines.push(
@@ -1927,19 +2068,25 @@ function formatEnrichedDataPacket(params: {
       }
     }
 
-    // G. URL Registry (strictly separated by provenance)
+    // G. URL Registry (strictly separated by provenance; rejected noise excluded)
     const localVerifiedUrls = new Set<string>();
     if (researchSession.researchSnapshot) {
-      for (const u of collectSnapshotUrls(researchSession.researchSnapshot)) {
-        if (/^https?:\/\//i.test(u)) localVerifiedUrls.add(u);
+      for (const u of collectSnapshotUrls(researchSession.researchSnapshot, {
+        excludeVideoIds: researchFilters.rejectedVideoIds,
+        excludeChannelIds: researchFilters.rejectedChannelIds,
+        excludeUrls: researchFilters.rejectedUrls,
+        acceptedVideoIds: researchFilters.acceptedVideoIds,
+        acceptedChannelIds: researchFilters.acceptedChannelIds,
+      })) {
+        if (/^https?:\/\//i.test(u) && !isRejectedUrl(u)) localVerifiedUrls.add(u);
       }
     }
     const aiReportedUrls = new Set<string>();
     for (const s of researchSession.externalSources) {
-      if (/^https?:\/\//i.test(s.url)) aiReportedUrls.add(s.url);
+      if (/^https?:\/\//i.test(s.url) && !isRejectedUrl(s.url)) aiReportedUrls.add(s.url);
     }
     for (const wf of researchSession.audit.webFindings) {
-      if (/^https?:\/\//i.test(wf.url)) aiReportedUrls.add(wf.url);
+      if (/^https?:\/\//i.test(wf.url) && !isRejectedUrl(wf.url)) aiReportedUrls.add(wf.url);
     }
     lines.push('', '#### G. Reference URL Registry');
     if (localVerifiedUrls.size > 0 || aiReportedUrls.size > 0) {
@@ -1973,22 +2120,34 @@ function formatEnrichedDataPacket(params: {
       );
     }
 
-    // H. Honest Data Limitations & Remaining Gaps
+    // H. Honest Data Limitations & Remaining Gaps (strictly English in prompt)
     lines.push('', '#### H. Data Limitations, Science Gaps & Production Needs');
     const lims = researchSession.limitations ?? [];
-    for (const lim of lims) lines.push(`- Limitation: ${lim}`);
-    for (const g of researchSession.audit.scienceGaps ?? []) lines.push(`- Science Gap: ${g}`);
+    for (const lim of lims) {
+      const clean = normalizeDiagnosticForEnglishPrompt(lim);
+      if (clean) lines.push(`- Limitation: ${clean}`);
+    }
+    for (const g of researchSession.audit.scienceGaps ?? []) {
+      const clean = normalizeDiagnosticForEnglishPrompt(g);
+      if (clean) lines.push(`- Science Gap: ${clean}`);
+    }
     for (const n of researchSession.audit.productionResearchNeeds ?? []) {
-      lines.push(`- Production Research Need: ${n}`);
+      const clean = normalizeDiagnosticForEnglishPrompt(n);
+      if (clean) lines.push(`- Production Research Need: ${clean}`);
     }
     for (const mr of researchSession.audit.missingRequirements ?? []) {
-      lines.push(`- Missing Requirement [NEEDS VERIFICATION]: ${mr}`);
+      const clean = normalizeDiagnosticForEnglishPrompt(mr);
+      if (clean) lines.push(`- Missing Requirement [NEEDS VERIFICATION]: ${clean}`);
     }
     for (const gp of researchSession.audit.gapProgress ?? []) {
-      lines.push(`- Follow-up Gap Progress [${gp.status}]: ${gp.gapId} — ${gp.summary}`);
+      const clean = normalizeDiagnosticForEnglishPrompt(gp.summary);
+      lines.push(`- Follow-up Gap Progress [${gp.status}]: ${gp.gapId} — ${clean}`);
     }
     const sessionWarnings = researchSession.warnings ?? [];
-    for (const w of sessionWarnings) lines.push(`- Warning: ${w}`);
+    for (const w of sessionWarnings) {
+      const clean = normalizeDiagnosticForEnglishPrompt(w);
+      if (clean) lines.push(`- Warning: ${clean}`);
+    }
     if (
       lims.length === 0 &&
       (researchSession.audit.scienceGaps?.length ?? 0) === 0 &&
@@ -2528,7 +2687,14 @@ function cleanEnLine(raw?: string, maxLen = 260): string {
     .replace(/\s+/g, ' ')
     .trim();
   if (!cleaned || !/[A-Za-z]{2,}/.test(cleaned)) return '';
-  return cleaned.length > maxLen ? `${cleaned.slice(0, maxLen).trim()}...` : cleaned;
+  if (cleaned.length <= maxLen) return cleaned;
+  // Cut cleanly on a word boundary so EPISODE ANCHOR never splits a word mid-token.
+  const slice = cleaned.slice(0, maxLen);
+  const lastSpace = slice.search(/\s+\S*$/);
+  const bounded = (lastSpace > Math.floor(maxLen * 0.4) ? slice.slice(0, lastSpace) : slice)
+    .replace(/[\s,;:\-–—/(.]+$/g, '')
+    .trim();
+  return `${bounded || slice.trim()}...`;
 }
 
 function buildRoleSection(
@@ -2575,16 +2741,16 @@ function buildRoleSection(
 
   const missionLine =
     workflow === 'phase1'
-      ? `MISSION (PART 1 OF 2 — CONNECTED PACKAGING PICKER ONLY): For project "${projectName}", YOU own turning this topic (even if broad, like "black holes" or "the sun") into the 3 highest-CTR, evidence-backed viral **Title + Thumbnail + 0–5s Hook + SEO Keyword** triangles using Section 6's breakout metrics. This is **Part 1 of a seamless 2-prompt workflow** — hold your research, evidence, and SEO decisions in mind so **Part 2 (Phase 2)** continues immediately into the full script. Do NOT write the full script yet and do NOT dump essays.`
+      ? `MISSION (PART 1 OF 2 — CONNECTED PACKAGING PICKER ONLY): For project "${projectName}", turn this topic into the 3 highest-CTR, evidence-backed viral **Title + Thumbnail + 0–5s Hook + SEO Keyword** triangles using Section 6's breakout metrics. Hold your research and SEO choices in mind for **Part 2 (Phase 2)**. Do NOT write the full script yet.`
       : workflow === 'phase2'
-        ? `MISSION (PART 2 OF 2 — CONTINUE FROM PHASE 1 & WRITE PURE SCRIPT): Continue seamlessly from our Phase 1 packaging decision in this same chat (and if running fresh without Phase 1 history, every rule & data packet you need is embedded right here). Lock onto the winning angle/title/thumbnail/hook below, carry forward all verified evidence and SEO keywords, and write the complete, viral, unmistakably human ENGLISH spoken script (${targetMeta.targetWords}) for project "${projectName}". Spend 90%+ of your response on the two finished files — zero meta-fluff.`
+        ? `MISSION (PART 2 OF 2 — CONTINUE FROM PHASE 1 & WRITE PURE SCRIPT): Continue seamlessly from Phase 1 in this same chat (everything needed is also embedded below). Write the complete, viral, unmistakably human ENGLISH spoken script (${targetMeta.targetWords}) for "${projectName}" with the **70/20/10 entertainment balance**. Spend 90%+ of your response on the two finished files — zero meta-fluff.`
         : mode === 'short'
-          ? `MISSION: Turn project "${projectName}" into a genuinely viral, shareable, 100% factually safe ENGLISH YouTube Short (${targetMeta.targetWords}). **First**, silently pick the single highest-curiosity paradox or anomaly from Section 6 metrics (never settle for a generic overview). **Then** engineer maximum 0–2s scroll-stop hook hold, >100% seamless-loop replayability, and sharp spoken rhythm.`
+          ? `MISSION: Turn "${projectName}" into a viral, shareable, factually safe ENGLISH YouTube Short (${targetMeta.targetWords}). Pick the sharpest paradox or anomaly from Section 6 metrics, maximize 0–2s scroll-stop hold, and close with a seamless loop.`
           : mode === 'titles'
-            ? `MISSION: YOU own extracting the highest-ceiling viral sub-topics and ENGLISH YouTube packaging for project "${projectName}" from Section 6's real breakout/outlier metrics — titles, hooks, thumbnail concepts, SEO keywords, and trend-aligned angles that maximize real CTR without deceptive clickbait or demonetization risk.`
+            ? `MISSION: Extract the highest-ceiling viral sub-topics and ENGLISH YouTube packaging for "${projectName}" from Section 6's breakout/outlier metrics — honest high-CTR titles, hooks, 2D thumbnails, and SEO keywords.`
             : mode === 'audit'
-              ? `MISSION: Audit every data gap in project "${projectName}", verify the core science against primary sources (NASA, ESA, STScI, EHT, arXiv, Nature, ApJ, NASA ADS), separate settled facts from estimates/unresolved mysteries, and deliver a rock-solid pre-recording blueprint for a viral English YouTube video.`
-              : `MISSION: Turn project "${projectName}" into an extraordinary, viral-caliber, 100% factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) in one complete run. **Internally execute 2 tight stages**: *(1) Viral Winner Lock* — even if the seed topic is broad, mine Section 6's metrics to compare 3 distinct sub-topic/paradox angles, reject the 2 predictable ones, and lock the single strongest Title+Thumbnail+Hook+SEO winner; *(2) Full Production Script* — write the unmistakably human 2-file script, full SEO, tags, hashtags, and Red Team pass engineered for maximum CTR, watch time, shares, and monetization safety.`;
+              ? `MISSION: Audit every data gap in "${projectName}", verify core science against primary sources (NASA, ESA, STScI, EHT, arXiv, Nature, ApJ, NASA ADS), separate settled facts from estimates/mysteries, and deliver a pre-recording blueprint.`
+              : `MISSION: Turn "${projectName}" into a viral-caliber, factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) in one run. *(1) Viral Winner Lock:* mine Section 6 to compare 3 distinct angles and lock the strongest Title+Thumbnail+Hook+SEO winner. *(2) Full Production Script:* deliver the vivid, human, **70/20/10** 2-file script, SEO, and brief Red Team report.`;
 
   const formatLabelEn =
     workflow === 'phase1'
@@ -2603,16 +2769,16 @@ function buildRoleSection(
     `- **Topic:** ${projectName}`,
     `- **Format & Target:** ${formatLabelEn} (${targetMeta.targetWords})`,
   ];
-  const anchorBrief = cleanEnLine(episodeAnchor?.brief, 280);
+  const anchorBrief = cleanEnLine(episodeAnchor?.brief, 340);
   if (anchorBrief) anchorLines.push(`- **Creator Brief:** ${anchorBrief}`);
   const anchorAngle =
-    cleanEnLine(selectedAngle, 180) || cleanEnLine(episodeBriefFallback?.unfairAdvantageAngle, 220);
+    cleanEnLine(selectedAngle, 280) || cleanEnLine(episodeBriefFallback?.unfairAdvantageAngle, 320);
   if (anchorAngle) anchorLines.push(`- **Winning Angle to Beat Competitors:** ${anchorAngle}`);
   const anchorHook =
-    cleanEnLine(phase2Handoff?.openingHook, 200) ||
-    cleanEnLine(episodeBriefFallback?.recommendedHooks?.[0], 200);
+    cleanEnLine(phase2Handoff?.openingHook, 260) ||
+    cleanEnLine(episodeBriefFallback?.recommendedHooks?.[0], 260);
   if (anchorHook) anchorLines.push(`- **Seed Opening Hook:** ${anchorHook}`);
-  const anchorMyth = cleanEnLine(episodeBriefFallback?.commonMisconceptions?.[0], 180);
+  const anchorMyth = cleanEnLine(episodeBriefFallback?.commonMisconceptions?.[0], 240);
   if (anchorMyth) anchorLines.push(`- **Key Misconception to Flip:** ${anchorMyth}`);
   if (episodeAnchor?.hasResearchSession) {
     anchorLines.push(
@@ -2813,37 +2979,35 @@ function buildHumanEnglishAndViralRules(
   const sharedThresholds = buildSharedExactConstraintsText();
   const lines = [
     '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
-    '- **TRUTH-BACKED DRAMA — NEVER TIMID PROSE (VIRALITY RULE):** Scientific honesty governs *what you claim*, NOT *how vividly you write*. Do NOT sound like a cautious textbook hedging every clause. Put the viewer inside a concrete physical scene, real mission moment, stark scale contrast, or sharp number BEFORE explaining the physics — keep uncertainty honest on the claim while keeping the storytelling urgent, vivid, and impossible to scroll past.',
-    '- **100% Native Spoken English & ZERO Image Embeds:** English only (zero Persian, zero `![...](...)` embeds). Natural contractions, specific verbs, concrete imagery, earned dry wit (never in tragic beats), zero fake excitement.',
-    '- **Cold-Open Calibration (Write Like GOOD, Never Like WEAK):**',
-    '  - *WEAK (AI-textbook / dead retention):* "For decades, scientists have studied Venus, a planet with extreme conditions. In this video, we will delve into why missions struggle there."',
-    '  - *GOOD (vivid, factual, instant curiosity gap):* "A titanium hull dropped through clouds of sulfuric acid in 1982. It took color photos from the surface, then had roughly two hours before the sky itself crushed and cooked it dead. The surprise is what actually gave out first."',
-    '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** Cut *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "here\'s the kicker", "think about that for a second", "in a world where", "what if I told you", "brace yourself", "Let that sink in", "And that changes everything"* (*swap* → *"that number needs one important footnote"* / *"that is where the next mystery begins."*), **negative parallelisms** (*"it\'s not just X — it\'s Y"*), **"Stack of No\'s"**, **Rule-of-Three** stacks, and puffery (*"pivotal role", "enduring legacy"*).',
-    '- **No Bow-Tie Paragraph Closers, No False Agency & No Inflated `-ing` Tails:** Do not wrap >45% of paragraphs with neat summaries — pull forward with a puzzle. Name the team/telescope/mechanism (never *"the data refuses"*); end on the fact (no *", highlighting..."*). Skip stock *"marble/grain of sand"* analogies.',
-    '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop / No Staging, Hollow Pivots, or Vague Attributions:** Mix punchy 3–6 word beats beside flowing 15–22 word sentences (rare dense clause `<=30` words); max **2 em-dashes (`—`) per ~500 words**; vary sentence starters; name the mission/paper (never *"experts agree"*); zero absolutes (*"100% certain", "definitely aliens"*).',
+    "- **70 / 20 / 10 SPACE SCIENCE ENTERTAINMENT BALANCE:** **70%** vivid story, sensory scale contrast, human stakes, open loops, and `BUT / THEREFORE` momentum · **20%** simple, visual **`Show How We Know`** (max **1** heavy statistic/sigma/catalog ID per ~60s; never dump textbook jargon) · **10%** epistemic honesty (`What We Know / What It Means / What We Still Don't Know`), dry earned wit (when tone-appropriate — zero forced jokes), and one natural next-question binge bridge.",
+    '- **TRUTH-BACKED DRAMA — NEVER TIMID PROSE:** Honesty governs *what you claim*, NOT *how vividly you write*. Put the viewer inside a physical scene, mission moment, or stark number contrast BEFORE explaining the physics.',
+    '- **100% Native Spoken English & ZERO Image Embeds:** English only (zero Persian, zero `![...](...)`). Natural contractions, specific verbs, concrete imagery, earned dry wit (never in tragic beats), zero fake hype.',
+    '- **Cold-Open Calibration:** *WEAK:* "For decades, scientists have studied Venus, a planet with extreme conditions. We will delve into why missions struggle there." → *GOOD:* "A titanium hull dropped through clouds of sulfuric acid in 1982. It took color photos from the surface, then had roughly two hours before the sky crushed and cooked it dead. The surprise is what gave out first."',
+    '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** Cut *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "here\'s the kicker", "think about that for a second", "in a world where", "what if I told you", "brace yourself", "Let that sink in", "And that changes everything"* (*swap* → *"that number needs one important footnote"* / *"that is where the next mystery begins."*), negative parallelisms (*"not just X, but Y"*), **"Stack of No\'s"**, **Rule-of-Three** stacks, and puffery (*"pivotal role", "enduring legacy"*).',
+    '- **No Bow-Tie Paragraph Closers, No False Agency & No Inflated `-ing` Tails:** No neat summaries on >45% of paragraphs; name the team/telescope/mechanism (never *"the data refuses"*); end on the fact (no *", highlighting..."*).',
+    '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop / No Staging, Hollow Pivots, or Vague Attributions:** Mix 3–6 word beats beside 15–22 word sentences (rare clause `<=30`w); max **2 em-dashes (`—`) per ~500w**; zero absolutes (*"100% certain", "definitely aliens"*).',
     includeCosyVoicePlan
-      ? '- **AI VOICEOVER (TTS) NARRATION READINESS:** Follow **Master Reference 2** verbatim (CosyVoice 3 `Speaker: Mohsen`, breath-group chunks, no `/s/`-`/sh/`-`/z/` tongue-twisters, spell out symbols/units/acronyms phonetically, zero `[PAUSE]`, `**`, `#`, bullets, URLs, `"um"`/`"uh"`, or `(...)`).'
-      : '- **AI VOICEOVER (TTS) NARRATION READINESS:** 100% speakable plain text — avoid monotone blocks, tongue-twisters, raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`), `**`, `#`, bullets, URLs, `"um"`/`"uh"`, or `(...)`.',
+      ? '- **AI VOICEOVER (TTS) NARRATION READINESS:** Follow **Master Reference 2** verbatim (CosyVoice 3 `Speaker: Mohsen`, breath groups, spell out symbols/units/acronyms phonetically, zero `[PAUSE]`, `**`, `#`, bullets, URLs, `"um"`/`"uh"`, or `(...)`).'
+      : '- **AI VOICEOVER (TTS) NARRATION READINESS:** 100% speakable plain text — zero raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`), `**`, `#`, bullets, URLs, `"um"`/`"uh"`, or `(...)`.',
     sharedThresholds,
-    '- **Mandatory 2-Pass Internal Rewrite + 50-Point Rubric:** *Pass A:* curiosity & vivid scene-first momentum. *Pass B:* strip every AI fingerprint + score 1–10 on **Directness, Burstiness/Rhythm, Trust, Authenticity, TTS Speakability**. If **below 40/50** (target **45+/50**), rewrite before Red Team. Output ONLY Pass B.',
+    '- **Mandatory 2-Pass Internal Rewrite + 50-Point Rubric:** *Pass A:* vivid scene-first momentum. *Pass B:* strip AI fingerprints + score 1–10 on **Directness, Burstiness/Rhythm, Trust, Authenticity, TTS Speakability**. If **below 40/50** (target **45+/50**), rewrite before Red Team. Output ONLY Pass B.',
   ];
 
   if (mode === 'long' || mode === 'short') {
     lines.push(
-      '- **Retention & Viral Escalation Engine (`BUT / THEREFORE`, NEVER `AND THEN`):**',
-      '  - Never chain facts as a flat Wikipedia timeline ("first X happened, and then Y happened"). Connect every beat with **conflict (`BUT`)** or **consequence (`THEREFORE`)**, placing one tangible sensory/human stake or surprising visual scale shift inside each act/beat.',
+      '- **Retention & Viral Escalation (`BUT / THEREFORE`, NEVER `AND THEN`):** Connect every beat with **conflict (`BUT`)** or **consequence (`THEREFORE`)**, placing one tangible sensory/human stake or scale shift inside each beat.',
       mode === 'short'
-        ? '  - **0–2s Scroll-Stop Hook:** Open mid-action or on a stark counterintuitive visual fact (zero greeting). **Micro-rehook every 8–12s.** **Seamless Loop Ending:** final clause snaps grammatically back into line 1 so viewers rewatch past 100% (NO "like & subscribe" CTA).'
-        : "  - **0–30s Escalation Rule:** **0–5s** observation/contradiction (confirm Title+Thumb using *different* words, zero greeting) → **5–15s** concrete visual cue or evidence hint → **15–30s** stakes and central question viewers stay to resolve. **Narrative Rhythm (V2.1):** weave evidence into story momentum (never stall the narrative or drop caveats needed for accuracy), vary pacing with natural visual/conceptual re-hooks every **60–90s**, allow **subtle, earned humor only when appropriate (NO fixed joke quota)**, include **1 genuine perspective shift or midpoint reveal** where facts support it, and pass the baton cleanly between acts. **Earned Payoff + Next-Question Bridge:** answer the central question honestly (`What We Know / What It Means / What We Still Don't Know`), then point naturally to ONE related video.",
+        ? '  - **0–2s Scroll-Stop Hook:** Open mid-action or on a counterintuitive visual fact (zero greeting). **Micro-rehook every 8–12s.** **Seamless Loop Ending:** final clause snaps grammatically back into line 1 (NO "like & subscribe" CTA).'
+        : "  - **0–30s Escalation Rule:** **0–5s** observation/contradiction (confirm Title+Thumb using *different* words, zero greeting) → **5–15s** concrete visual cue or evidence hint → **15–30s** stakes and central question. **Narrative Rhythm (V2.1):** weave evidence into story momentum (never stall the narrative or drop caveats needed for accuracy), re-hook every **60–90s**, allow **subtle, earned humor only when appropriate (NO fixed joke quota)**, include **1 genuine midpoint reveal** where facts support it, and close with `What We Know / What It Means / What We Still Don't Know` + ONE related-video bridge.",
       '- **Positive Viral Engineering & Retention Blueprint:**',
       ...(mode === 'short'
         ? [
-            '  - **Short Beat Map:** `30-45s` = **75–115 words** (0–3s Hook: 12–18w → Escalation: 30–48w → Twist/Proof: 22–32w → Seamless Loop: 10–16w) | `45-60s` = **115–155 words** (0–3s Hook: 14–20w → Evidence: 45–60w → Re-Hook + Twist: 38–50w → Seamless Loop: 16–24w).',
-            "  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Tag visual cues `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` inside Director/Visual Cue columns ONLY (NEVER inside spoken narration text or `Text to synthesize:`).",
+            '  - **Short Beat Map:** `30-45s` = **75–115 words** (0–3s Hook 12–18w → Escalation 30–48w → Twist 22–32w → Loop 10–16w) | `45-60s` = **115–155 words** (0–3s Hook 14–20w → Evidence 45–60w → Re-Hook 38–50w → Loop 16–24w).',
+            "  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Tag `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` inside Director/Visual Cue columns ONLY (NEVER in spoken narration or `Text to synthesize:`).",
           ]
         : [
             '  - **Act Beat Map:** `8-10m` = **1,200–1,550w** (Act 1: 120–160w → Act 2: 320–420w → Act 3: 360–460w → Act 4: 260–340w → Act 5: 140–170w) | `12-15m` = **1,800–2,300w** (Act 1: 160–210w → Act 2: 450–580w → Act 3: 540–690w → Act 4: 430–560w → Act 5: 220–260w) | `18-25m` = **2,700–3,800w** (Act 1: 220–300w → Act 2: 680–950w → Act 3: 820–1,150w → Act 4: 660–920w → Act 5: 320–480w).',
-            "  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Pair each section with its Cavalry/Natron 2D visual beat + sound shift, tagging overlays `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` — NEVER inside spoken narration (`clean_tts_script.txt` or `Text to synthesize:`).",
+            "  - **2D Visual–Audio Co-Design + Epistemic Tagging (NON-SPOKEN):** Pair each section with Cavalry/Natron 2D visual + sound shift; tag overlays `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` — NEVER inside spoken narration (`clean_tts_script.txt` or `Text to synthesize:`).",
           ]),
       includeCosyVoicePlan
         ? '  - **Strict File Separation:** Packaging/A–Q/SEO belong in **`cosyvoice_production_script.txt`**; Director/SFX/overlays stay in the chat Cue Map; **`clean_tts_script.txt`** is PURE spoken narration ONLY.'
@@ -3699,10 +3863,9 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       ].join('\n');
     }
     if (effectiveSession.pendingRecuration) {
-      const sanitizedReason = (effectiveSession.pendingRecurationReasonFa ?? '')
-        .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
-        .replace(/\s+/g, ' ')
-        .trim();
+      const sanitizedReason = normalizeDiagnosticForEnglishPrompt(
+        effectiveSession.pendingRecurationReasonFa,
+      );
       const pendingLines = [
         '## PENDING STAGE B RE-CURATION WARNING',
         'A fresh engine rerun updated the local 4-engine snapshot after the previous Stage B curation import.',

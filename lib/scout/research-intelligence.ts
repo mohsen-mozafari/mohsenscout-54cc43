@@ -1,3 +1,4 @@
+import { classifyScientificWebSource } from './research-quality-helpers';
 import type {
   EngineId,
   EpistemicStatus,
@@ -127,16 +128,14 @@ function normalizeLookupKey(raw: string): string {
 }
 
 function isPreprintSource(src: ExternalWebSource): boolean {
-  return (
-    Boolean(src.isPreprint) ||
-    src.sourceType === 'preprint' ||
-    /arxiv\.org|biorxiv\.org|medrxiv\.org/i.test(src.url)
-  );
+  return classifyScientificWebSource(src).isPreprint;
 }
 
 function isPeerReviewedSource(src: ExternalWebSource): boolean {
-  if (isPreprintSource(src)) return false;
-  return Boolean(src.peerReviewed) || src.sourceType === 'peer_reviewed';
+  const cls = classifyScientificWebSource(src);
+  if (cls.isPreprint) return false;
+  if (cls.isInstitutionalPressRelease && !cls.hasJournalDoi) return false;
+  return cls.peerReviewed || cls.normalizedSourceType === 'peer_reviewed';
 }
 
 function isInstitutionalSource(src: ExternalWebSource): boolean {

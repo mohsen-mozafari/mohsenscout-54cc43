@@ -11,6 +11,7 @@ import {
   SHARED_AI_CLICHE_RULES,
   SHARED_SCRIPT_RULES,
   STAGING_AND_VAGUE_ATTRIBUTION_RE,
+  TARGET_WORD_BUDGETS,
   type CosyVoiceInstructionCode,
 } from './channel-blueprint';
 
@@ -66,6 +67,8 @@ export interface AuditScriptOptions {
   includeCosyVoiceFile?: boolean;
   cosyVoiceCodes?: readonly CosyVoiceInstructionCode[];
   targetLength?: string;
+  expectedLength?: string;
+  targetWordRange?: { min: number; max: number; label?: string };
   mode?: 'long' | 'short' | 'titles' | 'audit';
   lockedTitle?: string;
   lockedThumbnailText?: string;
@@ -75,20 +78,12 @@ export interface AuditScriptOptions {
 const COSY_NON_SPOKEN_TAG_RE =
   /\[(?:breath|quick_breath|laughter|sigh|cough|hissing|vocalized-noise|lipsmack|clucking|noise)\]/gi;
 
-const TARGET_WORD_BUDGETS: Readonly<Record<string, { min: number; max: number; label: string }>> = {
-  '8-10m': { min: 1200, max: 1550, label: '8–10 دقیقه' },
-  '12-15m': { min: 1800, max: 2300, label: '12–15 دقیقه' },
-  '18-25m': { min: 2700, max: 3800, label: '18–25 دقیقه' },
-  '30-45s': { min: 75, max: 115, label: '30–45 ثانیه' },
-  '45-60s': { min: 115, max: 155, label: '45–60 ثانیه' },
-};
-
 const COSY_STRUCTURAL_STOP_RE =
-  /^(?:===|-{3,}|\*{3,}|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS)\b|(?:TOP|BOTTOM)\s*\([^)]+\)\s*:?|SEO\s+Package\s*:)/i;
+  /^(?:===|-{3,}|\*{3,}|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS|COMPACT\s+PRODUCTION\s+CARD|PRODUCTION\s+CARD)\b|(?:TOP|BOTTOM)\s*\([^)]+\)\s*:?|BOTTOM\s*:|Compact\s+Production\s+Card\b|SEO\s+Package\s*:)/i;
 const COSY_SOFT_FOOTER_LABEL_RE =
-  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|Alternate\s+Titles?|Winning\s+Title|Title|Thumbnail(?:\s+Text|\s+Visual)?)\s*:/i;
+  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|Alternate\s+Titles?|Winning\s+Title|Title|Thumbnail(?:\s+Text|\s+Visual)?|AI\s+Disclosure|Evidence\s+Labels?|ESA\/Webb(?:\s+CC\s+BY\s+4\.0)?(?:\s+credit\s+check)?|Asset\s+Log)\s*:/i;
 const COSY_UNCONDITIONAL_FOOTER_LABEL_RE =
-  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package)\s*:/i;
+  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log)\s*:/i;
 const COSY_CHAPTER_TIMESTAMP_STOP_RE = /^\d{1,2}:\d{2}(?::\d{2})?\s+\S+/;
 const COSY_SPOKEN_CLOCK_LINE_RE =
   /^\d{1,2}:\d{2}\s+(?:midnight|noon|am|pm|a\.m\.|p\.m\.|o['’]?clock|in\s+the\s+(?:morning|afternoon|evening|night))\b/i;
@@ -1475,36 +1470,61 @@ export function auditEnglishScriptForHumanAndTts(
   rhythmScore = Math.max(0, Math.min(100, Math.round(rhythmScore)));
   structureScore = Math.max(0, Math.min(100, Math.round(structureScore)));
   epistemicScore = Math.max(0, Math.min(100, Math.round(epistemicScore)));
-  // 18. Optional target-length word-count budget check
-  const budgetKey = options.targetLength?.trim();
-  const wordBudget = budgetKey ? TARGET_WORD_BUDGETS[budgetKey] : undefined;
-  if (wordBudget && wordCount > 0 && (wordCount < wordBudget.min || wordCount > wordBudget.max)) {
-    const isShortfall = wordCount < wordBudget.min;
+  // 18. Optional expected-length / target word-count budget check (~152 WPM)
+  const budgetKey = (options.expectedLength ?? options.targetLength)?.trim();
+  const resolvedBudget = options.targetWordRange
+    ? {
+        min: options.targetWordRange.min,
+        max: options.targetWordRange.max,
+        labelFa:
+          options.targetWordRange.label ??
+          `${options.targetWordRange.min}–${options.targetWordRange.max} کلمه`,
+      }
+    : budgetKey
+      ? TARGET_WORD_BUDGETS[budgetKey]
+      : undefined;
+  if (
+    resolvedBudget &&
+    wordCount > 0 &&
+    (wordCount < resolvedBudget.min || wordCount > resolvedBudget.max)
+  ) {
+    const isShortfall = wordCount < resolvedBudget.min;
     const distanceRatio = isShortfall
-      ? (wordBudget.min - wordCount) / wordBudget.min
-      : (wordCount - wordBudget.max) / wordBudget.max;
-    const severity: AuditSeverity = distanceRatio > 0.3 ? 'warning' : 'info';
-    if (severity === 'warning') {
+      ? (resolvedBudget.min - wordCount) / resolvedBudget.min
+      : (wordCount - resolvedBudget.max) / resolvedBudget.max;
+    const severity: AuditSeverity =
+      distanceRatio > 0.35 ? 'critical' : distanceRatio > 0.1 ? 'warning' : 'info';
+    if (severity === 'critical') {
+      structureScore -= 18;
+    } else if (severity === 'warning') {
       structureScore -= 10;
     } else {
       structureScore -= 4;
     }
+    const wpm = rules.defaultSpeakerWpm;
+    const estTotalSec = Math.round((wordCount / wpm) * 60);
+    const estMin = Math.floor(estTotalSec / 60);
+    const estSec = estTotalSec % 60;
+    const estTimeLabel = `${estMin}:${String(estSec).padStart(2, '0')} دقیقه`;
+    const budgetLabel = budgetKey ?? 'custom';
     findings.push({
       id: 'target-word-count-out-of-range',
       category: 'structure',
       severity,
       titleFa: isShortfall
-        ? `تعداد کلمات کمتر از بودجه ${wordBudget.label} است (${wordCount} در برابر ${wordBudget.min}–${wordBudget.max})`
-        : `تعداد کلمات بیشتر از بودجه ${wordBudget.label} است (${wordCount} در برابر ${wordBudget.min}–${wordBudget.max})`,
-      detailFa:
-        'برای رعایت ریتم و زمان هدف ویدیو، متن گفتاری باید در بازه کلمات تعیین‌شده باقی بماند.',
+        ? `طول اسکریپت کوتاه‌تر از هدف ${resolvedBudget.labelFa} است (${wordCount} کلمه · حدود ${estTimeLabel} در ~${wpm} WPM)`
+        : `طول اسکریپت بلندتر از هدف ${resolvedBudget.labelFa} است (${wordCount} کلمه · حدود ${estTimeLabel} در ~${wpm} WPM)`,
+      detailFa: isShortfall
+        ? `بازه استاندارد برای «${resolvedBudget.labelFa}» بین ${resolvedBudget.min} تا ${resolvedBudget.max} کلمه گفتاری است (~${wpm} WPM). این متن حدود ${Math.round(distanceRatio * 100)}٪ پایین‌تر از حداقل هدف است.`
+        : `بازه استاندارد برای «${resolvedBudget.labelFa}» بین ${resolvedBudget.min} تا ${resolvedBudget.max} کلمه گفتاری است (~${wpm} WPM). این متن حدود ${Math.round(distanceRatio * 100)}٪ بالاتر از حداکثر هدف است.`,
       examples: [
         `Words: ${wordCount}`,
-        `Target (${budgetKey}): ${wordBudget.min}–${wordBudget.max}`,
+        `Est. runtime (~${wpm} WPM): ${estMin}:${String(estSec).padStart(2, '0')}`,
+        `Target (${budgetLabel}): ${resolvedBudget.min}–${resolvedBudget.max}`,
       ],
       fixInstructionEn: isShortfall
-        ? `Expand the spoken script naturally from ${wordCount} words into ${wordBudget.min}–${wordBudget.max} words for target length ${budgetKey} without fluff.`
-        : `Tighten the spoken script from ${wordCount} words down to ${wordBudget.min}–${wordBudget.max} words for target length ${budgetKey} by removing repetition.`,
+        ? `Expand the spoken script naturally from ${wordCount} words (~${estMin}:${String(estSec).padStart(2, '0')} at ~${wpm} WPM) into ${resolvedBudget.min}–${resolvedBudget.max} words for target length ${budgetLabel} without fluff.`
+        : `Tighten the spoken script from ${wordCount} words (~${estMin}:${String(estSec).padStart(2, '0')} at ~${wpm} WPM) down to ${resolvedBudget.min}–${resolvedBudget.max} words for target length ${budgetLabel} by removing repetition.`,
     });
   }
 
@@ -1823,6 +1843,16 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       } else {
         mode = 'none';
       }
+      // Once we enter the BOTTOM/SEO/Compact Production Card footer after at least one
+      // spoken section, stop accumulating so footer labels never leak into spokenText.
+      if (
+        sections.length > 0 &&
+        /^(?:[-*]{3,}\s*BOTTOM|#{1,4}\s*BOTTOM|BOTTOM\s*(?:\(|:)|Compact\s+Production\s+Card\b|#{1,4}\s*SEO\b|SEO\s+Package\s*:)/i.test(
+          trimmed,
+        )
+      ) {
+        break;
+      }
       prevLineBlank = false;
       continue;
     }
@@ -2092,26 +2122,49 @@ export function validateTwoFileNarrationConsistency(
       cleanMetadataLeaks.push(`${pat.label}: "${truncateQuote(m, 64)}"`);
     }
   }
-  const nonHeaderCosyLines = unwrappedCosy
-    .split('\n')
-    .filter((line) => {
-      const t = line.trim();
-      if (!t) return false;
-      if (
-        COSY_SECTION_HEADER_RE.test(t) ||
-        /^(?:Instruction|Section|Code|Speaker|Speed)\s*:/i.test(t)
-      ) {
-        return false;
-      }
-      if (/^(?:B-ROLL|Visual\s+Cue|Director\s+Cue)\s*:/i.test(t)) return false;
-      return true;
-    })
+  // Bug 1 fix + V2 #20 parity: scan parsed `Text to synthesize:` bodies strictly,
+  // PLUS stray unparsed lines that are NOT inside TOP/BOTTOM/Compact Production Card metadata sections.
+  const strayLinesForTagScan: string[] = [];
+  let insideMetadataBlock = false;
+  let insideSpokenBlock = false;
+  for (const rawLine of unwrappedCosy.split(/\r?\n/)) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      if (insideMetadataBlock) continue;
+      insideSpokenBlock = false;
+      continue;
+    }
+    if (
+      /^(?:TOP|BOTTOM)\s*[:—\-–]/i.test(trimmed) ||
+      /^(?:\*\*)?(?:Compact Production Card|SEO|Packaging|AI Disclosure|Evidence Labels?|ESA\s*\/\s*Webb|Asset Log|Description|Chapters?|Tags?|Hashtags?|Winning Title|A\/B Titles?|Thumbnail|Opening Hook|Primary Source)/i.test(
+        trimmed,
+      )
+    ) {
+      insideMetadataBlock = true;
+      insideSpokenBlock = false;
+      continue;
+    }
+    if (
+      /^\[?\d{1,2}:\d{2}\s*[–\-—]\s*\d{1,2}:\d{2}\]?/.test(trimmed) &&
+      /(?:Section:|Code:|\[COSYVOICE)/i.test(trimmed)
+    ) {
+      insideMetadataBlock = false;
+      insideSpokenBlock = false;
+      continue;
+    }
+    if (/^Instruction\s*:/i.test(trimmed) || /^Text to synthesize\s*:/i.test(trimmed)) {
+      insideMetadataBlock = false;
+      insideSpokenBlock = /^Text to synthesize\s*:/i.test(trimmed);
+      continue;
+    }
+    if (insideMetadataBlock || insideSpokenBlock) continue;
+    strayLinesForTagScan.push(trimmed);
+  }
+  const tagScanCorpus = [cosyCombinedSpoken, strayLinesForTagScan.join('\n')]
+    .filter(Boolean)
     .join('\n');
   const forbiddenCosyTags = Array.from(
-    new Set([
-      ...(cosyCombinedSpoken.match(COSY_FORBIDDEN_INLINE_TAG_RE) ?? []),
-      ...(nonHeaderCosyLines.match(COSY_FORBIDDEN_INLINE_TAG_RE) ?? []),
-    ]),
+    new Set(tagScanCorpus.match(COSY_FORBIDDEN_INLINE_TAG_RE) ?? []),
   ).slice(0, 6);
 
   // Exact multiset + LCS alignment for missing, extra, and out-of-order sentences

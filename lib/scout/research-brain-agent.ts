@@ -2,6 +2,7 @@ import { detectTopicDisambiguation } from './brain-semantic-engine';
 import { extractJsonPayloadFromImportText } from './external-research-import';
 import type { BrainSynthesisReport } from './research-brain';
 import { RESEARCH_PACKAGE_SCHEMA_VERSION } from './research-engine-catalog';
+import { classifyScientificWebSource } from './research-quality-helpers';
 import type {
   ExternalPackageStage,
   ExternalResearchSession,
@@ -112,14 +113,17 @@ export function evaluateEpistemicHealth(
   let unverifiedPeerClaims = 0;
 
   for (const s of sources) {
-    const host = extractNormalizedHostname(s.domain, s.url);
+    const cls = classifyScientificWebSource(s);
+    const host = cls.host || extractNormalizedHostname(s.domain, s.url);
     if (host) uniqueDomains.add(host);
-    const isInst = isInstitutionalHostname(host);
+    const isInst = cls.isInstitutional || isInstitutionalHostname(host);
     if (isInst) institutionalCount += 1;
-    if (s.isPreprint) {
+    if (cls.isPreprint) {
       preprintCount += 1;
-    } else if (s.peerReviewed) {
-      const hasIndependentAnchor = isInst || hasValidDoiFormat(s.doi);
+    } else if (cls.peerReviewed) {
+      const hasIndependentAnchor =
+        cls.hasJournalDoi ||
+        (!cls.isInstitutionalPressRelease && (isInst || hasValidDoiFormat(s.doi)));
       if (hasIndependentAnchor) {
         peerReviewedCount += 1;
       } else {

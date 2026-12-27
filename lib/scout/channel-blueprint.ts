@@ -912,7 +912,7 @@ export function selectContextCosyVoiceCodes(params: {
   narrativeMode: ResolvedNarrativeModeId;
   mode: string;
 }): CosyVoiceInstructionCode[] {
-  const base = [...(TONE_TO_COSYVOICE_CODES[params.tone] ?? ['A', 'D', 'O', 'P'])];
+  const rawBase = TONE_TO_COSYVOICE_CODES[params.tone] ?? TONE_TO_COSYVOICE_CODES.casual;
   if (params.mode === 'short') {
     const shortList: CosyVoiceInstructionCode[] = [
       params.tone === 'mindblowing' ? 'C' : 'B',
@@ -925,16 +925,30 @@ export function selectContextCosyVoiceCodes(params: {
     ];
     return Array.from(new Set(shortList));
   }
-  if (params.pillar === 'worlds_beyond_earth' && !base.includes('N')) {
-    base.splice(Math.min(3, base.length), 0, 'N');
+
+  // Long-form videos ALWAYS preserve a complete vocal arc so Hook (B/C),
+  // Discovery (F), and Ending (P/Q) are never evicted by pillar/mode splice/slice:
+  //   1. Hook slot (B or C)
+  //   2. Core / tone / pillar / narrative-mode slots
+  //   3. Discovery / Reveal slot (F)
+  //   4. Ending slot (P or Q)
+  const hookCode: CosyVoiceInstructionCode =
+    rawBase.includes('C') || params.tone === 'mindblowing' ? 'C' : 'B';
+  const endingCode: CosyVoiceInstructionCode = rawBase.includes('Q') ? 'Q' : 'P';
+
+  const coreSet = new Set<CosyVoiceInstructionCode>();
+  for (const code of rawBase) {
+    if (code !== 'B' && code !== 'C' && code !== 'F' && code !== 'P' && code !== 'Q') {
+      coreSet.add(code);
+    }
   }
-  if (params.narrativeMode === 'investigation' && !base.includes('G')) {
-    base.splice(Math.min(3, base.length), 0, 'G');
-  }
-  if (params.pillar === 'defies_expectations' && params.mode === 'long' && !base.includes('O')) {
-    base.splice(Math.min(3, base.length), 0, 'O');
-  }
-  return Array.from(new Set(base)).slice(0, 5);
+  if (params.pillar === 'worlds_beyond_earth') coreSet.add('N');
+  if (params.narrativeMode === 'investigation') coreSet.add('G');
+  if (params.pillar === 'defies_expectations') coreSet.add('O');
+
+  return Array.from(
+    new Set<CosyVoiceInstructionCode>([hookCode, ...Array.from(coreSet), 'F', endingCode]),
+  );
 }
 
 // Machine-extractable Output Isolation Delimiters — shared by prompt generator & offline AI checker
@@ -972,6 +986,50 @@ export const SHARED_SCRIPT_RULES = {
   maxStrongTagsPer300Words: 2,
   maxBreathTagsPer300Words: 2,
 } as const;
+
+export interface TargetWordBudget {
+  min: number;
+  max: number;
+  labelFa: string;
+  targetWordsEn: string;
+}
+
+/**
+ * Single Source of Truth for script duration word budgets at ~152 WPM.
+ * Consumed by both project-prompt.ts (generation targets) and humanizer-audit.ts (length check).
+ */
+export const TARGET_WORD_BUDGETS: Readonly<Record<string, TargetWordBudget>> = {
+  '8-10m': {
+    min: 1200,
+    max: 1550,
+    labelFa: '۸ تا ۱۰ دقیقه',
+    targetWordsEn: '1,200–1,550 spoken words (~152 wpm)',
+  },
+  '12-15m': {
+    min: 1800,
+    max: 2300,
+    labelFa: '۱۲ تا ۱۵ دقیقه',
+    targetWordsEn: '1,800–2,300 spoken words (~152 wpm)',
+  },
+  '18-25m': {
+    min: 2700,
+    max: 3800,
+    labelFa: '۱۸ تا ۲۵ دقیقه',
+    targetWordsEn: '2,700–3,800 spoken words (~152 wpm)',
+  },
+  '30-45s': {
+    min: 75,
+    max: 115,
+    labelFa: '۳۰ تا ۴۵ ثانیه',
+    targetWordsEn: '75–115 spoken words (~152 wpm)',
+  },
+  '45-60s': {
+    min: 115,
+    max: 155,
+    labelFa: '۴۵ تا ۶۰ ثانیه',
+    targetWordsEn: '115–155 spoken words (~152 wpm)',
+  },
+};
 
 export const SHARED_AI_CLICHE_RULES: readonly ClicheRule[] = [
   {
@@ -1155,53 +1213,26 @@ export function buildOptimizedChannelIdentityMasterText(params: {
   const includeTopicGate = params.includeTopicGate !== false;
   return [
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — FULL OPTIMIZED)',
-    '**HOW TO USE THIS REFERENCE:** Do NOT copy internal labels into narration or write a dry textbook. Create **Investigative Space-Science Entertainment** (`Show How We Know`) — scientific at its core, cinematic in experience, playful when appropriate.',
+    '**HOW TO USE THIS REFERENCE:** Write **Investigative Space-Science Entertainment** (`Show How We Know`) — **never** a dry lecture or museum plaque. Follow the **70 / 20 / 10 Balance**: **70%** vivid story, sensory experience, stakes & open loops · **20%** simple `Show How We Know` science (everyday analogies; **max 1 heavy stat/sigma/catalog number per ~60s**) · **10%** epistemic honesty, dry earned wit (never in tragedy), and a real binge ending.',
     '',
-    '### 1. Core Identity & Signature',
-    `- **Working Identity:** ${CHANNEL_IDENTITY.workingName} *(label; trademark separate)* | **Niche:** ${CHANNEL_IDENTITY.niche} | **Positioning:** ${CHANNEL_IDENTITY.positioning}`,
-    `- **Angle & Style:** ${CHANNEL_IDENTITY.angle} — ${CHANNEL_IDENTITY.narrativeStyle}`,
-    `- **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | **Philosophy:** ${CHANNEL_IDENTITY.philosophy}`,
-    `- **Experience:** ${CHANNEL_IDENTITY.viewerExperience} | **Values:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}** = Trust standard, NOT 4th value)`,
-    `- **Personality:** ${CHANNEL_IDENTITY.personality}`,
+    `- **Identity & Promise:** ${CHANNEL_IDENTITY.workingName} *(working label)* | **Niche:** ${CHANNEL_IDENTITY.niche} | **Positioning:** ${CHANNEL_IDENTITY.positioning} | **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | ${CHANNEL_IDENTITY.viewerExperience}.`,
+    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}** = Trust standard, NOT 4th value) | ${CHANNEL_IDENTITY.personality}`,
+    `- **Audience & Boundaries:** Curious global non-specialists (youth & adults, family-safe, NOT childish, \`Broad Appeal, Intellectual Depth\`). **IN:** astrophysics, strange phenomena, black holes, stars, galaxies, exoplanets/moons/oceans/habitability, open mysteries, lasting discoveries. **OUT:** routine news, standalone hardware, non-cosmic physics, kids lessons, clickbait/conspiracy/UFO-belief. ${CHANNEL_IDENTITY.uapBoundary}`,
+    '- **Never Imitate:** Never clone **Kurzgesagt**, **Astrum**, **SEA**, **PBS Space Time**, **Melodysheep**, **Cool Worlds**, or **Anton Petrov** — differentiate via case-led curiosity, visible evidence, and independent 2D clarity.',
+    `- **Channel-Wide Portfolio Context (Catalog Only; Pillars != Playlists):** P1 Defies Expectations (~40%) · P2 Worlds Beyond Earth (~35%) · P3 Cosmic Mysteries & New Evidence (~25%) | ~75% evergreen / ~25% timely across all uploads.`,
     '',
-    '### 2. Niche Boundaries & Audience',
-    '- **IN:** accessible astronomy/astrophysics, surprising cosmic phenomena, black holes/stars/galaxies, exoplanets/moons/subsurface oceans/habitability, open mysteries, lasting signals/discoveries, missions/tech when illuminating a story. **OUT:** routine news, standalone hardware, non-cosmic physics, kids lessons, clickbait/conspiracy/pseudoscience, UFO-belief.',
-    `- **Life/UAP:** ${CHANNEL_IDENTITY.uapBoundary} | **Audience:** curious non-specialists (youth & adults, family-appropriate, NOT childish, no narrow age/country lock), global English (\`Broad Appeal, Intellectual Depth\`). Link to Earth/humans/future where natural (optional).`,
-    '',
-    '### 3. Differentiation (Never Imitate)',
-    '- Never clone **Kurzgesagt**, **Astrum**, **SEA**, **PBS Space Time**, **Melodysheep**, **Cool Worlds**, or **Anton Petrov**. Learn their clarity/rigor/pacing, then stay independent via **case-led curiosity + visible evidence (`Show How We Know`) + observation/model/mystery separation + 2D animation**.',
-    '',
-    '### 4. Channel-Wide Portfolio Context (3 Pillars != Playlists — Catalog Only)',
-    '- **Pillars != Playlists:** 1 primary pillar/video internally; playlists are viewer-navigation groups and may overlap.',
-    '- **P1 — The Universe Defies Expectations (~40%):** why/how known phenomena work (black holes, gravity, time, stars, galaxies).',
-    '- **P2 — Worlds Beyond Earth (~35%):** specific worlds outside Earth (exoplanets, moons, oceans, atmospheres, habitability).',
-    '- **P3 — Cosmic Mysteries & New Evidence (~25%):** open questions, signals, new observations, competing explanations, search for life.',
-    `- **Mix:** ${CHANNEL_IDENTITY.evergreenFreshMix} **Locked:** mission, niche, promise, audience, philosophy, 3 pillars. **Flexible:** methods, visual tools, ratios.`,
-    '',
-    "### 5. This Single Video's Active Brief",
+    "### This Single Video's Active Brief",
     `- **Pillar:** **${pillarMeta.enLabel}** — ${pillarMeta.enDirective}`,
-    `- **Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective} *(No forced thriller template or fake competing hypotheses.)*`,
-    `- **Scope:** **${levelMeta.enLabel}** — ${levelMeta.enDirective} *(Tiers: Signature / Standard / Discovery Update; Pilot #1 = Standard; equal rigor.)*`,
-    '',
-    '### 6. Narrative Arc, Epistemic Integrity & Tiered 11-Item Ledger',
-    `- **Flexible Arc:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | **3 Layers:** ${CHANNEL_IDENTITY.epistemicLayers.join(' | ')} *(Weave evidence into pacing; keep caveats.)*`,
-    '- **Sources:** (1) peer-reviewed paper/raw data -> (2) NASA/ESA/JPL/STScI/ESO/SETI/university -> (3) official mission brief -> (4) science media (context only). Repetition/AI != proof.',
-    '- **Tiered Claim–Evidence Ledger:** Full **11 items** for core claims/numbers/title promises/disputes: (1) claim & beat; (2) source; (3) exact data/observation; (4) limits; (5) publish & event dates; (6) status (observed/measured/accepted/hypothesis/disputed/unknown); (7) credible alternatives; (8) uncertainty/error bars; (9) open unknowns; (10) visual category; (11) asset source, license, commercial rights & credit (+ music/SFX/font). Established background: source + date + status. Per-asset license ALWAYS mandatory.',
-    '- **Error Correction:** Re-verify; update description + pinned comment; log internally; trim in Studio or post linked new upload if core claim breaks (YouTube cannot replace a file at same URL).',
-    '',
-    '### 7. Visual Identity, Humor, AI Roles, Licensing & Policy',
-    `- **Visual Direction:** ${CHANNEL_IDENTITY.visualDirection}`,
-    `- **Visual Rules:** ${CHANNEL_IDENTITY.visualRules}`,
-    `- **Evidence Overlays (non-spoken, key scenes):** ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **2D Pipeline:** ${CHANNEL_IDENTITY.visualPipeline2D}`,
-    `- **Humor & 7 AI Roles:** ${CHANNEL_IDENTITY.humorRule} Human holds editorial authority over Topic Scout, Research, Red-Team, Script, Visual, Voice (QA: 3 short + 3m & 10–15m check + native English review), Production.`,
-    `- **Asset & License Log (per file):** ${CHANNEL_IDENTITY.licenseRule} Log ID, URL, holder, license/version, commercial rights, exact credit & placement, edits, dates, proof. **NASA:** US-gov PD except third-party/logos/people.`,
-    `- **YouTube 2025/2026 & SEO:** ${CHANNEL_IDENTITY.monetizationPolicy} SEO: Transcript/CC > Title (<60ch, kw first 3–5w) > Desc (kw first 100–150ch, 200–250w, optional 00:00 chapters) > 3–5 Tags > 3–5 Hashtags (<=60).`,
+    `- **Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective} *(No fake competing hypotheses.)*`,
+    `- **Scope:** **${levelMeta.enLabel}** — ${levelMeta.enDirective} *(Pilot #1 = Standard; equal scientific rigor across tiers.)*`,
+    `- **Arc & 3 Layers:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | Separate **${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}**. Source priority: peer-reviewed/raw data > NASA/ESA/JPL/STScI/ESO/SETI/university > mission brief > science media (context only).`,
+    `- **Visuals & Humor:** ${CHANNEL_IDENTITY.visualDirection} ${CHANNEL_IDENTITY.visualRules} Overlays (non-spoken, key scenes): ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **2D Pipeline:** ${CHANNEL_IDENTITY.visualPipeline2D} **Humor:** ${CHANNEL_IDENTITY.humorRule}`,
+    `- **Tiered Ledger, Licensing & Policy:** Full **11-item Claim–Evidence Ledger** for core claims/title promises/disputes (source, data, limits, dates, status, alternatives, error bars, unknowns, visual class, license/credit). Per-asset license ALWAYS mandatory. ${CHANNEL_IDENTITY.licenseRule} ${CHANNEL_IDENTITY.monetizationPolicy} Error protocol: re-verify, update description + pinned comment, trim or re-upload if core claim breaks.`,
     ...(includeTopicGate
       ? [
           '',
-          '### 8. 100-Point Topic Selection Gate (+ Vetoes)',
-          '- **Weights:** Evidence **25**, Curiosity **20**, Storytelling **20**, Fresh Angle/`Show How We Know` **10**, 2D Visuals **10**, Evergreen/Timeliness **10**, Capacity **5** (80–100 priority; 70–79 sharpen; <70 defer).',
-          '- **Scientific Veto:** weak evidence/clickbait = VETO (unoffsettable). **Capacity Gate:** step down tier, never rigor. **12-Video Pilot:** 5/4/3 across P1/P2/P3; review every 3 videos.',
+          '### 100-Point Topic Selection Gate (+ Vetoes)',
+          '- Evidence **25**, Curiosity **20**, Storytelling **20**, Fresh Angle/`Show How We Know` **10**, 2D Visuals **10**, Evergreen/Timeliness **10**, Capacity **5** (80–100 priority; 70–79 sharpen; <70 defer). Weak evidence/clickbait = VETO. Pilot: 5/4/3 across P1/P2/P3.',
         ]
       : []),
   ].join('\n');
@@ -1210,27 +1241,26 @@ export function buildOptimizedChannelIdentityMasterText(params: {
 export function buildOptimizedCosyVoiceMasterText(): string {
   return [
     `## MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER (${COSYVOICE_META.version} — FULL A–Q)`,
-    '**HOW TO USE:** Review ALL 17 codes (`A`–`Q`) and **autonomously pick the single best code per semantic section** inside `cosyvoice_production_script.txt`. Copy the chosen instruction **VERBATIM** into `Instruction:` (never code letters alone; never concatenate two instructions).',
+    '**HOW TO USE:** Pick ONE code (`A`–`Q`) per semantic section in `cosyvoice_production_script.txt` and copy its instruction **VERBATIM** into `Instruction:` (never code letters alone; never concatenate two).',
     `- **Runtime:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\``,
-    `- **Settings:** ${COSYVOICE_META.settingsNote} Hold \`Seed/Temp/Top-K/Top-P/Win/Tau-R/Chunk Tokens\` fixed when comparing; test 20–30s sample then 10–15m fatigue check.`,
+    `- **Settings & Pre-Publish Check:** ${COSYVOICE_META.settingsNote} Hold \`Seed/Temp/Top-K/Top-P/Win/Tau-R/Chunk Tokens\` fixed in A/B checks; audit 20–30s sample then 10–15m fatigue test.`,
     `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
-    '- **Narrator Signature:** informed, curious, trustworthy, warm — one guide to one viewer. Connected phrasing, calmer explanations vs. brighter reveals, varied endings, thought-boundary pauses, accurate science terms/numbers/units, earned dry wit only, NEVER alter words.',
-    '- **Cliché Replacements:** *"This changes everything"* -> *"The new measurements narrow the possibilities, but do not settle the question."* | *"Biggest mystery still ahead"* -> name the open question | *"Universe has a secret"* -> name the observation | *"Truth is more shocking"* -> state the finding and its limit.',
-    "- **Hard TTS Rules (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Pre-verified: `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300 words). Tokenizer tags requiring local GGUF/C++ test BEFORE production: `[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`. One-breath varied sentences, natural contractions (`it's`, `we're`, `that's`), zero fillers (`um`/`uh`), zero raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`), explain jargon on first use.",
+    '- **Narrator Signature:** One calm, curious off-camera science-documentary guide speaking naturally to one viewer.',
+    '- **Cliché Swaps:** *"This changes everything"* -> *"The new measurements narrow the possibilities, but do not settle the question."* | *"Biggest mystery ahead"* -> name the question | *"Universe has a secret"* -> name the observation.',
+    '- **Inline Tags (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Pre-verified: `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: `[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`.',
     '',
-    '### Section-to-Code Selection Map',
+    '### Section-to-Code Map',
     ...COSYVOICE_SECTION_MAP_EN.map((line) => `- ${line}`),
     '',
-    '### Complete Ready-to-Copy Instruction Library (A–Q)',
+    '### Verbatim Instruction Library (A–Q)',
     ...COSYVOICE_INSTRUCTIONS.map(
       (e) => `- **[COSYVOICE ${e.code} — ${e.useForEn}]:** ${e.enInstruction}`,
     ),
     '',
-    '### One-Line Audio Fix Snippets (Append ONE only for a real synthesis flaw)',
+    '### One-Line Audio Fixes (append ONE only for a real synthesis flaw)',
     ...COSYVOICE_FIX_SNIPPETS.map((f) => `- \`${f.id}\`: ${f.enSnippet}`),
     '',
-    '### Final Pre-Publish Narration & Policy Check',
-    '- Consistent `Mohsen` voice; ONE verbatim `Instruction:` per section; tone matches evidence; accurate names/numbers/units; varied endings & thought pauses; no overclaiming. Self-voice clone alone + stylized 2D graphics normally need no AI disclosure; realistic synthetic scenes, altered real footage, simulated real-person speech, or prominent AI-generated music DO require YouTube Studio disclosure — always verify current Studio policy and keep originality/value core.',
+    '- **Disclosure Note:** Self-voice clone alone + stylized 2D graphics normally need no AI disclosure; realistic synthetic scenes, altered real footage, simulated real-person speech, or prominent AI-generated music DO require YouTube Studio disclosure — verify current Studio policy.',
   ].join('\n');
 }
 
@@ -1246,7 +1276,7 @@ export function buildCompactChannelIdentityMasterText(params: {
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — COMPACT CORE)',
     '**HOW TO USE THIS REFERENCE:** Create **Investigative Space-Science Entertainment** (`Show How We Know`) — scientific at its core, cinematic in experience, playful when appropriate. Never copy internal labels into narration or write a dry textbook.',
     `- **Identity & Boundaries:** ${CHANNEL_IDENTITY.workingName} | **Niche:** ${CHANNEL_IDENTITY.niche} (global English curious youth & adults; family-appropriate, NOT childish, NO fixed host/mascot, NO clickbait/conspiracy/UFO-belief/routine news). **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | ${CHANNEL_IDENTITY.viewerExperience}.`,
-    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}**) | ${CHANNEL_IDENTITY.personality}`,
+    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}**) | ${CHANNEL_IDENTITY.personality} **70 / 20 / 10 Balance:** 70% vivid story & sensory stakes · 20% simple \`Show How We Know\` (max 1 heavy stat/sigma per ~60s) · 10% honesty, dry earned wit & binge ending.`,
     `- **Life/UAP Boundary & Non-Imitation:** ${CHANNEL_IDENTITY.uapBoundary} Never clone Kurzgesagt, Astrum, SEA, PBS Space Time, Melodysheep, Cool Worlds, or Anton Petrov — win via case-led curiosity + visible evidence + independent 2D clarity.`,
     `- **Channel-Wide Portfolio Context (Catalog Only):** 3 pillars (!= playlists) — Defies Expectations (~40%), Worlds Beyond Earth (~35%), Cosmic Mysteries & New Evidence (~25%) | ~75% evergreen / ~25% fresh across catalog (flexible).`,
     `- **This Single Video's Active Brief:** Pillar **${pillarMeta.enLabel}** (${pillarMeta.enDirective}) | Mode **${modeMeta.enLabel}** (${modeMeta.enDirective}) | Scope **${levelMeta.enLabel}**.`,

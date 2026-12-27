@@ -15,6 +15,7 @@ import {
 } from './research-engine-catalog';
 import {
   canonicalizeWebUrl,
+  classifyScientificWebSource,
   extractVideoIdFromPythonRow,
   validateAndDisambiguateQuery,
 } from './research-quality-helpers';
@@ -1201,46 +1202,25 @@ function normalizeWebSources(
     if (seen.has(canonical)) continue;
     seen.add(canonical);
 
-    let domain: string | undefined;
-    let pathname = '';
-    try {
-      const parsedUrl = new URL(src.url);
-      domain = parsedUrl.hostname.replace(/^www\./i, '').toLowerCase();
-      pathname = parsedUrl.pathname.toLowerCase();
-    } catch {
-      domain = undefined;
-    }
-
-    const preprintHost = Boolean(
-      domain &&
-      ([
-        'arxiv.org',
-        'biorxiv.org',
-        'medrxiv.org',
-        'chemrxiv.org',
-        'ssrn.com',
-        'researchsquare.com',
-        'eartharxiv.org',
-        'preprints.org',
-        'zenodo.org',
-      ].some((host) => domain === host || domain.endsWith(`.${host}`)) ||
-        ((domain === 'osf.io' || domain.endsWith('.osf.io')) &&
-          pathname.startsWith('/preprints/'))),
-    );
-    const isPreprint = Boolean(src.isPreprint) || src.sourceType === 'preprint' || preprintHost;
-    let peerReviewed = Boolean(src.peerReviewed);
-    if (isPreprint && peerReviewed) {
-      peerReviewed = false;
-      warnings.push(`منبع پری‌پرینت (${src.title}) به‌صورت peerReviewed: false اصلاح شد.`);
+    const cls = classifyScientificWebSource({
+      url: src.url,
+      sourceType: src.sourceType,
+      doi: src.doi,
+      isPreprint: src.isPreprint,
+      peerReviewed: src.peerReviewed,
+      title: src.title,
+    });
+    if (cls.adjustedReasonFa) {
+      warnings.push(cls.adjustedReasonFa);
     }
 
     out.push({
       title: src.title.trim(),
       url: src.url.trim(),
       canonicalUrl: canonical,
-      domain,
+      domain: cls.host || undefined,
       publisher: src.publisher?.trim() || undefined,
-      sourceType: src.sourceType ?? (isPreprint ? 'preprint' : undefined),
+      sourceType: cls.normalizedSourceType ?? src.sourceType,
       publishedAt: src.publishedAt?.trim() || undefined,
       eventDate: src.eventDate?.trim() || undefined,
       retrievedAt: src.retrievedAt?.trim() || undefined,
@@ -1250,9 +1230,9 @@ function normalizeWebSources(
       snippet: src.snippet?.trim() || undefined,
       supportsClaim: src.supportsClaim?.trim() || undefined,
       caveats: src.caveats?.trim() || undefined,
-      epistemicStatus: src.epistemicStatus ?? (isPreprint ? 'hypothesis' : 'news'),
-      isPreprint,
-      peerReviewed,
+      epistemicStatus: src.epistemicStatus ?? (cls.isPreprint ? 'hypothesis' : 'news'),
+      isPreprint: cls.isPreprint,
+      peerReviewed: cls.peerReviewed,
       verificationStatus: 'ai_reported_unverified',
     });
   }

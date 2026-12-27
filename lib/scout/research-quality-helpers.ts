@@ -405,7 +405,293 @@ export function countUniqueWebDomains(sources: readonly ExternalWebSource[]): nu
 }
 
 const AUTHORITATIVE_SCIENCE_DOMAIN_RE =
-  /(?:^|\.)(?:nasa\.gov|esa\.int|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|almaobservatory\.org|nature\.com|science\.org|iopscience\.iop\.org|academic\.oup\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org)$/i;
+  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|almaobservatory\.org|nature\.com|science\.org|iopscience\.iop\.org|academic\.oup\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org)$/i;
+
+const PREPRINT_HOSTS = [
+  'arxiv.org',
+  'biorxiv.org',
+  'medrxiv.org',
+  'chemrxiv.org',
+  'ssrn.com',
+  'researchsquare.com',
+  'eartharxiv.org',
+  'preprints.org',
+  'zenodo.org',
+] as const;
+
+const INSTITUTIONAL_PRESS_HOST_RE =
+  /(?:^|\.)(?:esahubble\.org|esawebb\.org|nasa\.gov|esa\.int|eso\.org|stsci\.edu|webbtelescope\.org|hubblesite\.org|noirlab\.edu|chandra\.harvard\.edu|almaobservatory\.org|jpl\.nasa\.gov|cern\.ch|ligo\.caltech\.edu)$/i;
+
+const PRESS_RELEASE_PATH_RE = /\/(?:news|press-releases?|press|releases?|news-releases?)(?:\/|$)/i;
+const STANDARD_DOI_RE = /^10\.\d{4,9}\/[-._;()/:A-Z0-9]+$/i;
+const ARXIV_SELF_DOI_RE = /^10\.48550\/arXiv\./i;
+
+export function hasValidPeerReviewedJournalDoi(rawDoi: string | undefined | null): boolean {
+  if (!rawDoi) return false;
+  const cleaned = rawDoi
+    .trim()
+    .replace(/^https?:\/\/(?:dx\.)?doi\.org\//i, '')
+    .replace(/^doi:\s*/i, '')
+    .trim();
+  if (!cleaned) return false;
+  if (ARXIV_SELF_DOI_RE.test(cleaned)) return false;
+  return STANDARD_DOI_RE.test(cleaned);
+}
+
+export function isPreprintHostPath(host: string, pathname = ''): boolean {
+  const h = host.replace(/^www\./i, '').toLowerCase();
+  const p = pathname.toLowerCase();
+  if (!h) return false;
+  if (PREPRINT_HOSTS.some((ph) => h === ph || h.endsWith(`.${ph}`))) return true;
+  if ((h === 'osf.io' || h.endsWith('.osf.io')) && p.startsWith('/preprints/')) return true;
+  return false;
+}
+
+export function isInstitutionalNewsPressPath(host: string, pathname = ''): boolean {
+  const h = host.replace(/^www\./i, '').toLowerCase();
+  const p = pathname.toLowerCase();
+  if (!h || !p) return false;
+  return INSTITUTIONAL_PRESS_HOST_RE.test(h) && PRESS_RELEASE_PATH_RE.test(p);
+}
+
+export interface ScientificSourceClassification {
+  host: string;
+  pathname: string;
+  isPreprintHost: boolean;
+  hasJournalDoi: boolean;
+  isPreprint: boolean;
+  peerReviewed: boolean;
+  isInstitutionalPressRelease: boolean;
+  isInstitutional: boolean;
+  normalizedSourceType?: ExternalWebSource['sourceType'];
+  adjustedReasonFa?: string;
+  adjustedReasonEn?: string;
+}
+
+/**
+ * Single Source of Truth for preprint vs. peer-reviewed vs. institutional press release classification.
+ * - arXiv (or other preprint host) WITH a valid peer-reviewed journal DOI (NOT 10.48550/arXiv.*)
+ *   AND explicit `isPreprint: false` is NOT treated as an unpublished preprint; `peerReviewed` may stay true.
+ * - arXiv without a journal DOI (or with arXiv self-DOI / `isPreprint !== false`) is forced `peerReviewed: false`.
+ * - Institutional `/news/`, `/press-release/`, `/releases/` pages without a journal DOI are forced `peerReviewed: false`.
+ */
+export function classifyScientificWebSource(src: {
+  url: string;
+  domain?: string;
+  sourceType?: ExternalWebSource['sourceType'];
+  doi?: string;
+  isPreprint?: boolean;
+  peerReviewed?: boolean;
+  title?: string;
+}): ScientificSourceClassification {
+  let host = (src.domain ?? '').replace(/^www\./i, '').toLowerCase();
+  let pathname = '';
+  try {
+    const parsed = new URL(src.url);
+    if (!host) host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+    pathname = parsed.pathname.toLowerCase();
+  } catch {
+    pathname = '';
+  }
+
+  const isPreprintHost = isPreprintHostPath(host, pathname);
+  const hasJournalDoi = hasValidPeerReviewedJournalDoi(src.doi);
+  const isInstitutionalPressRelease = isInstitutionalNewsPressPath(host, pathname);
+  const isInstitutional =
+    src.sourceType === 'institutional' ||
+    src.sourceType === 'primary' ||
+    (host ? INSTITUTIONAL_PRESS_HOST_RE.test(host) : false);
+
+  const explicitlyPublishedFromPreprint =
+    isPreprintHost && src.isPreprint === false && hasJournalDoi;
+
+  const isPreprint = explicitlyPublishedFromPreprint
+    ? false
+    : Boolean(src.isPreprint) || src.sourceType === 'preprint' || isPreprintHost;
+
+  let peerReviewed = Boolean(src.peerReviewed);
+  let adjustedReasonFa: string | undefined;
+  let adjustedReasonEn: string | undefined;
+  let normalizedSourceType = src.sourceType;
+  const label = src.title?.trim() || src.url;
+
+  if (isPreprint && peerReviewed) {
+    peerReviewed = false;
+    adjustedReasonFa = `منبع پری‌پرینت (${label}) به‌صورت peerReviewed: false اصلاح شد.`;
+    adjustedReasonEn = `Preprint source (${label}) was normalized to peerReviewed: false.`;
+  } else if (isInstitutionalPressRelease && !hasJournalDoi) {
+    if (peerReviewed) {
+      peerReviewed = false;
+      adjustedReasonFa = `بیانیه مطبوعاتی نهادی (${label}) فاقد DOI ژورنال داوری‌شده است و به‌صورت peerReviewed: false اصلاح شد.`;
+      adjustedReasonEn = `Institutional press release (${label}) lacks a peer-reviewed journal DOI and was normalized to peerReviewed: false.`;
+    }
+    if (!normalizedSourceType || normalizedSourceType === 'peer_reviewed') {
+      normalizedSourceType = 'institutional';
+    }
+  }
+
+  if (!normalizedSourceType && isPreprint) {
+    normalizedSourceType = 'preprint';
+  } else if (!normalizedSourceType && explicitlyPublishedFromPreprint && peerReviewed) {
+    normalizedSourceType = 'peer_reviewed';
+  }
+
+  return {
+    host,
+    pathname,
+    isPreprintHost,
+    hasJournalDoi,
+    isPreprint,
+    peerReviewed,
+    isInstitutionalPressRelease,
+    isInstitutional,
+    normalizedSourceType,
+    adjustedReasonFa,
+    adjustedReasonEn,
+  };
+}
+
+const PERSIAN_TEXT_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const PERSIAN_STRIP_GLOBAL_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g;
+
+/**
+ * Converts Persian/mixed diagnostic warnings and limitations into faithful,
+ * pure-English lines for injection into English-only LLM prompts.
+ * Never alters original Persian strings stored for the creator UI.
+ */
+function stripResidue(text: string): string {
+  return text
+    .replace(PERSIAN_STRIP_GLOBAL_RE, ' ')
+    .replace(/[«»]/g, '"')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s:;\-,—–]+|[\s:;\-,—–]+$/g, '')
+    .trim();
+}
+
+export function toEnglishPromptDiagnostic(raw: string | undefined | null): string {
+  const input = (raw ?? '').trim();
+  if (!input) return '';
+  if (!PERSIAN_TEXT_RE.test(input)) return input;
+
+  // Exact/high-precision pattern mappings preserving embedded English tokens & numbers
+  const channelIgnored = input.match(/^هدف کانال نامعتبر نادیده گرفته شد:\s*(.+)$/);
+  if (channelIgnored) return `Invalid channel target ignored: ${channelIgnored[1].trim()}`;
+
+  const unsafeUrl = input.match(/^لینک ناامن یا نامعتبر رد شد:\s*(.+)$/);
+  if (unsafeUrl) return `Unsafe or invalid URL rejected: ${unsafeUrl[1].trim()}`;
+
+  const unsafeDisc = input.match(/^لینک ناامن در شواهد Discovery نادیده گرفته شد:\s*(.+)$/);
+  if (unsafeDisc) return `Unsafe URL in Discovery evidence ignored: ${unsafeDisc[1].trim()}`;
+
+  const unsafeSignal = input.match(/^لینک ناامن در webDiscoverySignals نادیده گرفته شد:\s*(.+)$/);
+  if (unsafeSignal) return `Unsafe URL in webDiscoverySignals ignored: ${unsafeSignal[1].trim()}`;
+
+  const preprintFixed = input.match(
+    /^منبع پری‌پرینت \((.+)\) به‌صورت peerReviewed: false اصلاح شد\.?$/,
+  );
+  if (preprintFixed) {
+    return `Preprint source (${stripResidue(preprintFixed[1]) || 'source'}) normalized to peerReviewed: false.`;
+  }
+
+  const pressFixed = input.match(
+    /^بیانیه مطبوعاتی نهادی \((.+)\) فاقد DOI ژورنال داوری‌شده است و به‌صورت peerReviewed: false اصلاح شد\.?$/,
+  );
+  if (pressFixed) {
+    return `Institutional press release (${stripResidue(pressFixed[1]) || 'source'}) lacks a peer-reviewed journal DOI and was normalized to peerReviewed: false.`;
+  }
+
+  if (input.includes('دسترسی زنده به جستجوی یوتیوب نداشته است')) {
+    return 'External AI did not have live YouTube search access; local engine results serve as primary benchmark.';
+  }
+  if (input.includes('دسترسی زنده به وب نداشته است')) {
+    return 'External AI did not have live web search access; verify and add primary scientific sources in Stage B.';
+  }
+  if (input.includes('موضوع پروژه انگلیسی معتبر نداشت')) {
+    return 'Project topic lacked a valid English query; disabled Python Scout fallback topic left blank.';
+  }
+  if (input.includes('فیلد refinementNeeded به‌طور خودکار با qualityPassed=true')) {
+    return 'Field refinementNeeded was auto-aligned to false to match qualityPassed=true.';
+  }
+
+  const missingRej = input.match(/^شناسه ناموجود در rejectedRecords \(([^)]+)\) رد شد:\s*(.+)$/);
+  if (missingRej) {
+    return `Unknown ID in rejectedRecords (${missingRej[1]}) rejected: ${missingRej[2].trim()}`;
+  }
+
+  const missingRejFollow = input.match(
+    /^شناسه ناموجود در rejectedRecords تکمیلی \(([^)]+)\) رد شد:\s*(.+)$/,
+  );
+  if (missingRejFollow) {
+    return `Unknown ID in follow-up rejectedRecords (${missingRejFollow[1]}) rejected: ${missingRejFollow[2].trim()}`;
+  }
+
+  const dupSel = input.match(/^رکورد تکراری در selectedRecords نادیده گرفته شد:\s*(.+)$/);
+  if (dupSel) return `Duplicate record in selectedRecords ignored: ${dupSel[1].trim()}`;
+
+  const conflictSel = input.match(
+    /^تعارض انتخاب\/رد هم‌زمان برای (\S+) شناسایی و از selectedRecords رد شد\.?$/,
+  );
+  if (conflictSel) {
+    return `Simultaneous select/reject conflict detected for ${conflictSel[1]} and dropped from selectedRecords.`;
+  }
+
+  const fakeEngine = input.match(
+    /^شناسه جعلی\/ناموجود در (YouTube Search|Opportunity Radar|Python Scout)(?: \(([^)]+)\))? رد شد:\s*(.+)$/,
+  );
+  if (fakeEngine) {
+    return `Unmatched/invalid ID in ${fakeEngine[1]}${fakeEngine[2] ? ` (${fakeEngine[2]})` : ''} rejected: ${fakeEngine[3].trim()}`;
+  }
+
+  const fakeChannel = input.match(/^شناسه کانال جعلی\/ناموجود رد شد:\s*(.+)$/);
+  if (fakeChannel) return `Unmatched/invalid channel ID rejected: ${fakeChannel[1].trim()}`;
+
+  const coverageWarn = input.match(
+    /^هشدار Stage B برای (\S+): relevantCount \((\d+)\) از تعداد selectedRecords معتبر \((\d+)\) بیشتر است\.?$/,
+  );
+  if (coverageWarn) {
+    return `Stage B warning for ${coverageWarn[1]}: relevantCount (${coverageWarn[2]}) exceeds valid selectedRecords (${coverageWarn[3]}).`;
+  }
+
+  const unresolvedFollow = input.match(/^(\d+)\s+ارجاع ادعا \(evidenceRef\) در Follow-up/);
+  if (unresolvedFollow) {
+    return `${unresolvedFollow[1]} follow-up claim evidenceRef(s) did not match verified sources or snapshot IDs and were flagged.`;
+  }
+
+  const unresolvedClaim = input.match(/^(\d+)\s+ارجاع ادعا \(evidenceRef\)/);
+  if (unresolvedClaim) {
+    return `${unresolvedClaim[1]} claim evidenceRef(s) did not match verified sources or snapshot IDs and were flagged.`;
+  }
+
+  const droppedGap = input.match(/^(\d+)\s+ردیف خالیِ قالبِ gapProgress نادیده گرفته شد\.?$/);
+  if (droppedGap) {
+    return `${droppedGap[1]} blank gapProgress template row(s) ignored.`;
+  }
+
+  if (input.includes('فقط روی نسخه اندروید')) {
+    return 'Python Scout is only available on the native Android build and was skipped on this platform.';
+  }
+  if (input.includes('کلید API')) {
+    return 'YouTube Data API key missing or unavailable in local session.';
+  }
+  if (input.includes('ردیفی برنگرداند') || input.includes('نتیجه‌ای یافت نشد')) {
+    const clean = stripResidue(input);
+    return clean ? `No records returned (${clean}).` : 'No records returned in local engine run.';
+  }
+
+  const coverageMismatch = input.match(
+    /^تعارض engineCoverage برای (\S+): relevantCount \((\d+)\).*selectedRecords \((\d+)\)/,
+  );
+  if (coverageMismatch) {
+    return `engineCoverage mismatch for ${coverageMismatch[1]}: relevantCount (${coverageMismatch[2]}) does not match selectedRecords (${coverageMismatch[3]}).`;
+  }
+
+  // Generic safe fallback preserving any ASCII/numeric diagnostic context
+  const residue = stripResidue(input);
+  if (residue && /[A-Za-z0-9]/.test(residue)) {
+    return `Local session diagnostic: ${residue}`;
+  }
+  return 'Local session diagnostic note recorded.';
+}
 
 export interface WebSourceQualityAssessment {
   uniqueDomains: number;
@@ -424,31 +710,22 @@ export function assessExternalWebSourceQuality(
   let newsOrOtherCount = 0;
 
   for (const s of sources) {
-    let host = s.domain?.toLowerCase() ?? '';
-    if (!host) {
-      try {
-        host = new URL(s.url).hostname.replace(/^www\./i, '').toLowerCase();
-      } catch {
-        host = '';
-      }
-    }
-    if (host) domains.add(host);
+    const cls = classifyScientificWebSource(s);
+    if (cls.host) domains.add(cls.host);
 
-    const isPreprint =
-      Boolean(s.isPreprint) || s.sourceType === 'preprint' || /(?:^|\.)arxiv\.org$/i.test(host);
     const isPeerOrPrimaryDomain =
-      Boolean(s.peerReviewed) ||
-      s.sourceType === 'primary' ||
-      s.sourceType === 'institutional' ||
-      s.sourceType === 'peer_reviewed' ||
-      Boolean(s.doi) ||
-      (host ? AUTHORITATIVE_SCIENCE_DOMAIN_RE.test(host) : false);
+      cls.peerReviewed ||
+      cls.normalizedSourceType === 'primary' ||
+      cls.normalizedSourceType === 'institutional' ||
+      cls.normalizedSourceType === 'peer_reviewed' ||
+      cls.hasJournalDoi ||
+      (cls.host ? AUTHORITATIVE_SCIENCE_DOMAIN_RE.test(cls.host) : false);
 
     if (
-      isPreprint &&
-      !s.peerReviewed &&
-      !s.doi &&
-      !/(?:nasa\.gov|esa\.int|nature\.com|science\.org)/i.test(host)
+      cls.isPreprint &&
+      !cls.peerReviewed &&
+      !cls.hasJournalDoi &&
+      !/(?:nasa\.gov|esa\.int|nature\.com|science\.org)/i.test(cls.host)
     ) {
       preprintOnlyCount += 1;
     } else if (isPeerOrPrimaryDomain) {

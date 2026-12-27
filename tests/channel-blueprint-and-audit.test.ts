@@ -43,15 +43,18 @@ void test('Channel Blueprint V2.1 — auto-detects pillars, narrative modes, and
     'mechanism_scale',
   );
 
-  // Scoped selection should never dump all 17 CosyVoice prompts
+  // Full-arc selection covers Hook (B/C), Core, Discovery (F), and Ending (P/Q) without dumping all 17
   const sciCodes = selectContextCosyVoiceCodes({
     tone: 'scientific',
     pillar: 'defies_expectations',
     narrativeMode: 'mechanism_scale',
     mode: 'long',
   });
-  assert.ok(sciCodes.length >= 3 && sciCodes.length <= 5);
+  assert.ok(sciCodes.length >= 3 && sciCodes.length <= 8);
   assert.ok(sciCodes.includes('A') && sciCodes.includes('D') && sciCodes.includes('O'));
+  assert.ok(sciCodes.includes('B') || sciCodes.includes('C'));
+  assert.ok(sciCodes.includes('F'));
+  assert.ok(sciCodes.includes('P') || sciCodes.includes('Q'));
 
   const exoShortCodes = selectContextCosyVoiceCodes({
     tone: 'mindblowing',

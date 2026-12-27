@@ -535,7 +535,7 @@ export function ProjectPromptStudio({
   // Fallback values used strictly for prompt/preview rendering (never pre-selected in Settings UI)
   const workflow: PromptWorkflow = workflowChoice ?? 'single';
   const mode: ProjectPromptMode = modeChoice ?? 'long';
-  const tone: ProjectPromptTone = toneChoice ?? 'scientific';
+  const tone: ProjectPromptTone = toneChoice ?? 'casual';
   const audienceDepth: PromptAudienceDepth = audienceDepthChoice ?? 'broad';
   const longLength: LongPromptLength = longLengthChoice ?? '12-15m';
   const shortLength: ShortPromptLength = shortLengthChoice ?? '45-60s';
