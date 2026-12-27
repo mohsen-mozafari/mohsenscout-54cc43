@@ -313,10 +313,34 @@ void test('Fixes #3, #4, #7, #15, #16: curation contradictions, rejectedCount wa
       refinementNeeded: false,
       completenessNoteFa: 'ممیزی تست',
       engineCoverage: [
-        { engineId: 'youtubeSearch', receivedCount: 2, relevantCount: 1, rejectedCount: 1, note: 'ok' },
-        { engineId: 'opportunityRadar', receivedCount: 2, relevantCount: 0, rejectedCount: 2, note: 'ok' },
-        { engineId: 'pythonScout', receivedCount: 0, relevantCount: 0, rejectedCount: 0, note: 'skipped' },
-        { engineId: 'channelAnalyzer', receivedCount: 0, relevantCount: 0, rejectedCount: 0, note: 'skipped' },
+        {
+          engineId: 'youtubeSearch',
+          receivedCount: 2,
+          relevantCount: 1,
+          rejectedCount: 1,
+          note: 'ok',
+        },
+        {
+          engineId: 'opportunityRadar',
+          receivedCount: 2,
+          relevantCount: 0,
+          rejectedCount: 2,
+          note: 'ok',
+        },
+        {
+          engineId: 'pythonScout',
+          receivedCount: 0,
+          relevantCount: 0,
+          rejectedCount: 0,
+          note: 'skipped',
+        },
+        {
+          engineId: 'channelAnalyzer',
+          receivedCount: 0,
+          relevantCount: 0,
+          rejectedCount: 0,
+          note: 'skipped',
+        },
       ],
       selectedRecords: [
         { engineId: 'youtubeSearch', recordId: 'vidA1234567', reason: 'strong match' },
@@ -324,8 +348,16 @@ void test('Fixes #3, #4, #7, #15, #16: curation contradictions, rejectedCount wa
       rejectedRecords: [
         { engineId: 'opportunityRadar', recordId: 'vidA1234567', reason: 'duplicate test' },
         { engineId: 'externalWebDiscovery', recordId: 'javascript:alert(1)', reason: 'bad url' },
-        { engineId: 'externalWebDiscovery', recordId: 'http://www.bad.example/x?utm_source=1', reason: 'spam' },
-        { engineId: 'externalWebDiscovery', recordId: 'https://bad.example/x/', reason: 'spam dup' },
+        {
+          engineId: 'externalWebDiscovery',
+          recordId: 'http://www.bad.example/x?utm_source=1',
+          reason: 'spam',
+        },
+        {
+          engineId: 'externalWebDiscovery',
+          recordId: 'https://bad.example/x/',
+          reason: 'spam dup',
+        },
       ],
       externalSources: [
         {
@@ -643,7 +675,9 @@ void test('Fixes #5, #6, #9, #10, #11, #12, #13, #14: linkage across follow-ups,
 
   const earthFaProfile = buildTopicSemanticProfile('چرا زمین می‌چرخد؟');
   assert.ok(earthFaProfile.coreTerms.includes('earth'));
-  assert.ok(earthFaProfile.coreTerms.includes('spin') || earthFaProfile.coreTerms.includes('rotation'));
+  assert.ok(
+    earthFaProfile.coreTerms.includes('spin') || earthFaProfile.coreTerms.includes('rotation'),
+  );
 
   const faQuery = validateAndDisambiguateQuery({
     query: 'اقیانوس پنهان اروپا',

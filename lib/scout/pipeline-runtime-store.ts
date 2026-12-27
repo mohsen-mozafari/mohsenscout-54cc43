@@ -71,6 +71,9 @@ export interface PipelineProjectRuntime {
   externalScriptAudit: ExternalScriptAuditState | null;
   scriptAuditImportOpen: boolean;
   scriptAuditImportDraft: string;
+  phase1ImportOpen: boolean;
+  phase1RawInput: string;
+  phase1ImportNotice: string;
 }
 
 export const EMPTY_PIPELINE_RUNTIME: PipelineProjectRuntime = {
@@ -105,6 +108,9 @@ export const EMPTY_PIPELINE_RUNTIME: PipelineProjectRuntime = {
   externalScriptAudit: null,
   scriptAuditImportOpen: false,
   scriptAuditImportDraft: '',
+  phase1ImportOpen: false,
+  phase1RawInput: '',
+  phase1ImportNotice: '',
 };
 
 function cloneDefaultRuntime(): PipelineProjectRuntime {
@@ -116,6 +122,9 @@ function cloneDefaultRuntime(): PipelineProjectRuntime {
     lastImportDiff: null,
     scriptAuditPackageMeta: null,
     externalScriptAudit: null,
+    phase1ImportOpen: false,
+    phase1RawInput: '',
+    phase1ImportNotice: '',
   };
 }
 

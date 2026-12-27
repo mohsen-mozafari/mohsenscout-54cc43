@@ -978,9 +978,9 @@ export function buildFollowupRequestPackage(params: {
       ]
     : ['- **Local Snapshot**: not executed yet.'];
 
-  const queriesTried = params.session.searchQueries;
+  const queriesTried = params.session.searchQueries ?? [];
   const acceptedSummary = [
-    ...params.session.audit.acceptedVideos.map((v) => {
+    ...(params.session.audit?.acceptedVideos ?? []).map((v) => {
       const metrics = [
         v.views ? `views=${v.views}` : '',
         v.subscribers ? `subs=${v.subscribers}` : '',
@@ -991,7 +991,7 @@ export function buildFollowupRequestPackage(params: {
         .join(', ');
       return `${v.tab}:${v.videoId} "${v.title}"${metrics ? ` [${metrics}]` : ''}`;
     }),
-    ...params.session.audit.acceptedChannels.map((c) => {
+    ...(params.session.audit?.acceptedChannels ?? []).map((c) => {
       const metrics = [
         c.subscribers !== null && c.subscribers !== undefined ? `subs=${c.subscribers}` : '',
         c.medianViews !== null && c.medianViews !== undefined ? `medViews=${c.medianViews}` : '',
@@ -1004,10 +1004,10 @@ export function buildFollowupRequestPackage(params: {
       return `ch:${c.channelId} "${c.title}"${metrics ? ` [${metrics}]` : ''}`;
     }),
   ];
-  const rejectedSummary = params.session.audit.rejectedItems.map(
+  const rejectedSummary = (params.session.audit?.rejectedItems ?? []).map(
     (r) => `${r.tab}:${r.idOrHandle} — ${r.reason}`,
   );
-  const priorExternalSummary = params.session.externalSources.map((s) => ({
+  const priorExternalSummary = (params.session.externalSources ?? []).map((s) => ({
     title: s.title,
     url: s.url,
     publisher: s.publisher ?? 'unknown',
@@ -1017,14 +1017,14 @@ export function buildFollowupRequestPackage(params: {
     caveats: s.caveats ?? '',
   }));
 
-  const ytIdsAll = snap?.youtubeSearch.records.map((r) => r.videoId) ?? [];
-  const radarIdsAll = snap?.opportunityRadar.records.map((r) => r.videoId) ?? [];
-  const pyRowKeysAll = (snap?.pythonScout.records ?? []).map((row, idx) => {
+  const ytIdsAll = snap?.youtubeSearch?.records?.map((r) => r.videoId) ?? [];
+  const radarIdsAll = snap?.opportunityRadar?.records?.map((r) => r.videoId) ?? [];
+  const pyRowKeysAll = (snap?.pythonScout?.records ?? []).map((row, idx) => {
     const vid = row['Video ID'] ?? row.video_id ?? row.videoId ?? row.id;
     return typeof vid === 'string' && vid.trim() ? vid.trim() : `py_row_${idx + 1}`;
   });
-  const chIdsAll = snap?.channelAnalyzer.channels.map((c) => c.channelId) ?? [];
-  const extUrlsAll = params.session.externalSources.map((s) => s.url);
+  const chIdsAll = snap?.channelAnalyzer?.channels?.map((c) => c.channelId) ?? [];
+  const extUrlsAll = (params.session.externalSources ?? []).map((s) => s.url);
 
   const existingIds = {
     existingIdTotals: {
@@ -1128,13 +1128,13 @@ export function buildFollowupRequestPackage(params: {
     rejectedSummary.length > 0
       ? `- **Already Rejected (${rejectedSummary.length})**: ${rejectedSummary.join(' ; ')}`
       : '',
-    params.session.audit.candidateAngles && params.session.audit.candidateAngles.length > 0
+    params.session.audit?.candidateAngles && params.session.audit.candidateAngles.length > 0
       ? `- **Existing Candidate Angles**: ${params.session.audit.candidateAngles.map((a) => a.title).join(' ; ')}`
       : '',
-    (params.session.audit.factClaims ?? []).some(
+    (params.session.audit?.factClaims ?? []).some(
       (fc) => (fc.unresolvedEvidenceRefs?.length ?? 0) > 0,
     )
-      ? `- **Unresolved Claim References**: ${(params.session.audit.factClaims ?? [])
+      ? `- **Unresolved Claim References**: ${(params.session.audit?.factClaims ?? [])
           .filter((fc) => (fc.unresolvedEvidenceRefs?.length ?? 0) > 0)
           .map((fc) => `"${fc.claim}" (missing: ${(fc.unresolvedEvidenceRefs ?? []).join(', ')})`)
           .join(' | ')}`

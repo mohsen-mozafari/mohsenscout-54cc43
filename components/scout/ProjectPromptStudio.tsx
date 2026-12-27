@@ -228,11 +228,6 @@ export function ProjectPromptStudio({
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
 
   const [studioStep, setStudioStep] = useState<StudioStepTab>('research');
-  const [visitedSteps, setVisitedSteps] = useState<Record<StudioStepTab, boolean>>({
-    research: true,
-    settings: false,
-    workspace: false,
-  });
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [translatingManual, setTranslatingManual] = useState(false);
   const [manualTranslateNote, setManualTranslateNote] = useState('');
@@ -261,10 +256,7 @@ export function ProjectPromptStudio({
     projectId: string;
     message: string;
   } | null>(null);
-  const [phase1ImportOpen, setPhase1ImportOpen] = useState(false);
-  const [phase1RawInput, setPhase1RawInput] = useState('');
   const [phase1ParsedOptions, setPhase1ParsedOptions] = useState<ParsedPhase1PackagingOption[]>([]);
-  const [phase1ImportNotice, setPhase1ImportNotice] = useState('');
   const [phase1SafCandidates, setPhase1SafCandidates] = useState<PickTextFileCandidate[] | null>(
     null,
   );
@@ -376,6 +368,9 @@ export function ProjectPromptStudio({
   const showCosyPairInput = projectRuntime.showCosyPairInput;
   const scriptAuditImportOpen = projectRuntime.scriptAuditImportOpen;
   const scriptAuditImportDraft = projectRuntime.scriptAuditImportDraft;
+  const phase1ImportOpen = projectRuntime.phase1ImportOpen;
+  const phase1RawInput = projectRuntime.phase1RawInput;
+  const phase1ImportNotice = projectRuntime.phase1ImportNotice;
   const currentAuditPkgMeta = projectRuntime.scriptAuditPackageMeta;
   const currentExternalAuditState = projectRuntime.externalScriptAudit;
 
@@ -412,6 +407,17 @@ export function ProjectPromptStudio({
     }));
   const setScriptAuditImportDraft = (val: string) =>
     patchStudioRuntime(project.id, { scriptAuditImportDraft: val });
+  const setPhase1ImportOpen = (
+    val: boolean | ((prev: boolean) => boolean),
+    targetProjectId = project.id,
+  ) =>
+    patchStudioRuntime(targetProjectId, (prev) => ({
+      phase1ImportOpen: typeof val === 'function' ? val(prev.phase1ImportOpen) : val,
+    }));
+  const setPhase1RawInput = (val: string, targetProjectId = project.id) =>
+    patchStudioRuntime(targetProjectId, { phase1RawInput: val });
+  const setPhase1ImportNotice = (val: string, targetProjectId = project.id) =>
+    patchStudioRuntime(targetProjectId, { phase1ImportNotice: val });
 
   const mountedRef = useRef(true);
   const latestProjectIdRef = useRef(project.id);
@@ -1459,7 +1465,8 @@ export function ProjectPromptStudio({
   ) => {
     const targetProjectId = targetProjectIdOverride ?? project.id;
     const rt = usePipelineRuntime.getState().byProject[targetProjectId];
-    const rawText = (rawOverride ?? rt?.scriptAuditImportDraft ?? scriptAuditImportDraft).trim();
+    const fallbackDraft = targetProjectId === project.id ? scriptAuditImportDraft : '';
+    const rawText = (rawOverride ?? rt?.scriptAuditImportDraft ?? fallbackDraft).trim();
     if (!rawText) {
       setProjectExternalAuditState(targetProjectId, (prev) => ({
         result: prev?.result ?? null,
@@ -1716,9 +1723,6 @@ export function ProjectPromptStudio({
 
   const switchStudioStep = useCallback((next: StudioStepTab) => {
     setStudioStep(next);
-    startTransition(() => {
-      setVisitedSteps((prev) => (prev[next] ? prev : { ...prev, [next]: true }));
-    });
   }, []);
 
   // Single contextual primary action for the current workspace view — zero duplicate buttons
@@ -2190,8 +2194,18 @@ export function ProjectPromptStudio({
                           selectedOpeningCode: first.openingCode || selectedOpeningCode,
                         });
                         resetFeedback();
+                        const filledFields = [
+                          first.title,
+                          first.thumbnailText,
+                          first.thumbnailVisual,
+                          first.openingHook,
+                          first.openingCode,
+                        ].filter((v) => Boolean(v && v.trim())).length;
+                        const missingOpeningWarn = first.openingCode
+                          ? ''
+                          : ' · توجه: کد شروع CosyVoice (A–Q) در پاسخ نبود و دستی انتخاب شود.';
                         setPhase1ImportNotice(
-                          `${parsed.length} گزینه استخراج شد و «${first.label}» روی ۵ فیلد اعمال گردید.`,
+                          `${parsed.length} گزینه استخراج شد و «${first.label}» روی ${filledFields} از ۵ فیلد اعمال گردید.${missingOpeningWarn}`,
                         );
                       }}
                     />
@@ -2319,7 +2333,19 @@ export function ProjectPromptStudio({
                               selectedOpeningCode: opt.openingCode || selectedOpeningCode,
                             });
                             resetFeedback();
-                            setPhase1ImportNotice(`«${opt.label}» روی ۵ فیلد قفل شد.`);
+                            const filledFields = [
+                              opt.title,
+                              opt.thumbnailText,
+                              opt.thumbnailVisual,
+                              opt.openingHook,
+                              opt.openingCode,
+                            ].filter((v) => Boolean(v && v.trim())).length;
+                            const missingOpeningWarn = opt.openingCode
+                              ? ''
+                              : ' · کد شروع CosyVoice (A–Q) یافت نشد.';
+                            setPhase1ImportNotice(
+                              `«${opt.label}» روی ${filledFields} از ۵ فیلد قفل شد.${missingOpeningWarn}`,
+                            );
                           }}
                           style={[
                             styles.toneChip,
@@ -4635,10 +4661,10 @@ export function ProjectPromptStudio({
       <View style={styles.mobileHeaderWrap}>{renderTopChrome()}</View>
 
       <View style={styles.mobileBodyWrap}>
-        {visitedSteps.research && (
+        {studioStep === 'research' && (
           <ScrollView
             ref={researchScrollRef}
-            style={[styles.mobileScroll, studioStep !== 'research' && styles.hiddenPane]}
+            style={styles.mobileScroll}
             contentContainerStyle={[styles.mobileScrollContent, { paddingBottom: mobileBottomPad }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -4647,10 +4673,10 @@ export function ProjectPromptStudio({
           </ScrollView>
         )}
 
-        {visitedSteps.settings && (
+        {studioStep === 'settings' && (
           <ScrollView
             ref={settingsScrollRef}
-            style={[styles.mobileScroll, studioStep !== 'settings' && styles.hiddenPane]}
+            style={styles.mobileScroll}
             contentContainerStyle={[styles.mobileScrollContent, { paddingBottom: mobileBottomPad }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}
@@ -4659,10 +4685,10 @@ export function ProjectPromptStudio({
           </ScrollView>
         )}
 
-        {visitedSteps.workspace && (
+        {studioStep === 'workspace' && (
           <ScrollView
             ref={workspaceScrollRef}
-            style={[styles.mobileScroll, studioStep !== 'workspace' && styles.hiddenPane]}
+            style={styles.mobileScroll}
             contentContainerStyle={[styles.mobileScrollContent, { paddingBottom: mobileBottomPad }]}
             keyboardShouldPersistTaps="handled"
             showsVerticalScrollIndicator={false}

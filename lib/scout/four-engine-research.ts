@@ -1463,9 +1463,9 @@ export function formatFourEngineSnapshotForPrompt(
       `- Workbook: ${snapshot.pythonScout.workbookFileName ?? 'n/a'}${q ? ` | Quota used: ${q.searchCalls} search call(s), ${q.generalUnits} general unit(s)` : ''}`,
     );
   }
-  if (snapshot.pythonScout.warnings.length > 0) {
+  if ((snapshot.pythonScout.warnings?.length ?? 0) > 0) {
     lines.push(
-      `- Warnings: ${englishDiagnosticList(snapshot.pythonScout.warnings.slice(0, 4)).join(' ; ')}`,
+      `- Warnings: ${englishDiagnosticList((snapshot.pythonScout.warnings ?? []).slice(0, 4)).join(' ; ')}`,
     );
   }
   const renderPythonRows = (
@@ -1524,9 +1524,9 @@ export function formatFourEngineSnapshotForPrompt(
     '',
     `#### D. Channel Analyzer Data (status: ${snapshot.channelAnalyzer.status}, ${snapshot.channelAnalyzer.includedCount}/${snapshot.channelAnalyzer.totalAvailable} channels${snapshot.channelAnalyzer.fromCache ? ', CACHED' : ', LIVE'})`,
   );
-  if (snapshot.channelAnalyzer.errors.length > 0) {
+  if ((snapshot.channelAnalyzer.errors?.length ?? 0) > 0) {
     lines.push(
-      `- Errors: ${englishDiagnosticList(snapshot.channelAnalyzer.errors.slice(0, 4)).join(' ; ')}`,
+      `- Errors: ${englishDiagnosticList((snapshot.channelAnalyzer.errors ?? []).slice(0, 4)).join(' ; ')}`,
     );
   }
   if (snapshot.channelAnalyzer.channels.length > 0) {

@@ -1875,7 +1875,11 @@ export function validateAndImportCurationResponse(params: {
   // Cross-engine videoId contradiction check: warn when the same videoId is both selected in one engine and rejected in another
   const rejectedVideoIds = new Map<string, string>();
   for (const rej of rejectedItems) {
-    if (rej.tab === 'youtubeSearch' || rej.tab === 'opportunityRadar' || rej.tab === 'pythonScout') {
+    if (
+      rej.tab === 'youtubeSearch' ||
+      rej.tab === 'opportunityRadar' ||
+      rej.tab === 'pythonScout'
+    ) {
       if (rej.idOrHandle?.trim()) {
         rejectedVideoIds.set(rej.idOrHandle.trim(), rej.tab);
       }
@@ -1923,7 +1927,7 @@ export function validateAndImportCurationResponse(params: {
       }
       if (cov.rejectedCount > actualRejected) {
         warnings.push(
-          `هشدار پوشش ردشده‌ها برای ${cov.engineId}: rejectedCount (${cov.rejectedCount}) از تعداد رکوردهای ثبت‌شده در rejectedRecords (${actualRejected}) بیشتر است.`,
+          `هشدار پوشش ردشده‌ها برای ${cov.engineId}: rejectedCount (${cov.rejectedCount}) از تعداد rejectedRecords (${actualRejected}) بیشتر است.`,
         );
       }
     }

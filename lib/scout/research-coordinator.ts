@@ -922,7 +922,9 @@ export async function runFourLocalEnginesFromPlan(params: {
                   }
                 } catch (recErr: unknown) {
                   const recMsg = recErr instanceof Error ? recErr.message : String(recErr);
-                  warnings.push(`بازیابی خودکار YouTube Search («${altQuery}») ناموفق بود: ${recMsg}`);
+                  warnings.push(
+                    `بازیابی خودکار YouTube Search («${altQuery}») ناموفق بود: ${recMsg}`,
+                  );
                 }
               }
             }
@@ -1863,30 +1865,30 @@ export function evaluateLocalCompletenessGate(params: {
 }): LocalCompletenessGateResult {
   const snap = params.snapshot;
   const session = params.session;
-  const ytCount = snap?.youtubeSearch.records.length ?? 0;
-  const radarCount = snap?.opportunityRadar.records.length ?? 0;
-  const pyCount = snap?.pythonScout.records.length ?? 0;
-  const chCount = snap?.channelAnalyzer.channels.length ?? 0;
+  const ytCount = snap?.youtubeSearch?.records?.length ?? 0;
+  const radarCount = snap?.opportunityRadar?.records?.length ?? 0;
+  const pyCount = snap?.pythonScout?.records?.length ?? 0;
+  const chCount = snap?.channelAnalyzer?.channels?.length ?? 0;
 
   const isAndroid =
     params.isAndroid ??
-    (snap?.pythonScout.status === 'unavailable' ||
-    (snap?.pythonScout.skippedReason &&
+    (snap?.pythonScout?.status === 'unavailable' ||
+    (snap?.pythonScout?.skippedReason &&
       (snap.pythonScout.skippedReason.includes('فقط روی نسخه اندروید') ||
         /only available on.*android/i.test(snap.pythonScout.skippedReason)))
       ? false
-      : snap?.pythonScout.status === 'ok' ||
-        snap?.pythonScout.status === 'failed' ||
-        snap?.pythonScout.status === 'empty');
+      : snap?.pythonScout?.status === 'ok' ||
+        snap?.pythonScout?.status === 'failed' ||
+        snap?.pythonScout?.status === 'empty');
 
   const hasApiKey = params.hasYouTubeApiKey ?? true;
   const quotaLimited =
     Boolean(params.quotaLimited) ||
     [
-      snap?.youtubeSearch.error,
-      snap?.opportunityRadar.error,
-      snap?.pythonScout.error,
-      ...(snap?.channelAnalyzer.errors ?? []),
+      snap?.youtubeSearch?.error,
+      snap?.opportunityRadar?.error,
+      snap?.pythonScout?.error,
+      ...(snap?.channelAnalyzer?.errors ?? []),
     ]
       .filter(Boolean)
       .some((msg) => isLikelyQuotaErrorMessage(String(msg)));
@@ -1900,14 +1902,14 @@ export function evaluateLocalCompletenessGate(params: {
     session &&
     (session.workflowState === 'curation_response_validated' ||
       session.workflowState === 'ready_for_prompt' ||
-      session.audit.acceptedVideos.length > 0 ||
-      session.audit.acceptedChannels.length > 0 ||
-      session.audit.rejectedItems.length > 0 ||
-      (session.audit.engineCoverage && session.audit.engineCoverage.length > 0) ||
-      session.audit.webFindings.length > 0 ||
+      (session.audit?.acceptedVideos?.length ?? 0) > 0 ||
+      (session.audit?.acceptedChannels?.length ?? 0) > 0 ||
+      (session.audit?.rejectedItems?.length ?? 0) > 0 ||
+      (session.audit?.engineCoverage && session.audit.engineCoverage.length > 0) ||
+      (session.audit?.webFindings?.length ?? 0) > 0 ||
       (session.imports ?? []).some((rec) => rec.stage === 'curation' && rec.valid)),
   );
-  const coverageList = session?.audit.engineCoverage ?? [];
+  const coverageList = session?.audit?.engineCoverage ?? [];
   const expectedCountsByEngine: Record<EngineId, number> = {
     youtubeSearch: ytCount,
     opportunityRadar: radarCount,
@@ -1947,7 +1949,7 @@ export function evaluateLocalCompletenessGate(params: {
             `${entry.engineId}: relevant(${entry.relevantCount})+rejected(${entry.rejectedCount}) > received(${entry.receivedCount})`,
           );
         } else if (
-          session?.audit.qualityPassed &&
+          session?.audit?.qualityPassed &&
           entry.relevantCount + entry.rejectedCount < entry.receivedCount
         ) {
           mismatches.push(
@@ -1964,11 +1966,11 @@ export function evaluateLocalCompletenessGate(params: {
         : `ناسازگاری پوشش Stage B: ${mismatches.slice(0, 3).join(' | ')}`;
     }
   }
-  const unresolvedClaims = session?.audit.unresolvedClaimRefsCount ?? 0;
+  const unresolvedClaims = session?.audit?.unresolvedClaimRefsCount ?? 0;
   const curatedSelectedCount =
-    (session?.audit.acceptedVideos.length ?? 0) + (session?.audit.acceptedChannels.length ?? 0);
-  const qualityPassedFlag = Boolean(session?.audit.qualityPassed);
-  const refinementNeededFlag = Boolean(session?.audit.refinementNeeded);
+    (session?.audit?.acceptedVideos?.length ?? 0) + (session?.audit?.acceptedChannels?.length ?? 0);
+  const qualityPassedFlag = Boolean(session?.audit?.qualityPassed);
+  const refinementNeededFlag = Boolean(session?.audit?.refinementNeeded);
   const pendingRecuration = Boolean(session?.pendingRecuration);
   const fingerprintMismatch = Boolean(
     params.currentFingerprint &&
@@ -1982,8 +1984,8 @@ export function evaluateLocalCompletenessGate(params: {
   const stage1Unapproved = Boolean(
     session &&
     params.currentFingerprint &&
-    (session.plan.source !== 'external_ai_validated' ||
-      (session.plan.approvedFingerprint &&
+    (session.plan?.source !== 'external_ai_validated' ||
+      (session.plan?.approvedFingerprint &&
         !fingerprintMatches(
           params.currentFingerprint,
           session.plan.approvedFingerprint,
@@ -1995,12 +1997,12 @@ export function evaluateLocalCompletenessGate(params: {
   );
   const maxChannelSample = Math.max(
     0,
-    ...(snap?.channelAnalyzer.channels.map((c) => c.sampleSize) ?? [0]),
+    ...(snap?.channelAnalyzer?.channels?.map((c) => c.sampleSize) ?? [0]),
   );
 
   const pythonRequired = isAndroid && hasApiKey && !quotaLimited;
-  const pythonDisabledIntentionally = isAndroid && session?.plan.pythonScout.enabled === false;
-  const pythonPassed = isAndroid ? pyCount >= 1 : snap?.pythonScout.status !== 'failed';
+  const pythonDisabledIntentionally = isAndroid && session?.plan?.pythonScout?.enabled === false;
+  const pythonPassed = isAndroid ? pyCount >= 1 : snap?.pythonScout?.status !== 'failed';
   const pythonSeverity: LocalCompletenessCheckItem['severity'] = pythonRequired
     ? pyCount === 0
       ? 'blocker'
@@ -2052,7 +2054,7 @@ export function evaluateLocalCompletenessGate(params: {
             ? `${pyCount} ردیف از موتور اندروید ثبت شد (حداقل ۳ ردیف توصیه می‌شود).`
             : pythonDisabledIntentionally
               ? 'در اندروید غیرفعال شده است (اجرای Python Scout توصیه می‌شود).'
-              : snap?.pythonScout.error
+              : snap?.pythonScout?.error
                 ? `اجرا ناموفق بود: ${snap.pythonScout.error}`
                 : 'هیچ ردیفی از موتور اندروید ثبت نشده است.',
     },

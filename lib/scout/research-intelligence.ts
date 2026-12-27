@@ -139,10 +139,8 @@ function isPeerReviewedSource(src: ExternalWebSource): boolean {
 }
 
 function isInstitutionalSource(src: ExternalWebSource): boolean {
-  if (src.sourceType === 'institutional' || src.sourceType === 'primary') return true;
-  return /(?:^|\.)(?:nasa|esa|jpl|stsci|eso|cern|noaa|jaxa|csa|nist|caltech|mit|harvard|nature|science)\.?(?:gov|int|org|edu|com)/i.test(
-    src.domain ?? src.url,
-  );
+  const cls = classifyScientificWebSource(src);
+  return cls.isInstitutional;
 }
 
 function canonicalUrlLookup(raw: string): string {
@@ -176,18 +174,18 @@ function buildSourceIndex(sources: readonly ExternalWebSource[]): Map<string, Ex
 function collectSnapshotIds(snapshot?: FourEngineResearchSnapshot): Set<string> {
   const ids = new Set<string>();
   if (!snapshot) return ids;
-  for (const r of snapshot.youtubeSearch.records) {
+  for (const r of snapshot.youtubeSearch?.records ?? []) {
     ids.add(r.videoId);
     ids.add(normalizeLookupKey(r.url));
   }
-  for (const r of snapshot.opportunityRadar.records) {
+  for (const r of snapshot.opportunityRadar?.records ?? []) {
     ids.add(r.videoId);
     ids.add(normalizeLookupKey(r.url));
   }
-  for (const ch of snapshot.channelAnalyzer.channels) {
+  for (const ch of snapshot.channelAnalyzer?.channels ?? []) {
     ids.add(ch.channelId);
   }
-  for (const [idx, row] of snapshot.pythonScout.records.entries()) {
+  for (const [idx, row] of (snapshot.pythonScout?.records ?? []).entries()) {
     ids.add(`py_row_${idx + 1}`);
     const vid =
       typeof row['Video ID'] === 'string'
@@ -469,7 +467,7 @@ export function clusterHookAndCommentGaps(
 ): HookAndCommentClusterReport {
   const intel = snapshot?.videoIntelligence?.records ?? [];
   const radarById = new Map<string, { viewsPerSub: number | null; momentumScore: number | null }>();
-  for (const r of snapshot?.opportunityRadar.records ?? []) {
+  for (const r of snapshot?.opportunityRadar?.records ?? []) {
     radarById.set(r.videoId, {
       viewsPerSub: r.viewsPerSub,
       momentumScore: r.momentumScore,

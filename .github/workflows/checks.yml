@@ -50,6 +50,9 @@ jobs:
       - name: Type-check and lint source
         run: npm run lint
 
+      - name: Check formatting
+        run: npm run format:check
+
       - name: Check CSS
         run: npm run lint:css
 

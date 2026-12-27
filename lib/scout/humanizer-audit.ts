@@ -86,9 +86,13 @@ const COSY_UNCONDITIONAL_FOOTER_LABEL_RE =
   /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log)\s*:/i;
 const COSY_CHAPTER_TIMESTAMP_STOP_RE = /^\d{1,2}:\d{2}(?::\d{2})?\s+\S+/;
 const COSY_SPOKEN_CLOCK_LINE_RE =
-  /^\d{1,2}:\d{2}\s+(?:midnight|noon|am|pm|a\.m\.|p\.m\.|o['’]?clock|in\s+the\s+(?:morning|afternoon|evening|night))\b/i;
+  /^\d{1,2}:\d{2}(?::\d{2})?\s+(?:midnight|noon|am|pm|a\.m\.|p\.m\.|utc|gmt|est|edt|cst|cdt|mst|mdt|pst|pdt|cet|cest|ist|jst|o['’]?clock|in\s+the\s+(?:morning|afternoon|evening|night)|on\s+|at\s+|of\s+|the\s+|when\s+|after\s+|before\s+|every\s+|each\s+|is\s+|was\s+|were\s+)\b/i;
 
-function isCosyStopFooterLine(trimmed: string, prevLineBlank: boolean): boolean {
+function isCosyStopFooterLine(
+  trimmed: string,
+  prevLineBlank: boolean,
+  insideTextMode = false,
+): boolean {
   if (!trimmed) return false;
   if (COSY_STRUCTURAL_STOP_RE.test(trimmed)) return true;
   if (COSY_UNCONDITIONAL_FOOTER_LABEL_RE.test(trimmed)) return true;
@@ -97,6 +101,11 @@ function isCosyStopFooterLine(trimmed: string, prevLineBlank: boolean): boolean 
     COSY_CHAPTER_TIMESTAMP_STOP_RE.test(trimmed) &&
     !COSY_SPOKEN_CLOCK_LINE_RE.test(trimmed)
   ) {
+    // Inside spoken text blocks, prose sentences starting with a clock time (e.g., "10:30 UTC on April 14...")
+    // end with sentence punctuation or contain lowercase prose; real chapter lines are short labels without trailing periods.
+    if (insideTextMode && (/[.!?,;]$/.test(trimmed) || trimmed.split(/\s+/).length > 10)) {
+      return false;
+    }
     return true;
   }
   return prevLineBlank && COSY_SOFT_FOOTER_LABEL_RE.test(trimmed);
@@ -816,7 +825,9 @@ export function auditEnglishScriptForHumanAndTts(
     let globalOffset = 0;
     const paraList = paragraphs.length > 0 ? paragraphs : [spokenText];
     for (const para of paraList) {
-      const paraClean = stripCueAndCosyTagsForProse(para).replace(/[ \t]+/g, ' ').trim();
+      const paraClean = stripCueAndCosyTagsForProse(para)
+        .replace(/[ \t]+/g, ' ')
+        .trim();
       const paraSents = splitSentences(paraClean);
       const paraLens = paraSents.map((s) => s.split(/\s+/).filter(Boolean).length);
       if (paraLens.length >= 4) {
@@ -862,7 +873,11 @@ export function auditEnglishScriptForHumanAndTts(
           if (runLen > rules.maxConsecutiveSimilarLengthRun) {
             const slice = sentenceLengths.slice(runStartIdx, i);
             const avg = slice.reduce((a, b) => a + b, 0) / Math.max(1, slice.length);
-            uniformRuns.push({ startIdx: runStartIdx, endIdx: i - 1, avgWords: Number(avg.toFixed(1)) });
+            uniformRuns.push({
+              startIdx: runStartIdx,
+              endIdx: i - 1,
+              avgWords: Number(avg.toFixed(1)),
+            });
           }
           runStartIdx = i;
           runLen = 1;
@@ -890,9 +905,7 @@ export function auditEnglishScriptForHumanAndTts(
           items.push(`(${wc}w) "${truncateQuote(sent, 72)}"`);
         }
         const actionHint =
-          r.avgWords <= 9
-            ? 'lengthen ONE sentence to 12–16w'
-            : 'shorten ONE sentence to 3–6w';
+          r.avgWords <= 9 ? 'lengthen ONE sentence to 12–16w' : 'shorten ONE sentence to 3–6w';
         return `Run ${idx + 1} (${r.endIdx - r.startIdx + 1} consecutive sentences within ±${rules.similarLengthToleranceWords}w, avg ${r.avgWords}w — ${actionHint}): ${items.join(' | ')}`;
       });
       const firstRun = uniformRuns[0];
@@ -1714,7 +1727,13 @@ export interface TwoFileConsistencyIssue {
     | 'missing-in-clean'
     | 'extra-in-clean'
     | 'order-or-wording-mismatch'
-    | 'exact-text-mismatch';
+    | 'exact-text-mismatch'
+    | 'cosy-speaker-mismatch'
+    | 'cosy-speed-mismatch'
+    | 'cosy-timestamp-order-invalid'
+    | 'cosy-wpm-drift-critical'
+    | 'cosy-wpm-drift-warning'
+    | 'chapter-body-mismatch';
   severity: AuditSeverity;
   titleFa: string;
   detailFa: string;
@@ -1762,9 +1781,14 @@ interface ParsedCosySection {
   code: string;
   instruction: string;
   spokenText: string;
+  startSec?: number;
+  endSec?: number;
+  speaker?: string;
+  speed?: string;
 }
 
-const COSY_SECTION_HEADER_RE = /^\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/;
+const COSY_SECTION_HEADER_RE =
+  /^\[\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*[–—-]\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*\]/;
 const COSY_INLINE_CODE_RE = /\[COSYVOICE\s+([A-Z0-9]+)\]/i;
 const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   {
@@ -1779,6 +1803,11 @@ const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> =
     regex:
       /\[(?:B-ROLL|SFX|PAUSE|ON-SCREEN\s*TEXT|EVIDENCE\s*OVERLAY|MUSIC\s*SHIFT|PATTERN\s*INTERRUPT|OBSERVED\s*IMAGE|MEASURED\s*DATA|MODEL\s*\/?\s*SIMULATION|ARTIST'?S?\s*CONCEPT|RECONSTRUCTION|CUT|VISUAL|CHAPTER|SCENE|NOTE)(?:[:\s][^\]]*)?\]/gi,
   },
+  {
+    label: 'Experimental/non-clean CosyVoice tag',
+    regex:
+      /\[(?:quick_breath|sigh|cough|hissing|vocalized-noise|lipsmack|clucking|noise)\]|<\/?laughter>/gi,
+  },
   { label: 'Markdown heading', regex: /^#{1,6}\s+.+$/gm },
   { label: 'Markdown bold', regex: /\*\*[\s\S]+?\*\*|\*\*/g },
   { label: 'Markdown italic', regex: /(^|[^*])\*[^*\n]+\*(?!\*)/g },
@@ -1791,6 +1820,26 @@ const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> =
       /^\s*(?:Title|Winning Title|Thumbnail|Thumbnail Text|Thumbnail Visual|Description|YouTube Description|SEO Description|Chapters|Tags|Hashtags|Pinned Comment|Alternate Titles|SEO Package|Speaker|Speed|Code|Section)\s*:/gim,
   },
 ];
+
+function parseClockToSeconds(raw: string): number | undefined {
+  const parts = raw
+    .trim()
+    .split(':')
+    .map((p) => Number.parseInt(p, 10));
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return undefined;
+  if (parts.length === 2) return (parts[0] ?? 0) * 60 + (parts[1] ?? 0);
+  if (parts.length === 3) return (parts[0] ?? 0) * 3600 + (parts[1] ?? 0) * 60 + (parts[2] ?? 0);
+  return undefined;
+}
+
+function parseHeaderSpeakerSpeed(line: string): { speaker?: string; speed?: string } {
+  const speakerMatch = line.match(/\bSpeaker\s*:\s*([^|\n]+)/i);
+  const speedMatch = line.match(/\bSpeed\s*:\s*([^|\n]+)/i);
+  return {
+    ...(speakerMatch?.[1]?.trim() ? { speaker: speakerMatch[1].trim() } : {}),
+    ...(speedMatch?.[1]?.trim() ? { speed: speedMatch[1].trim() } : {}),
+  };
+}
 
 const COSY_FORBIDDEN_INLINE_TAG_RE =
   /\[(?:B-ROLL|SFX|ON-SCREEN\s*TEXT|EVIDENCE\s*OVERLAY|MUSIC\s*SHIFT|PATTERN\s*INTERRUPT|OBSERVED\s*IMAGE|MEASURED\s*DATA|MODEL\s*\/?\s*SIMULATION|ARTIST'?S?\s*CONCEPT|RECONSTRUCTION|CUT|VISUAL|CHAPTER|SCENE|NOTE)(?:[:\s][^\]]*)?\]/gi;
@@ -1864,13 +1913,20 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
 
     if (isExplicitSectionHeader || (/^\s*Section\s*:/i.test(trimmed) && mode !== 'text')) {
       flushCurrent();
+      const tsMatch = trimmed.match(COSY_SECTION_HEADER_RE);
+      const startSec = tsMatch?.[1] ? parseClockToSeconds(tsMatch[1]) : undefined;
+      const endSec = tsMatch?.[2] ? parseClockToSeconds(tsMatch[2]) : undefined;
       const codeMatch = trimmed.match(COSY_INLINE_CODE_RE);
       const secMatch = trimmed.match(/Section\s*:\s*([^|\n]+)/i);
+      const headerMeta = parseHeaderSpeakerSpeed(trimmed);
       current = {
         sectionLabel: secMatch?.[1]?.trim() || trimmed.slice(0, 60),
         code: codeMatch?.[1]?.toUpperCase() ?? '',
         instruction: '',
         spokenText: '',
+        ...(startSec !== undefined ? { startSec } : {}),
+        ...(endSec !== undefined ? { endSec } : {}),
+        ...headerMeta,
       };
       prevLineBlank = false;
       continue;
@@ -1908,7 +1964,7 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       continue;
     }
 
-    if (isCosyStopFooterLine(trimmed, prevLineBlank)) {
+    if (isCosyStopFooterLine(trimmed, prevLineBlank, mode === 'text')) {
       if (current && mode === 'text') {
         flushCurrent();
       } else {
@@ -1932,10 +1988,14 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       prevLineBlank = !trimmed;
       continue;
     }
-    const headerMetaMatch = trimmed.match(/^(?:Code|Speaker|Speed)\s*:\s*(.*)$/i);
+    const headerMetaMatch = trimmed.match(/^(Code|Speaker|Speed)\s*:\s*(.*)$/i);
     if (headerMetaMatch && mode !== 'text') {
+      const key = headerMetaMatch[1].toLowerCase();
+      const val = headerMetaMatch[2]?.trim() ?? '';
       const cMatch = trimmed.match(COSY_INLINE_CODE_RE);
       if (cMatch && !current.code) current.code = cMatch[1].toUpperCase();
+      if (key === 'speaker' && val && !current.speaker) current.speaker = val;
+      if (key === 'speed' && val && !current.speed) current.speed = val;
       prevLineBlank = false;
       continue;
     }
@@ -2537,6 +2597,144 @@ export function validateTwoFileNarrationConsistency(
         detailFa:
           'فقط ۳ هشتگ اول بالای عنوان نمایش داده می‌شوند و سقف استاندارد کانال ۳ تا ۵ هشتگ است.',
         examples: [`Hashtags=${hashtagItems.length}`, hashtagItems.slice(0, 6).join(' ')],
+      });
+    }
+  }
+
+  // Enforce CosyVoice 3 Speaker (Mohsen), Speed (1.00x), monotonic timestamps, and realistic WPM math (~152 WPM)
+  const speakerMismatches: string[] = [];
+  const speedMismatches: string[] = [];
+  const timestampOrderIssues: string[] = [];
+  const wpmIssuesCritical: string[] = [];
+  const wpmIssuesWarning: string[] = [];
+  let prevEndSec: number | undefined;
+  const timedSectionStarts: number[] = [];
+
+  for (const sec of sections) {
+    if (sec.speaker && sec.speaker.toLowerCase() !== 'mohsen') {
+      speakerMismatches.push(`${sec.sectionLabel}: "${sec.speaker}"`);
+    }
+    if (sec.speed) {
+      const speedVal = Number.parseFloat(sec.speed.replace(/x$/i, '').trim());
+      if (!Number.isFinite(speedVal) || Math.abs(speedVal - 1.0) > 0.05) {
+        speedMismatches.push(`${sec.sectionLabel}: "${sec.speed}"`);
+      }
+    }
+    if (sec.startSec !== undefined && sec.endSec !== undefined) {
+      timedSectionStarts.push(sec.startSec);
+      const durationSec = sec.endSec - sec.startSec;
+      if (durationSec <= 0) {
+        timestampOrderIssues.push(
+          `${sec.sectionLabel}: مدت زمان نامعتبر (${sec.startSec}s→${sec.endSec}s)`,
+        );
+      } else {
+        if (prevEndSec !== undefined && sec.startSec < prevEndSec - 2) {
+          timestampOrderIssues.push(
+            `${sec.sectionLabel}: هم‌پوشانی/برگشت تایم‌استمپ (${sec.startSec}s < ${prevEndSec}s)`,
+          );
+        }
+        const words = normalizeForExactSpokenComparison(sec.spokenText)
+          .split(/\s+/)
+          .filter(Boolean).length;
+        const wpm = (words / durationSec) * 60;
+        if (words >= 15 && wpm > 230) {
+          wpmIssuesCritical.push(
+            `${sec.sectionLabel}: ${words} کلمه در ${durationSec}s (${Math.round(wpm)} WPM — غیرممکن نسبت به ~152 WPM)`,
+          );
+        } else if (words >= 25 && wpm < 80) {
+          wpmIssuesWarning.push(
+            `${sec.sectionLabel}: ${words} کلمه در ${durationSec}s (${Math.round(wpm)} WPM — انحراف زیاد نسبت به ~152 WPM)`,
+          );
+        }
+      }
+      prevEndSec = sec.endSec;
+    }
+  }
+
+  if (speakerMismatches.length > 0) {
+    issues.push({
+      id: 'cosy-speaker-mismatch',
+      severity: 'critical',
+      titleFa: `گوینده نادرست در هدر CosyVoice (${speakerMismatches.length} بخش)`,
+      detailFa: 'طبق مشخصات CosyVoice 3 v4.0، مقدار `Speaker:` باید دقیقاً `Mohsen` باشد.',
+      examples: speakerMismatches.slice(0, 4),
+    });
+  }
+  if (speedMismatches.length > 0) {
+    issues.push({
+      id: 'cosy-speed-mismatch',
+      severity: 'critical',
+      titleFa: `سرعت نادرست در هدر CosyVoice (${speedMismatches.length} بخش)`,
+      detailFa: 'طبق مشخصات CosyVoice 3 v4.0، مقدار `Speed:` باید دقیقاً `1.00x` باشد.',
+      examples: speedMismatches.slice(0, 4),
+    });
+  }
+  if (timestampOrderIssues.length > 0) {
+    issues.push({
+      id: 'cosy-timestamp-order-invalid',
+      severity: 'critical',
+      titleFa: `خطای ترتیب یا مدت تایم‌استمپ‌ها (${timestampOrderIssues.length} مورد)`,
+      detailFa: 'تایم‌استمپ‌های بدنه باید صعودی، بدون برگشت و دارای مدت زمان مثبت باشند.',
+      examples: timestampOrderIssues.slice(0, 4),
+    });
+  }
+  if (wpmIssuesCritical.length > 0) {
+    issues.push({
+      id: 'cosy-wpm-drift-critical',
+      severity: 'critical',
+      titleFa: `انحراف غیرممکن زمان‌بندی WPM (${wpmIssuesCritical.length} بخش)`,
+      detailFa:
+        'تایم‌استمپ‌های CosyVoice باید از فرمول ریاضی `کلمات گفتاری ÷ 152 WPM` محاسبه شوند (بیش از 230 WPM غیرقابل‌خواندن است).',
+      examples: wpmIssuesCritical.slice(0, 4),
+    });
+  }
+  if (wpmIssuesWarning.length > 0) {
+    issues.push({
+      id: 'cosy-wpm-drift-warning',
+      severity: 'warning',
+      titleFa: `کندی غیرعادی زمان‌بندی WPM (${wpmIssuesWarning.length} بخش)`,
+      detailFa: 'تایم‌استمپ این بخش‌ها بسیار طولانی‌تر از نرخ استاندارد ~152 WPM برآورد شده است.',
+      examples: wpmIssuesWarning.slice(0, 4),
+    });
+  }
+
+  // Verify BODY vs BOTTOM Chapters timestamp alignment when a Chapters: block exists
+  const chaptersSectionMatch = unwrappedCosy.match(
+    /(?:^|\n)\s*(?:[-*•]\s*)?(?:\*\*)?Chapters?(?:\s*\([^)]*\))?(?:\*\*)?\s*:\s*\n([\s\S]{1,2500})/i,
+  );
+  if (chaptersSectionMatch?.[1] && timedSectionStarts.length > 0) {
+    const chapterLines = chaptersSectionMatch[1].split('\n');
+    const mismatchedChapters: string[] = [];
+    for (const rawLine of chapterLines) {
+      const chTrim = rawLine.trim();
+      if (!chTrim) {
+        if (mismatchedChapters.length > 0) break;
+        continue;
+      }
+      if (
+        /^(?:Tags?|Hashtags?|Pinned\s+Comment|AI\s+Disclosure|Evidence\s+Labels?|Asset|ESA|Compact\s+Production|===|---)/i.test(
+          chTrim,
+        )
+      ) {
+        break;
+      }
+      const chMatch = chTrim.match(/^(\d{1,2}:\d{2}(?::\d{2})?)\s+\S+/);
+      if (!chMatch?.[1]) continue;
+      const chSec = parseClockToSeconds(chMatch[1]);
+      if (chSec === undefined) continue;
+      const hasBodyMatch = timedSectionStarts.some((s) => Math.abs(s - chSec) <= 2);
+      if (!hasBodyMatch) {
+        mismatchedChapters.push(chTrim.slice(0, 60));
+      }
+    }
+    if (mismatchedChapters.length > 0) {
+      issues.push({
+        id: 'chapter-body-mismatch',
+        severity: 'critical',
+        titleFa: `عدم تطابق چپترهای BOTTOM با تایم‌استمپ‌های BODY (${mismatchedChapters.length} مورد)`,
+        detailFa:
+          'تمام زمان‌های `Chapters:` در پایین فایل باید با زمان شروع بخش‌های بدنه (با تلرانس حداکثر ۲ ثانیه) یکسان باشند.',
+        examples: mismatchedChapters.slice(0, 4),
       });
     }
   }

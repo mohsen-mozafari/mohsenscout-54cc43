@@ -280,7 +280,7 @@ export function verifyStage1Authorization(params: {
   }
 
   const plan = session.plan;
-  if (plan.source !== 'external_ai_validated') {
+  if (!plan || plan.source !== 'external_ai_validated') {
     return {
       authorized: false,
       stale: false,
@@ -425,7 +425,7 @@ export function verifySnapshotLinkage(params: {
     };
   }
 
-  const approvedStage1Id = session.plan.approvedRequestId;
+  const approvedStage1Id = session.plan?.approvedRequestId;
   if (!snapshot.planRequestId) {
     return {
       linked: false,
@@ -494,7 +494,7 @@ export function verifyFollowupRerunAuthorization(params: {
       reasonFa: STAGE1_STALE_REASON_FA,
     };
   }
-  const updated = session.plan.followupUpdatedEngines ?? [];
+  const updated = session.plan?.followupUpdatedEngines ?? [];
   if (updated.length === 0) {
     return {
       authorized: false,

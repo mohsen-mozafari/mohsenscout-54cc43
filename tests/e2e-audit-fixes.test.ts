@@ -152,9 +152,35 @@ void test('buildProjectPrompt deduplicates official URL counts, scopes Act Beat 
     plan: {
       rationaleFa: 'Test',
       source: 'external_ai_validated',
-      youtubeSearch: { query: 'Europa ocean NASA', order: 'relevance', duration: 'medium', days: 0, count: 30, language: 'en', region: '', definition: 'any', caption: 'any', eventType: 'any' },
-      opportunityRadar: { query: 'Europa Clipper mystery', order: 'viewCount', duration: 'any', days: 365, count: 30, language: 'en', region: '' },
-      pythonScout: { enabled: true, topic: 'Europa ocean', since: 'year', length: 'any', sort: 'breakout', maxResults: 30 },
+      youtubeSearch: {
+        query: 'Europa ocean NASA',
+        order: 'relevance',
+        duration: 'medium',
+        days: 0,
+        count: 30,
+        language: 'en',
+        region: '',
+        definition: 'any',
+        caption: 'any',
+        eventType: 'any',
+      },
+      opportunityRadar: {
+        query: 'Europa Clipper mystery',
+        order: 'viewCount',
+        duration: 'any',
+        days: 365,
+        count: 30,
+        language: 'en',
+        region: '',
+      },
+      pythonScout: {
+        enabled: true,
+        topic: 'Europa ocean',
+        since: 'year',
+        length: 'any',
+        sort: 'breakout',
+        maxResults: 30,
+      },
       channelAnalyzerTargets: [],
       videoIntelEnabled: true,
       videoIntelMaxVideos: 3,
@@ -514,7 +540,10 @@ void test('Studio key-based state reset, deduped persistPrefs, ManualResearchPip
   const [routeSrc, studioSrc, cardSrc, pkgRaw, testFiles] = await Promise.all([
     readFile(new URL('../app/project-prompt.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../components/scout/ProjectPromptStudio.tsx', import.meta.url), 'utf8'),
-    readFile(new URL('../components/scout/ManualResearchPipelineCard.tsx', import.meta.url), 'utf8'),
+    readFile(
+      new URL('../components/scout/ManualResearchPipelineCard.tsx', import.meta.url),
+      'utf8',
+    ),
     readFile(new URL('../package.json', import.meta.url), 'utf8'),
     readdir(new URL('.', import.meta.url)),
   ]);
@@ -533,14 +562,20 @@ void test('Studio key-based state reset, deduped persistPrefs, ManualResearchPip
   assert.match(studioSrc, /مقادیر پیش‌فرض پنهان اعمال می‌شوند/);
 
   // 5) ManualResearchPipelineCard fixes Step 3 / Stage B Persian copy slips
-  assert.doesNotMatch(cardSrc, /منتظر پاسخ مرحله ۲|ممیزی مرحله ۲ ثبت شد|پاسخ مرحله ۲ رد شد|پاسخ مرحله ۲ ثبت شد|بسته مرحله ۲ را به AI/);
+  assert.doesNotMatch(
+    cardSrc,
+    /منتظر پاسخ مرحله ۲|ممیزی مرحله ۲ ثبت شد|پاسخ مرحله ۲ رد شد|پاسخ مرحله ۲ ثبت شد|بسته مرحله ۲ را به AI/,
+  );
   // 6) applyImportedText uses targetFingerprint (never closure-captured fingerprint)
   const applyStart = cardSrc.indexOf('const applyImportedText = async (');
   const applyEnd = cardSrc.indexOf('const handlePickFileForStage =', applyStart);
   assert.ok(applyStart > 0 && applyEnd > applyStart);
   const applyBody = cardSrc.slice(applyStart, applyEnd);
   assert.ok(applyBody.includes('targetFingerprint'));
-  assert.doesNotMatch(applyBody, /currentFingerprint:\s*fingerprint\b|expectedProjectFingerprint:\s*fingerprint\b|projectFingerprint:\s*fingerprint\b|researchFingerprint:\s*fingerprint\b/);
+  assert.doesNotMatch(
+    applyBody,
+    /currentFingerprint:\s*fingerprint\b|expectedProjectFingerprint:\s*fingerprint\b|projectFingerprint:\s*fingerprint\b|researchFingerprint:\s*fingerprint\b/,
+  );
   // 7) Re-curation prunes factClaims whose evidenceRefs were rejected
   assert.ok(cardSrc.includes('isRefRejectedOnRecuration'));
   assert.ok(cardSrc.includes('mergedFactClaimsOnRecuration'));
@@ -583,8 +618,7 @@ void test('Dynamic live-policy/SEO framing, Phase 2 winner lock, Short/Titles ES
     topic: 'Enceladus Phosphorus Discovery',
     scriptText: 'A tiny icy moon hides an ocean.',
     cleanScriptText: 'A tiny icy moon hides an ocean.',
-    cosyVoiceScriptText:
-      'Instruction: Hook\nText to synthesize: A tiny icy moon hides an ocean.\n',
+    cosyVoiceScriptText: 'Instruction: Hook\nText to synthesize: A tiny icy moon hides an ocean.\n',
     prefs: { mode: 'long', longLength: '8-10m', updatedAt: 1 },
     useResearchIdentityFingerprint: true,
     requestId: 'audit_live_1',
@@ -614,7 +648,8 @@ void test('Dynamic live-policy/SEO framing, Phase 2 winner lock, Short/Titles ES
         mode: 'long' as const,
         workflow: 'phase2' as const,
         selectedAngle: "Why Saturn's Tiny Ice Moon Just Triggered a Habitability Paradox",
-        selectedOpeningHook: 'Five hundred kilometers wide, yet Cassini tasted phosphorus in its plumes.',
+        selectedOpeningHook:
+          'Five hundred kilometers wide, yet Cassini tasted phosphorus in its plumes.',
         selectedOpeningCode: 'B' as const,
       },
     ],
@@ -864,5 +899,3 @@ void test('formatFourEngineSnapshotForPrompt and buildProjectPrompt tolerate mis
 
   assert.match(promptResult.prompt, /vid_legacy_1/);
 });
-
-

@@ -1277,7 +1277,11 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
             (imp) =>
               imp.stage === 'curation' &&
               imp.valid &&
-              fingerprintMatches(targetFingerprint, imp.projectFingerprint, imp.researchFingerprint),
+              fingerprintMatches(
+                targetFingerprint,
+                imp.projectFingerprint,
+                imp.researchFingerprint,
+              ),
           ).length ?? 0) + 1;
         const acceptedRequestIds = collectAcceptedRequestIds(
           targetSession,
@@ -1396,7 +1400,9 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
             for (const fc of targetSession.audit.factClaims ?? []) {
               const key = fc.claim.trim().toLowerCase();
               if (!key) continue;
-              const survivingRefs = fc.evidenceRefs.filter((ref) => !isRefRejectedOnRecuration(ref));
+              const survivingRefs = fc.evidenceRefs.filter(
+                (ref) => !isRefRejectedOnRecuration(ref),
+              );
               // Prune claims whose ONLY evidence references were invalidated in this re-curation round.
               if (fc.evidenceRefs.length > 0 && survivingRefs.length === 0) continue;
               mergedMap.set(
@@ -2132,6 +2138,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           invalidRefsRejected: latestInvalidRefs,
           executionLog: res.executionLog,
         });
+        const freshYtKey = await getKey().catch(() => ytKey);
         const gateAfterRun = evaluateLocalCompletenessGate({
           snapshot: res.snapshot,
           session: {
@@ -2140,7 +2147,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
             audit: latestAudit,
           },
           isAndroid,
-          hasYouTubeApiKey: hasYtKey,
+          hasYouTubeApiKey: Boolean(freshYtKey),
           quotaLimited: isSnapshotQuotaLimited(res.snapshot),
           userOverride: latestOverride,
           currentFingerprint: fingerprint,
@@ -3048,8 +3055,8 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           ) : (
             <>
               <Text style={[styles.stepDesc, styles.faRtl]}>
-                Snapshot واقعی آماده است؛ بسته مرحله ۳ (Stage B) را به AI بدهید تا نویزها حذف و منابع
-                علمی اضافه شوند.
+                Snapshot واقعی آماده است؛ بسته مرحله ۳ (Stage B) را به AI بدهید تا نویزها حذف و
+                منابع علمی اضافه شوند.
               </Text>
               <View style={styles.pairedGroup}>
                 <Text style={[styles.pairedLabel, styles.faRtl]}>ارسال بسته ممیزی به AI</Text>

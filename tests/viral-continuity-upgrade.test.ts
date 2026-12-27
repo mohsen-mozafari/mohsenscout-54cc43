@@ -306,7 +306,11 @@ void test('Phase 1 and Phase 2 connect seamlessly and Single includes internal 3
   assert.ok(phase1.prompt.includes('PART 1 OF 2 — CONNECTED PACKAGING PICKER ONLY'));
   assert.ok(phase1.prompt.includes('CONTINUITY CONTRACT (PART 1 -> PART 2 HANDOFF)'));
   assert.ok(phase1.prompt.includes('Primary SEO Keyword + 3 Seed Tags'));
-  assert.equal(phase1.prompt.includes('Recommended CosyVoice Opening Code'), false);
+  assert.equal(phase1.prompt.includes('Recommended CosyVoice Opening Code'), true);
+  assert.equal(
+    phase1.prompt.includes('MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER'),
+    false,
+  );
 
   assert.ok(phase2.prompt.includes('PART 2 OF 2 — CONTINUE FROM PHASE 1 & WRITE PURE SCRIPT'));
   assert.ok(phase2.prompt.includes('PHASE 1 -> PHASE 2 CONTINUITY'));

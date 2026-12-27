@@ -237,7 +237,11 @@ export function isLikelyShortsFarmOrOffTopicCandidate(params: {
       return true;
     }
   }
-  if (!params.allowShorts && typeof params.durationSec === 'number' && Number.isFinite(params.durationSec)) {
+  if (
+    !params.allowShorts &&
+    typeof params.durationSec === 'number' &&
+    Number.isFinite(params.durationSec)
+  ) {
     if (params.durationSec > 0 && params.durationSec <= 90 && SHORT_CLIP_TITLE_RE.test(title)) {
       return true;
     }
@@ -511,12 +515,17 @@ export interface ScientificSourceClassification {
   adjustedReasonEn?: string;
 }
 
+const VERIFIED_INSTITUTIONAL_HOST_RE =
+  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|caltech\.edu|mit\.edu|harvard\.edu|stanford\.edu|cam\.ac\.uk|ox\.ac\.uk|seti\.org|iau\.org|noaa\.gov|jaxa\.jp|asc-csa\.gc\.ca|nist\.gov|almaobservatory\.org|nature\.com|science\.org|iopscience\.iop\.org|academic\.oup\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org)$|\.(?:gov|edu|int)$/i;
+
 /**
  * Single Source of Truth for preprint vs. peer-reviewed vs. institutional press release classification.
  * - arXiv (or other preprint host) WITH a valid peer-reviewed journal DOI (NOT 10.48550/arXiv.*)
  *   AND explicit `isPreprint: false` is NOT treated as an unpublished preprint; `peerReviewed` may stay true.
  * - arXiv without a journal DOI (or with arXiv self-DOI / `isPreprint !== false`) is forced `peerReviewed: false`.
  * - Institutional `/news/`, `/press-release/`, `/releases/` pages without a journal DOI are forced `peerReviewed: false`.
+ * - Self-declared `sourceType: "institutional" | "primary"` on unverified non-institutional hosts
+ *   without a valid peer-reviewed journal DOI is downgraded to `'other'` to prevent epistemic spoofing.
  */
 export function classifyScientificWebSource(src: {
   url: string;
@@ -527,23 +536,26 @@ export function classifyScientificWebSource(src: {
   peerReviewed?: boolean;
   title?: string;
 }): ScientificSourceClassification {
-  let host = (src.domain ?? '').replace(/^www\./i, '').toLowerCase();
+  let urlHost = '';
   let pathname = '';
   try {
     const parsed = new URL(src.url);
-    if (!host) host = parsed.hostname.replace(/^www\./i, '').toLowerCase();
+    urlHost = parsed.hostname.replace(/^www\./i, '').toLowerCase();
     pathname = parsed.pathname.toLowerCase();
   } catch {
     pathname = '';
   }
+  const host = urlHost || (src.domain ?? '').replace(/^www\./i, '').toLowerCase();
 
   const isPreprintHost = isPreprintHostPath(host, pathname);
   const hasJournalDoi = hasValidPeerReviewedJournalDoi(src.doi);
   const isInstitutionalPressRelease = isInstitutionalNewsPressPath(host, pathname);
-  const isInstitutional =
-    src.sourceType === 'institutional' ||
-    src.sourceType === 'primary' ||
-    (host ? INSTITUTIONAL_PRESS_HOST_RE.test(host) : false);
+  const isVerifiedInstitutionalHost = host
+    ? INSTITUTIONAL_PRESS_HOST_RE.test(host) ||
+      AUTHORITATIVE_SCIENCE_DOMAIN_RE.test(host) ||
+      VERIFIED_INSTITUTIONAL_HOST_RE.test(host)
+    : false;
+  const isInstitutional = isVerifiedInstitutionalHost && !isPreprintHost;
 
   const explicitlyPublishedFromPreprint =
     isPreprintHost && src.isPreprint === false && hasJournalDoi;
@@ -571,6 +583,15 @@ export function classifyScientificWebSource(src: {
     if (!normalizedSourceType || normalizedSourceType === 'peer_reviewed') {
       normalizedSourceType = 'institutional';
     }
+  } else if (
+    (src.sourceType === 'institutional' || src.sourceType === 'primary') &&
+    !isVerifiedInstitutionalHost &&
+    !hasJournalDoi
+  ) {
+    normalizedSourceType = 'other';
+    peerReviewed = false;
+    adjustedReasonFa = `دامنه (${host || label}) در فهرست مراجع نهادی/علمی تأییدشده نیست و از «${src.sourceType}» به «other» تنزل داده شد.`;
+    adjustedReasonEn = `Host (${host || label}) is not a verified institutional/academic domain and was downgraded from "${src.sourceType}" to "other".`;
   }
 
   if (!normalizedSourceType && isPreprint) {
