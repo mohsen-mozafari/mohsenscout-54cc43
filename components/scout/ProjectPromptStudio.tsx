@@ -19,11 +19,11 @@ import {
   Mic,
   Newspaper,
   PenLine,
+  RotateCcw,
   Search,
   ShieldCheck,
   SlidersHorizontal,
   Sparkles,
-  Upload,
   Volume2,
 } from 'lucide-react-native';
 import {
@@ -125,6 +125,18 @@ import {
   resolveActiveProjectTopicAndBrief,
 } from '@/lib/scout/research-brain';
 import { evaluateLocalCompletenessGate } from '@/lib/scout/research-coordinator';
+import {
+  AUDIENCE_DEPTH_EXPLANATIONS,
+  computeStudioRequiredProgress,
+  LENGTH_EXPLANATIONS,
+  MODE_EXPLANATIONS,
+  NARRATIVE_MODE_EXPLANATIONS,
+  PERSIAN_STYLE_EXPLANATIONS,
+  PILLAR_EXPLANATIONS,
+  PRODUCTION_LEVEL_EXPLANATIONS,
+  WORKFLOW_EXPLANATIONS,
+  type StudioSettingExplanation,
+} from '@/lib/scout/studio-settings-meta';
 import { useResearch } from '@/lib/scout/research-store';
 import type { ExternalResearchSession, ProjectStudioPrefs } from '@/lib/scout/research-types';
 import type {
@@ -315,7 +327,8 @@ export function ProjectPromptStudio({
   const workflowChoice: PromptWorkflow | undefined = storedPrefs?.workflow;
   const modeChoice: ProjectPromptMode | undefined = storedPrefs?.mode;
   const includeProjectLinksInManual = storedPrefs?.includeProjectLinksInManual ?? false;
-  const persianStyle: PersianOutputStyle = storedPrefs?.persianStyle ?? 'natural';
+  const persianStyleChoice: PersianOutputStyle | undefined = storedPrefs?.persianStyle;
+  const persianStyle: PersianOutputStyle = persianStyleChoice ?? 'natural';
   const customFocus = storedPrefs?.customFocus ?? '';
   const selectedAngle = storedPrefs?.selectedAngle ?? '';
   const selectedThumbnailText = storedPrefs?.selectedThumbnailText ?? '';
@@ -546,7 +559,7 @@ export function ProjectPromptStudio({
       pillar: pillarChoice,
       narrativeMode: narrativeModeChoice,
       productionLevel: productionLevelChoice,
-      persianStyle,
+      persianStyle: persianStyleChoice,
       includeProjectLinksInManual,
       customFocus,
       selectedAngle,
@@ -571,7 +584,7 @@ export function ProjectPromptStudio({
       pillarChoice,
       narrativeModeChoice,
       productionLevelChoice,
-      persianStyle,
+      persianStyleChoice,
       includeProjectLinksInManual,
       customFocus,
       selectedAngle,
@@ -766,13 +779,14 @@ export function ProjectPromptStudio({
 
   const activeTargetLength = mode === 'short' ? shortLength : longLength;
 
-  const wantsFullPrompt = isWideDesktop || (studioStep === 'workspace' && promptAuth.authorized);
+  const wantsFullPrompt =
+    promptAuth.authorized && (isWideDesktop || studioStep === 'workspace');
   const workspaceKey = wantsFullPrompt
     ? isWideDesktop
       ? 'desktop'
       : `${project.id}:${studioStep}`
     : '';
-  const [hydratedWorkspaceKey, setHydratedWorkspaceKey] = useState(isWideDesktop ? 'desktop' : '');
+  const [hydratedWorkspaceKey, setHydratedWorkspaceKey] = useState('');
   useEffect(() => {
     if (!wantsFullPrompt || !workspaceKey || hydratedWorkspaceKey === workspaceKey) {
       return undefined;
@@ -806,7 +820,7 @@ export function ProjectPromptStudio({
   const deferredSelectedOpeningCode = useDeferredValue(selectedOpeningCode);
 
   const shouldBuildPromptText =
-    isWideDesktop || (wantsFullPrompt && hydratedWorkspaceKey === workspaceKey);
+    promptAuth.authorized && (isWideDesktop || (wantsFullPrompt && hydratedWorkspaceKey === workspaceKey));
 
   const built = useMemo(() => {
     return buildProjectPrompt({
@@ -1707,14 +1721,7 @@ export function ProjectPromptStudio({
           />
         );
       }
-      return (
-        <Action
-          title="چسباندن متن AI برای تست"
-          primary
-          onPress={() => void handlePasteScriptFromClipboard()}
-          icon={<Copy size={14} color={palette.black} strokeWidth={2} />}
-        />
-      );
+      return null;
     }
     return (
       <Action
@@ -1930,82 +1937,117 @@ export function ProjectPromptStudio({
     switchStudioStep('research');
   };
 
+  const hasAnyManualSelection = Boolean(
+    workflowChoice ||
+      modeChoice ||
+      longLengthChoice ||
+      shortLengthChoice ||
+      toneChoice ||
+      audienceDepthChoice ||
+      pillarChoice ||
+      narrativeModeChoice ||
+      productionLevelChoice ||
+      persianStyleChoice ||
+      storedPrefs?.settingsConfirmedAt,
+  );
+
+  const handleResetManualSettings = () => {
+    persistPrefs({
+      workflow: undefined,
+      mode: undefined,
+      longLength: undefined,
+      shortLength: undefined,
+      tone: undefined,
+      audienceDepth: undefined,
+      pillar: undefined,
+      narrativeMode: undefined,
+      productionLevel: undefined,
+      persianStyle: undefined,
+      settingsConfirmedAt: undefined,
+    });
+    resetFeedback();
+  };
+
+  const requiredProgress = computeStudioRequiredProgress({
+    missingFields: stage1SettingsGate.missingFields,
+    mode: modeChoice,
+  });
+
+  const renderSettingExplanation = (
+    info: StudioSettingExplanation | undefined,
+    unselectedHintFa: string,
+  ) => {
+    if (!info) {
+      return <Text style={[styles.toneHint, styles.faRtl]}>{displayFaText(unselectedHintFa)}</Text>;
+    }
+    return (
+      <View style={styles.explainBox}>
+        <Text style={[styles.explainTitle, styles.faRtl]}>{displayFaText(info.titleFa)}</Text>
+        <Text style={[styles.explainBody, styles.faRtl]}>{displayFaText(info.summaryFa)}</Text>
+        {info.detailFa ? (
+          <Text style={[styles.explainDetail, styles.faRtl]}>{displayFaText(info.detailFa)}</Text>
+        ) : null}
+      </View>
+    );
+  };
+
   const renderSettingsStep = () => (
     <View style={styles.controlsStack}>
-      {!isManualMode && !stage1SettingsGate.unlocked ? (
-        <View style={styles.lockStrip}>
-          <View style={styles.lockStripTop}>
-            <Lock size={14} color={palette.amber} strokeWidth={2} />
-            <Text style={[styles.lockStripTitle, styles.faRtl]}>
-              {displayFaText(stage1SettingsGate.reasonFa)}
+      {/* Single clean completion summary (zero duplicate action buttons) */}
+      <View style={styles.settingsProgressCard}>
+        <View style={styles.settingsHeaderRow}>
+          <View style={styles.settingsHeaderTitleRow}>
+            {stage1SettingsGate.unlocked ? (
+              <CheckCircle2 size={14} color={palette.live} strokeWidth={2.2} />
+            ) : (
+              <SlidersHorizontal size={14} color={palette.accent} strokeWidth={2} />
+            )}
+            <Text style={[styles.groupLabel, styles.faRtl, styles.settingsHeaderTitle]}>
+              {stage1SettingsGate.unlocked
+                ? 'تنظیمات دستی ثبت شده است'
+                : 'تنظیمات دستی پروژه (هیچ گزینه‌ای پیش‌فرض نیست)'}
             </Text>
           </View>
-          {!stage1SettingsGate.fieldsComplete && stage1SettingsGate.missingFieldsFa.length > 0 && (
-            <Text style={[styles.toneHint, styles.faRtl]}>
-              {displayFaText(`موارد باقی‌مانده: ${stage1SettingsGate.missingFieldsFa.join('، ')}`)}
-            </Text>
-          )}
-          <View style={styles.lockStripActions}>
-            {stage1SettingsGate.fieldsComplete ? (
-              <FastPressable
-                accessibilityRole="button"
-                onPress={handleConfirmManualSettings}
-                style={styles.lockStripBtnPrimary}
-              >
-                <ShieldCheck size={12} color={palette.black} strokeWidth={2.2} />
-                <Text style={[styles.lockStripBtnPrimaryText, styles.faRtl]}>
-                  ثبت تنظیمات و باز کردن مرحله ۱
-                </Text>
-              </FastPressable>
-            ) : null}
+          {hasAnyManualSelection ? (
             <FastPressable
               accessibilityRole="button"
-              onPress={() => {
-                setPromptSourceMode('manual');
-                resetFeedback();
-              }}
-              style={styles.lockStripBtnGhost}
+              onPress={handleResetManualSettings}
+              style={styles.resetLinkBtn}
             >
-              <PenLine size={12} color={palette.secondary} strokeWidth={2} />
-              <Text style={[styles.lockStripBtnGhostText, styles.faRtl]}>موضوع دستی</Text>
+              <RotateCcw size={12} color={palette.secondary} strokeWidth={2} />
+              <Text style={[styles.resetLinkText, styles.faRtl]}>بازنشانی</Text>
             </FastPressable>
-          </View>
+          ) : null}
         </View>
-      ) : (
-        !promptAuth.authorized && (
-          <View style={styles.lockStrip}>
-            <View style={styles.lockStripTop}>
-              <Lock size={14} color={palette.amber} strokeWidth={2} />
-              <Text style={[styles.lockStripTitle, styles.faRtl]}>
-                {displayFaText(
-                  `خروجی قفل است (مرحله ${promptAuth.missingStage ?? 1} کامل نشده) — مرحله ۱ باز است.`,
-                )}
-              </Text>
-            </View>
-            <View style={styles.lockStripActions}>
-              <FastPressable
-                accessibilityRole="button"
-                onPress={() => switchStudioStep('research')}
-                style={styles.lockStripBtnPrimary}
-              >
-                <Search size={12} color={palette.black} strokeWidth={2.2} />
-                <Text style={[styles.lockStripBtnPrimaryText, styles.faRtl]}>رفتن به مرحله ۱</Text>
-              </FastPressable>
-              <FastPressable
-                accessibilityRole="button"
-                onPress={() => {
-                  setPromptSourceMode('manual');
-                  resetFeedback();
-                }}
-                style={styles.lockStripBtnGhost}
-              >
-                <PenLine size={12} color={palette.secondary} strokeWidth={2} />
-                <Text style={[styles.lockStripBtnGhostText, styles.faRtl]}>موضوع دستی</Text>
-              </FastPressable>
-            </View>
+        <View style={styles.settingsProgressRow}>
+          <View style={styles.settingsProgressTrack}>
+            <View
+              style={[
+                styles.settingsProgressFill,
+                {
+                  width: `${requiredProgress.pct}%`,
+                  backgroundColor: stage1SettingsGate.fieldsComplete
+                    ? palette.live
+                    : palette.accent,
+                },
+              ]}
+            />
           </View>
-        )
-      )}
+          <Text style={[styles.settingsProgressCount, styles.faRtl]}>
+            {requiredProgress.completed} از {requiredProgress.total}
+          </Text>
+        </View>
+        {!isManualMode && !stage1SettingsGate.fieldsComplete && (
+          <Text style={[styles.toneHint, styles.faRtl]}>
+            {displayFaText(`باقی‌مانده: ${stage1SettingsGate.missingFieldsFa.join('، ')}`)}
+          </Text>
+        )}
+        {!isManualMode && stage1SettingsGate.fieldsComplete && !stage1SettingsGate.unlocked && (
+          <Text style={[styles.toneHint, styles.faRtl, { color: palette.live }]}>
+            همه موارد انتخاب شدند؛ دکمه «ثبت تنظیمات و باز کردن مرحله ۱» در پایین صفحه را بزنید.
+          </Text>
+        )}
+      </View>
       {/* Core Script & Format Essentials (Strict Manual Control) */}
       <View style={styles.glassCard}>
         <View style={styles.group}>
@@ -2056,6 +2098,10 @@ export function ProjectPromptStudio({
               );
             })}
           </View>
+          {renderSettingExplanation(
+            workflowChoice ? WORKFLOW_EXPLANATIONS[workflowChoice] : undefined,
+            'روش تولید پرامپت را انتخاب کنید (۱ پرامپت یک‌جا، یا دو‌مرحله‌ای: اول تیتر و قلاب، بعد سناریو).',
+          )}
           {workflowChoice === 'phase2' && (
             <View style={{ gap: 7 }}>
               <Action
@@ -2374,6 +2420,10 @@ export function ProjectPromptStudio({
               );
             })}
           </View>
+          {renderSettingExplanation(
+            modeChoice ? MODE_EXPLANATIONS[modeChoice] : undefined,
+            'قالب خروجی را انتخاب کنید تا توضیح دقیق و تعداد کلمات استاندارد (بر اساس V2.1) نمایش داده شود.',
+          )}
         </View>
 
         {(modeChoice === 'long' || modeChoice === 'short') && (
@@ -2444,6 +2494,16 @@ export function ProjectPromptStudio({
                       );
                     })}
               </View>
+              {renderSettingExplanation(
+                modeChoice === 'short'
+                  ? shortLengthChoice
+                    ? LENGTH_EXPLANATIONS[shortLengthChoice]
+                    : undefined
+                  : longLengthChoice
+                    ? LENGTH_EXPLANATIONS[longLengthChoice]
+                    : undefined,
+                'مدت هدف ویدئو را انتخاب کنید (سرعت مرجع CosyVoice حدود ۱۵۲ کلمه در دقیقه است).',
+              )}
             </View>
           </>
         )}
@@ -2482,13 +2542,20 @@ export function ProjectPromptStudio({
               );
             })}
           </View>
-          {activeToneMeta ? (
-            <Text style={[styles.toneHint, styles.faRtl]}>{activeToneMeta.shortHint}</Text>
-          ) : (
-            <Text style={[styles.toneHint, styles.faRtl]}>
-              لحن اصلی گویندگی و روایت انگلیسی ویدئو را دستی انتخاب کنید.
-            </Text>
-          )}
+          {activeToneMeta
+            ? renderSettingExplanation(
+                {
+                  titleFa: `${activeToneMeta.label} (${activeToneMeta.enLabel})`,
+                  summaryFa: activeToneMeta.shortHint,
+                  detailFa:
+                    'بر اساس راهنمای CosyVoice 3 (v4.0): کدهای پیشنهادی به صورت کامل و جداگانه در بخش‌های سناریو اعمال می‌شوند و از توکن نامعتبر [PAUSE] استفاده نمی‌شود.',
+                },
+                '',
+              )
+            : renderSettingExplanation(
+                undefined,
+                'لحن اصلی گویندگی و روایت انگلیسی ویدئو را دستی انتخاب کنید.',
+              )}
         </View>
 
         <View style={styles.hairlineDivider} />
@@ -2529,6 +2596,10 @@ export function ProjectPromptStudio({
               );
             })}
           </View>
+          {renderSettingExplanation(
+            audienceDepthChoice ? AUDIENCE_DEPTH_EXPLANATIONS[audienceDepthChoice] : undefined,
+            'عمق علمی و شیوه توضیح‌دادن موضوع را مطابق مخاطب هدف انتخاب کنید.',
+          )}
         </View>
 
         <View style={styles.hairlineDivider} />
@@ -2619,6 +2690,10 @@ export function ProjectPromptStudio({
                     );
                   })}
                 </View>
+                {renderSettingExplanation(
+                  pillarChoice ? PILLAR_EXPLANATIONS[pillarChoice] : undefined,
+                  'یکی از ۳ ستون محتوایی سند هویت V2.1 را انتخاب کنید تا زاویه و پرسش محوری قفل شود.',
+                )}
               </View>
 
               <View style={styles.group}>
@@ -2663,6 +2738,12 @@ export function ProjectPromptStudio({
                     );
                   })}
                 </View>
+                {renderSettingExplanation(
+                  narrativeModeChoice
+                    ? NARRATIVE_MODE_EXPLANATIONS[narrativeModeChoice]
+                    : undefined,
+                  'حالت روایت را انتخاب کنید: «تحقیقی» برای پرسش‌های باز، یا «مکانیزم و مقیاس» برای فیزیک شناخته‌شده.',
+                )}
               </View>
 
               <View style={styles.group}>
@@ -2705,26 +2786,65 @@ export function ProjectPromptStudio({
                     );
                   })}
                 </View>
+                {renderSettingExplanation(
+                  productionLevelChoice
+                    ? PRODUCTION_LEVEL_EXPLANATIONS[productionLevelChoice]
+                    : undefined,
+                  'سطح پیچیدگی تولید ۲D (تک‌نفره: Cavalry / Natron / Affinity / Filmora) را مشخص کنید.',
+                )}
               </View>
 
-              <View style={styles.optionsRow}>
-                <FastPressable
-                  accessibilityRole="button"
-                  accessibilityState={{ selected: persianStyle === 'natural' }}
-                  onPress={() => {
-                    const next: PersianOutputStyle =
-                      persianStyle === 'natural' ? 'faithful' : 'natural';
-                    setPersianStyle(next);
-                    persistPrefs({ persianStyle: next });
-                    resetFeedback();
-                  }}
-                  style={styles.langBadge}
-                >
-                  <Languages size={14} color={palette.accent} strokeWidth={2} />
-                  <Text style={[styles.langBadgeText, styles.faRtl]}>
-                    {persianStyle === 'natural' ? 'سبک فارسی: گوش‌پسند' : 'سبک فارسی: ترجمه وفادار'}
+              <View style={styles.group}>
+                <View style={styles.groupHead}>
+                  <Text style={[styles.groupLabel, styles.faRtl]}>
+                    سبک چک فارسی (اختیاری)
                   </Text>
-                </FastPressable>
+                  <Text style={[styles.groupHint, styles.faRtl]}>
+                    {persianStyleChoice
+                      ? persianStyleChoice === 'natural'
+                        ? 'گوش‌پسند'
+                        : 'ترجمه وفادار'
+                      : 'انتخاب نشده'}
+                  </Text>
+                </View>
+                <View style={styles.segmentTrack}>
+                  {(
+                    [
+                      { id: 'natural', label: 'گوش‌پسند و طبیعی' },
+                      { id: 'faithful', label: 'ترجمه وفادار' },
+                    ] as const
+                  ).map((opt) => {
+                    const selected = persianStyleChoice === opt.id;
+                    return (
+                      <FastPressable
+                        key={opt.id}
+                        accessibilityRole="button"
+                        accessibilityState={{ selected }}
+                        onPress={() => {
+                          setPersianStyle(opt.id);
+                          persistPrefs({ persianStyle: opt.id });
+                          resetFeedback();
+                        }}
+                        style={[styles.segmentOption, selected && styles.segmentOptionActive]}
+                      >
+                        <Text
+                          numberOfLines={1}
+                          style={[
+                            styles.segmentOptionText,
+                            styles.faRtl,
+                            selected && styles.segmentOptionTextActive,
+                          ]}
+                        >
+                          {opt.label}
+                        </Text>
+                      </FastPressable>
+                    );
+                  })}
+                </View>
+                {renderSettingExplanation(
+                  persianStyleChoice ? PERSIAN_STYLE_EXPLANATIONS[persianStyleChoice] : undefined,
+                  'اختیاری: مشخص کنید پیام «ترجمه و چک فارسی» روان و گوش‌پسند باشد یا وفادار به ساختار انگلیسی.',
+                )}
               </View>
             </View>
           )}
@@ -3272,18 +3392,13 @@ export function ProjectPromptStudio({
                       />
                     }
                   />
-                ) : (
-                  <Action
-                    title="آپلود"
-                    onPress={() => void handleUploadScriptToTarget('primary')}
-                    icon={<Upload size={14} color={palette.secondary} strokeWidth={1.9} />}
-                  />
-                )}
+                ) : null}
               </View>
               {previewTab !== 'check' ? (
                 <Text style={[styles.previewCount, styles.faRtl]}>
-                  {researchSession && !isManualMode ? 'پژوهش متصل · ' : ''}
-                  {activePreviewWords.toLocaleString()}w · {activePreviewChars.toLocaleString()}c
+                  {!promptAuth.authorized
+                    ? 'قفل تا تکمیل مراحل تحقیق'
+                    : `${researchSession && !isManualMode ? 'پژوهش متصل · ' : ''}${activePreviewWords.toLocaleString()}w · ${activePreviewChars.toLocaleString()}c`}
                 </Text>
               ) : (
                 <Text style={[styles.previewCount, styles.faRtl]}>
@@ -3295,11 +3410,9 @@ export function ProjectPromptStudio({
 
           <View key={previewTab} style={isWideDesktop ? styles.desktopOutputScroll : undefined}>
             {previewTab === 'check' ? (
-              <ScrollView
-                style={isWideDesktop ? styles.desktopOutputScroll : undefined}
-                contentContainerStyle={styles.checkerBody}
-                keyboardShouldPersistTaps="handled"
-              >
+              (() => {
+                const checkerContent = (
+                  <>
                 <Text style={[styles.toneHint, styles.faRtl]}>
                   ۱) متن خام اسکریپت TTS را در کادر اول (و در صورت داشتن نسخه CosyVoice 3، آن را در
                   کادر هم‌ترازی پایین) وارد کنید. ۲) بسته ممیزی انگلیسی را بدون هیچ بررسی آفلاینی برای
@@ -3931,37 +4044,11 @@ export function ProjectPromptStudio({
                         </View>
                       </View>
                     ))}
-                    {filteredExternalFixPrompt ? (
-                      <View style={styles.checkerActionsRow}>
-                        <Action
-                          title={
-                            isExternalScriptAuditStale
-                              ? 'منقضی است'
-                              : copiedTarget === 'fix'
-                                ? 'کپی شد'
-                                : 'کپی'
-                          }
-                          disabled={isExternalScriptAuditStale}
-                          tone={copiedTarget === 'fix' ? 'live' : 'nebula'}
-                          onPress={() => void handleCopyText('fix')}
-                        />
-                        <Action
-                          title="دریافت"
-                          disabled={isExternalScriptAuditStale}
-                          onPress={() => void handleDownloadTxt('fix')}
-                          icon={
-                            <Download
-                              size={14}
-                              color={isExternalScriptAuditStale ? palette.quiet : palette.secondary}
-                              strokeWidth={1.9}
-                            />
-                          }
-                        />
-                      </View>
-                    ) : activeExternalScriptAudit.issues.length > 0 &&
-                      activeExternalScriptAudit.issues.every(
-                        (iss) => iss.decision === 'rejected',
-                      ) ? (
+                    {!filteredExternalFixPrompt &&
+                    activeExternalScriptAudit.issues.length > 0 &&
+                    activeExternalScriptAudit.issues.every(
+                      (iss) => iss.decision === 'rejected',
+                    ) ? (
                       <Text style={[styles.toneHint, styles.faRtl]}>
                         {displayFaText(
                           'همه موارد ممیزی توسط شما «رد» شده‌اند؛ برای ساخت پرامپت اصلاح، حداقل یک مورد را در وضعیت پذیرفته یا باز نگه دارید.',
@@ -3970,12 +4057,22 @@ export function ProjectPromptStudio({
                     ) : null}
                   </View>
                 )}
-              </ScrollView>
+                  </>
+                );
+                return isWideDesktop ? (
+                  <ScrollView
+                    style={styles.desktopOutputScroll}
+                    contentContainerStyle={styles.checkerBody}
+                    keyboardShouldPersistTaps="handled"
+                  >
+                    {checkerContent}
+                  </ScrollView>
+                ) : (
+                  <View style={styles.checkerBody}>{checkerContent}</View>
+                );
+              })()
             ) : !promptAuth.authorized ? (
-              <ScrollView
-                style={isWideDesktop ? styles.desktopOutputScroll : styles.mobileOutputScroll}
-                contentContainerStyle={styles.previewContent}
-              >
+              <View style={styles.previewContent}>
                 <View style={styles.lockedPromptCard}>
                   <View style={styles.brainBannerTitleRow}>
                     <Lock size={18} color={palette.amber} strokeWidth={2} />
@@ -3991,27 +4088,33 @@ export function ProjectPromptStudio({
                   <Text style={[styles.brainBannerNextText, styles.faRtl]}>
                     {displayFaText(`پیشنهاد مغز داخلی: ${brainState.nextAction.labelFa}`)}
                   </Text>
-                  <View style={styles.chipRow}>
-                    <Action
-                      title="رفتن به مرحله تحقیق"
-                      primary
-                      onPress={() => switchStudioStep('research')}
-                      icon={<Search size={13} color={palette.black} strokeWidth={2} />}
-                    />
-                    <Action
-                      title="سوییچ به موضوع دستی"
-                      onPress={() => {
-                        setPromptSourceMode('manual');
-                        resetFeedback();
-                      }}
-                      icon={<PenLine size={13} color={palette.secondary} strokeWidth={2} />}
-                    />
-                  </View>
+                  {!(isWideDesktop && (activeDesktopTab === 'research' || (!stage1SettingsGate.unlocked && activeDesktopTab === 'settings'))) && (
+                    <View style={styles.chipRow}>
+                      <Action
+                        title={
+                          !stage1SettingsGate.unlocked
+                            ? 'تکمیل تنظیمات دستی'
+                            : 'رفتن به مرحله تحقیق'
+                        }
+                        primary
+                        onPress={() =>
+                          switchStudioStep(!stage1SettingsGate.unlocked ? 'settings' : 'research')
+                        }
+                        icon={
+                          !stage1SettingsGate.unlocked ? (
+                            <SlidersHorizontal size={13} color={palette.black} strokeWidth={2} />
+                          ) : (
+                            <Search size={13} color={palette.black} strokeWidth={2} />
+                          )
+                        }
+                      />
+                    </View>
+                  )}
                 </View>
-              </ScrollView>
-            ) : (
+              </View>
+            ) : isWideDesktop ? (
               <ScrollView
-                style={isWideDesktop ? styles.desktopOutputScroll : styles.mobileOutputScroll}
+                style={styles.desktopOutputScroll}
                 contentContainerStyle={styles.previewContent}
               >
                 <Text
@@ -4024,6 +4127,18 @@ export function ProjectPromptStudio({
                   {previewTab === 'persian' ? displayFaText(activePreviewText) : activePreviewText}
                 </Text>
               </ScrollView>
+            ) : (
+              <View style={styles.previewContent}>
+                <Text
+                  selectable
+                  style={[
+                    styles.previewText,
+                    previewTab === 'persian' ? styles.faRtl : styles.enLtr,
+                  ]}
+                >
+                  {previewTab === 'persian' ? displayFaText(activePreviewText) : activePreviewText}
+                </Text>
+              </View>
             )}
           </View>
         </View>
@@ -5508,6 +5623,94 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
       fontSize: 13.5,
       fontWeight: '700',
       flex: 1,
+    },
+    settingsProgressCard: {
+      borderRadius: 15,
+      borderWidth: 1,
+      borderColor: palette.lineStrong,
+      backgroundColor: glassSurface,
+      paddingHorizontal: 14,
+      paddingVertical: 12,
+      gap: 8,
+    },
+    settingsHeaderRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      justifyContent: 'space-between',
+      gap: 8,
+    },
+    settingsHeaderTitleRow: {
+      flex: 1,
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 7,
+      minWidth: 0,
+    },
+    settingsHeaderTitle: {
+      flex: 1,
+    },
+    settingsProgressRow: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 10,
+    },
+    settingsProgressTrack: {
+      flex: 1,
+      height: 6,
+      borderRadius: 999,
+      backgroundColor: palette.line,
+      overflow: 'hidden',
+    },
+    settingsProgressFill: {
+      height: '100%',
+      borderRadius: 999,
+    },
+    settingsProgressCount: {
+      color: palette.text,
+      fontSize: 11.5,
+      fontWeight: '700',
+      fontVariant: ['tabular-nums'],
+    },
+    resetLinkBtn: {
+      flexDirection: I18nManager.isRTL ? 'row' : 'row-reverse',
+      alignItems: 'center',
+      gap: 4,
+      paddingHorizontal: 8,
+      paddingVertical: 4,
+      borderRadius: 8,
+      borderWidth: 1,
+      borderColor: palette.line,
+    },
+    resetLinkText: {
+      color: palette.secondary,
+      fontSize: 11,
+      fontWeight: '600',
+    },
+    explainBox: {
+      borderRadius: 10,
+      borderWidth: 1,
+      borderColor: palette.accentBorder,
+      backgroundColor: palette.accentSoft,
+      paddingHorizontal: 11,
+      paddingVertical: 8,
+      gap: 3,
+      marginTop: 2,
+    },
+    explainTitle: {
+      color: palette.accent,
+      fontSize: 11.5,
+      fontWeight: '700',
+      lineHeight: 17,
+    },
+    explainBody: {
+      color: palette.faText,
+      fontSize: 11.5,
+      lineHeight: 18,
+    },
+    explainDetail: {
+      color: palette.secondary,
+      fontSize: 11,
+      lineHeight: 17,
     },
   });
 });

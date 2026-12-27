@@ -1,0 +1,90 @@
+- generic [ref=e152]:
+  - generic [ref=e153]:
+    - generic [ref=e154]:
+      - button "بازگشت به پروژه‌ها" [ref=e155] [cursor=pointer]:
+        - generic [ref=e158]: پروژه‌ها
+      - generic [ref=e159]:
+        - button "بررسی چک‌لیست آمادگی داده‌های پروژه" [ref=e160] [cursor=pointer]:
+          - generic [ref=e164]: 0/100 · ناقص
+        - button "تنظیمات و ابزارها" [ref=e167] [cursor=pointer]
+    - generic [ref=e171]:
+      - heading "Why Magnetars Break Physics" [level=1] [ref=e172]
+      - generic [ref=e173]: 0 خبر · 0 ویدئو · آماده ساخت بسته مرحله ۱ (خط لوله دستی)
+  - generic [ref=e174]:
+    - generic [ref=e175]:
+      - generic [ref=e176]:
+        - tab "۱. تحقیق و موضوع" [ref=e177] [cursor=pointer]
+        - tab "۲. تنظیمات سناریو و صدا" [ref=e182] [cursor=pointer]
+      - generic [ref=e187]:
+        - generic [ref=e189]:
+          - generic [ref=e190]:
+            - generic [ref=e191]: مسیر گردآوری شواهد
+            - generic [ref=e192]: تحقیق ۴ موتوره + وب علمی
+          - generic [ref=e193]:
+            - button "تحقیق کامل برنامه" [ref=e194] [cursor=pointer]
+            - button "موضوع دستی (بدون تحقیق)" [ref=e196] [cursor=pointer]
+        - generic [ref=e198]:
+          - generic [ref=e199]:
+            - generic [ref=e200]: تحقیق ۴ موتوره با هوش مصنوعی خارجی
+            - button "نمایش همه" [ref=e205] [cursor=pointer]
+          - generic [ref=e207]: بسته را به هر AI بدهید و خروجی JSON را برگردانید (موتورهای اپ روی دستگاه اجرا می‌شوند).
+          - generic [ref=e208]:
+            - generic [ref=e210]:
+              - generic [ref=e211]: "0"
+              - generic [ref=e213]: یوتیوب
+            - generic [ref=e216]:
+              - generic [ref=e217]: "0"
+              - generic [ref=e219]: رادار
+            - generic [ref=e222]:
+              - generic [ref=e223]: "0"
+              - generic [ref=e225]: پایتون
+            - generic [ref=e228]:
+              - generic [ref=e229]: "0"
+              - generic [ref=e231]: کانال
+          - generic [ref=e232]:
+            - generic [ref=e233]: مغز داخلی · آمادگی 5٪ (نیازمند شروع/تکمیل مرحله ۱)
+            - generic [ref=e246]: "گام بعدی: تکمیل و ثبت تنظیمات دستی تحقیق — مرحله ۱ قفل است — ابتدا این تنظیمات دستی را مشخص و ثبت کنید: روش گرفتن خروجی، قالب خروجی ویدئو، لحن انگلیسی یوتیوب، سطح مخاطب و عمق علمی، ستون محتوایی کانال، حالت روایت، سطح پیچیدگی تولید (۲D)."
+            - generic [ref=e247]: ابتدا تنظیمات دستی تحقیق (قالب، لحن، ستون و حالت روایت) را وارد کنید تا مرحله ۱ باز شود.
+            - generic [ref=e248]:
+              - generic [ref=e249]: "فیلدهای باقی‌مانده: روش گرفتن خروجی، قالب خروجی ویدئو، لحن انگلیسی یوتیوب، سطح مخاطب و عمق علمی، ستون محتوایی کانال، حالت روایت، سطح پیچیدگی تولید (۲D)"
+              - button "تنظیمات دستی" [ref=e250] [cursor=pointer]
+            - button "جزئیات و پیام‌های مغز داخلی (4) · 2 هشدار" [ref=e252] [cursor=pointer]
+          - generic [ref=e256]:
+            - tab "۱. پلان AI" [ref=e257] [cursor=pointer]
+            - tab "۲. موتورها" [ref=e263] [cursor=pointer]
+            - tab "۳. ممیزی" [ref=e269] [cursor=pointer]
+            - tab "۴. تکمیل" [ref=e275] [cursor=pointer]
+          - generic [ref=e281]:
+            - generic [ref=e282]: مرحله ۱ — دریافت پلان جست‌وجو از هوش مصنوعی
+            - generic [ref=e284]:
+              - generic [ref=e285]: "مرحله ۱ قفل است — ابتدا این تنظیمات دستی را مشخص و ثبت کنید: روش گرفتن خروجی، قالب خروجی ویدئو، لحن انگلیسی یوتیوب، سطح مخاطب و عمق علمی، ستون محتوایی کانال، حالت روایت، سطح پیچیدگی تولید (۲D)."
+              - generic [ref=e290]: "موارد انتخاب‌نشده: روش گرفتن خروجی، قالب خروجی ویدئو، لحن انگلیسی یوتیوب، سطح مخاطب و عمق علمی، ستون محتوایی کانال، حالت روایت، سطح پیچیدگی تولید (۲D)"
+              - generic [ref=e291]:
+                - generic [ref=e292]:
+                  - button "دریافت" [disabled]
+                - generic [ref=e297]:
+                  - button "کپی" [disabled]
+              - generic [ref=e302]:
+                - generic [ref=e303]:
+                  - button "چسباندن" [disabled]
+                - generic [ref=e310]:
+                  - button "آپلود" [disabled]
+              - button "تکمیل و ثبت تنظیمات دستی" [ref=e316] [cursor=pointer]
+    - generic [ref=e321]:
+      - generic [ref=e322]:
+        - generic [ref=e323]:
+          - tab "پرامپت اصلی (انگلیسی)" [ref=e324] [cursor=pointer]
+          - tab "ترجمه و چک فارسی" [ref=e326] [cursor=pointer]
+          - tab "تست خروجی AI" [ref=e328] [cursor=pointer]
+        - generic [ref=e330]:
+          - generic [ref=e331]:
+            - button "کپی پرامپت اصلی" [disabled]
+            - button "دریافت" [disabled]
+          - generic [ref=e340]: 6,341w · 45,535c
+      - generic [ref=e344]:
+        - generic [ref=e345]: پرامپت نهایی در حالت «تحقیق کامل» قفل است (مرحله 1 انجام نشده)
+        - generic [ref=e350]: ابتدا پاسخ معتبر مرحله ۱ را از هوش مصنوعی دریافت و Import کنید؛ تا آن زمان هیچ موتوری اجرا نمی‌شود.
+        - generic [ref=e351]: "پیشنهاد مغز داخلی: تکمیل و ثبت تنظیمات دستی تحقیق"
+        - generic [ref=e352]:
+          - button "رفتن به مرحله تحقیق" [ref=e353] [cursor=pointer]
+          - button "سوییچ به موضوع دستی" [ref=e358] [cursor=pointer]

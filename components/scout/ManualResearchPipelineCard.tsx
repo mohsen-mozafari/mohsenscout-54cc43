@@ -2438,7 +2438,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           )}
         </Text>
 
-        {!stage1SettingsGate.unlocked && onOpenSettings && (
+        {!stage1SettingsGate.unlocked && onOpenSettings && !(showAllSteps || activeStep === 1) && (
           <View style={styles.brainSmartRow}>
             <Text style={[styles.brainSmartHint, styles.faRtl]} numberOfLines={2}>
               {displayFaText(
@@ -2660,42 +2660,6 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                     )}
                   </Text>
                 )}
-              <View style={styles.btnGridRow}>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="دریافت"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<Download size={13} color={palette.quiet} strokeWidth={2} />}
-                  />
-                </View>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="کپی"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<Copy size={13} color={palette.quiet} strokeWidth={1.9} />}
-                  />
-                </View>
-              </View>
-              <View style={styles.btnGridRow}>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="چسباندن"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<ClipboardPaste size={13} color={palette.quiet} strokeWidth={1.9} />}
-                  />
-                </View>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="آپلود"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<FileUp size={13} color={palette.quiet} strokeWidth={1.9} />}
-                  />
-                </View>
-              </View>
               {onOpenSettings && (
                 <Action
                   title={
@@ -2799,24 +2763,6 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                 <Text style={[styles.warnLine, styles.faRtl, styles.flex1]}>
                   {displayFaText(stage1Auth.reasonFa)}
                 </Text>
-              </View>
-              <View style={styles.btnGridRow}>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="اجرای ۴ موتور"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<Play size={13} color={palette.quiet} strokeWidth={2} />}
-                  />
-                </View>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="ویرایش کوئری‌ها"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<Wrench size={13} color={palette.quiet} strokeWidth={1.9} />}
-                  />
-                </View>
               </View>
               {stage1Auth.reasonCode === 'request_mismatch' && (
                 <Action
@@ -2982,42 +2928,6 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                   )}
                 </Text>
               </View>
-              <View style={styles.btnGridRow}>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="دریافت"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<Download size={13} color={palette.quiet} strokeWidth={2} />}
-                  />
-                </View>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="کپی"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<Copy size={13} color={palette.quiet} strokeWidth={1.9} />}
-                  />
-                </View>
-              </View>
-              <View style={styles.btnGridRow}>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="چسباندن"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<ClipboardPaste size={13} color={palette.quiet} strokeWidth={1.9} />}
-                  />
-                </View>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="آپلود"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<FileUp size={13} color={palette.quiet} strokeWidth={1.9} />}
-                  />
-                </View>
-              </View>
               {!showAllSteps && (
                 <Action
                   title={`بازگشت به مرحله ${stage1Auth.authorized ? 2 : 1}`}
@@ -3102,42 +3012,6 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                 <Text style={[styles.warnLine, styles.faRtl, styles.flex1]}>
                   {displayFaText(stage4Auth.reasonFa)}
                 </Text>
-              </View>
-              <View style={styles.btnGridRow}>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="دریافت"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<Download size={13} color={palette.quiet} strokeWidth={2} />}
-                  />
-                </View>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="کپی"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<Copy size={13} color={palette.quiet} strokeWidth={1.9} />}
-                  />
-                </View>
-              </View>
-              <View style={styles.btnGridRow}>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="چسباندن"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<ClipboardPaste size={13} color={palette.quiet} strokeWidth={1.9} />}
-                  />
-                </View>
-                <View style={styles.btnCell}>
-                  <Action
-                    title="آپلود"
-                    disabled
-                    onPress={() => undefined}
-                    icon={<FileUp size={13} color={palette.quiet} strokeWidth={1.9} />}
-                  />
-                </View>
               </View>
               {!showAllSteps && stage4Auth.blockedByStage && (
                 <Action
