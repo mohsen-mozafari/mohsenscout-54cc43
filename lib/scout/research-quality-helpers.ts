@@ -101,6 +101,18 @@ export function validateAndDisambiguateQuery(params: {
     reasons.push('empty_query_fallback');
   }
 
+  // Preserve pure non-English (e.g. Persian) queries untouched so callers translate them
+  // rather than mutating them with English anchor tokens.
+  const hasLatin = /[a-z]/i.test(q);
+  const hasNonLatin = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(q);
+  if (hasNonLatin && !hasLatin) {
+    return {
+      query: q,
+      adjusted: false,
+      reasons: ['non_english_query_preserved_for_translation'],
+    };
+  }
+
   if (NOISE_QUERY_TERM_RE.test(q)) {
     q = q.replace(NOISE_QUERY_TERM_RE, '').replace(/\s+/g, ' ').trim();
     adjusted = true;
@@ -126,16 +138,22 @@ export function validateAndDisambiguateQuery(params: {
     reasons.push('anchored_short_topic_query');
   }
 
-  // Detect explicit historical year in query contradicting narrow `days` filter
+  // Detect explicit historical year (>=2 years ago) contradicting narrow `days` filter.
+  // Ignore future years and 1-year-old years (e.g. "2025" in 2026) so intentional recent filters stay intact.
   const yearMatches = q.match(/\b(19\d\d|20[0-2]\d)\b/g);
   if (yearMatches && typeof params.days === 'number' && params.days > 0) {
-    const oldestMentioned = Math.min(...yearMatches.map((y) => Number.parseInt(y, 10)));
-    const ageYears = currentYear - oldestMentioned;
-    if (Number.isFinite(ageYears) && ageYears >= 1 && params.days < ageYears * 365 + 180) {
-      suggestedDays = 0; // Remove restrictive date filter so older benchmark videos can match
-      yearContradictionFixed = true;
-      adjusted = true;
-      reasons.push(`widened_days_for_year_${oldestMentioned}`);
+    const pastYears = yearMatches
+      .map((y) => Number.parseInt(y, 10))
+      .filter((y) => Number.isFinite(y) && y <= currentYear);
+    if (pastYears.length > 0) {
+      const oldestMentioned = Math.min(...pastYears);
+      const ageYears = currentYear - oldestMentioned;
+      if (ageYears >= 2 && params.days < ageYears * 365 + 180) {
+        suggestedDays = 0; // Remove restrictive date filter so older benchmark videos can match
+        yearContradictionFixed = true;
+        adjusted = true;
+        reasons.push(`widened_days_for_year_${oldestMentioned}`);
+      }
     }
   }
 
@@ -196,6 +214,7 @@ export function isLikelyShortsFarmOrOffTopicCandidate(params: {
   channelTitle?: string | null;
   videoTitle?: string | null;
   durationSec?: number | null;
+  allowShorts?: boolean;
 }): boolean {
   const ch = (params.channelTitle ?? '').trim();
   const title = (params.videoTitle ?? '').trim();
@@ -203,6 +222,12 @@ export function isLikelyShortsFarmOrOffTopicCandidate(params: {
   if (SHORTS_FARM_CHANNEL_RE.test(ch)) return true;
   if (SHORTS_HASH_OR_MEME_RE.test(title)) {
     if (
+      params.allowShorts &&
+      /(?:^|\s)#shorts\b/i.test(title) &&
+      !/\b(?:joke|meme|funny)\s+compilations?\b|\bfunny\s+clips?\b/i.test(title)
+    ) {
+      // Allow legitimate science #shorts when Shorts mode is active
+    } else if (
       typeof params.durationSec !== 'number' ||
       !Number.isFinite(params.durationSec) ||
       params.durationSec <= 180
@@ -210,7 +235,7 @@ export function isLikelyShortsFarmOrOffTopicCandidate(params: {
       return true;
     }
   }
-  if (typeof params.durationSec === 'number' && Number.isFinite(params.durationSec)) {
+  if (!params.allowShorts && typeof params.durationSec === 'number' && Number.isFinite(params.durationSec)) {
     if (params.durationSec > 0 && params.durationSec <= 90 && SHORT_CLIP_TITLE_RE.test(title)) {
       return true;
     }
@@ -372,6 +397,11 @@ export function extractVideoIdFromPythonRow(row: Record<string, unknown>): strin
 export function canonicalizeWebUrl(url: string): string {
   try {
     const u = new URL(url.trim());
+    if (u.protocol === 'http:') u.protocol = 'https:';
+    u.hostname = u.hostname.replace(/^www\./i, '').toLowerCase();
+    if (u.pathname.length > 1) {
+      u.pathname = u.pathname.replace(/\/+$/, '') || '/';
+    }
     u.hash = '';
     const dropParams = [
       'utm_source',
@@ -379,9 +409,16 @@ export function canonicalizeWebUrl(url: string): string {
       'utm_campaign',
       'utm_term',
       'utm_content',
+      'utm_id',
       'fbclid',
+      'gclid',
+      'mc_cid',
+      'mc_eid',
+      'ref',
+      'si',
     ];
     for (const p of dropParams) u.searchParams.delete(p);
+    u.searchParams.sort();
     return u.toString().replace(/\/+$/, '').toLowerCase();
   } catch {
     return url.trim().toLowerCase().replace(/\/+$/, '');
@@ -391,14 +428,17 @@ export function canonicalizeWebUrl(url: string): string {
 export function countUniqueWebDomains(sources: readonly ExternalWebSource[]): number {
   const domains = new Set<string>();
   for (const s of sources) {
-    if (s.domain) {
-      domains.add(s.domain.toLowerCase());
-      continue;
-    }
     try {
-      domains.add(new URL(s.url).hostname.replace(/^www\./i, '').toLowerCase());
+      const host = new URL(s.url).hostname.replace(/^www\./i, '').toLowerCase();
+      if (host) {
+        domains.add(host);
+        continue;
+      }
     } catch {
-      // ignore malformed URL
+      // fall back to declared domain below
+    }
+    if (s.domain) {
+      domains.add(s.domain.replace(/^www\./i, '').toLowerCase());
     }
   }
   return domains.size;
@@ -424,7 +464,8 @@ const INSTITUTIONAL_PRESS_HOST_RE =
 
 const PRESS_RELEASE_PATH_RE = /\/(?:news|press-releases?|press|releases?|news-releases?)(?:\/|$)/i;
 const STANDARD_DOI_RE = /^10\.\d{4,9}\/[-._;()/:A-Z0-9]+$/i;
-const ARXIV_SELF_DOI_RE = /^10\.48550\/arXiv\./i;
+const NON_PEER_REVIEWED_DOI_RE =
+  /^10\.(?:48550\/arXiv\.|5281\/zenodo\.|6084\/m9\.figshare\.|31234\/|31219\/|1101\/|21203\/|2139\/ssrn\.|20944\/preprints|17605\/osf\.io|9999\/)/i;
 
 export function hasValidPeerReviewedJournalDoi(rawDoi: string | undefined | null): boolean {
   if (!rawDoi) return false;
@@ -434,7 +475,7 @@ export function hasValidPeerReviewedJournalDoi(rawDoi: string | undefined | null
     .replace(/^doi:\s*/i, '')
     .trim();
   if (!cleaned) return false;
-  if (ARXIV_SELF_DOI_RE.test(cleaned)) return false;
+  if (NON_PEER_REVIEWED_DOI_RE.test(cleaned)) return false;
   return STANDARD_DOI_RE.test(cleaned);
 }
 
@@ -713,19 +754,17 @@ export function assessExternalWebSourceQuality(
     const cls = classifyScientificWebSource(s);
     if (cls.host) domains.add(cls.host);
 
+    const isAuthoritativeHost = cls.host ? AUTHORITATIVE_SCIENCE_DOMAIN_RE.test(cls.host) : false;
     const isPeerOrPrimaryDomain =
-      cls.peerReviewed ||
-      cls.normalizedSourceType === 'primary' ||
-      cls.normalizedSourceType === 'institutional' ||
-      cls.normalizedSourceType === 'peer_reviewed' ||
+      isAuthoritativeHost ||
       cls.hasJournalDoi ||
-      (cls.host ? AUTHORITATIVE_SCIENCE_DOMAIN_RE.test(cls.host) : false);
+      (cls.normalizedSourceType === 'institutional' && isAuthoritativeHost);
 
     if (
       cls.isPreprint &&
       !cls.peerReviewed &&
       !cls.hasJournalDoi &&
-      !/(?:nasa\.gov|esa\.int|nature\.com|science\.org)/i.test(cls.host)
+      !/(?:^|\.)(?:nasa\.gov|esa\.int|nature\.com|science\.org)$/i.test(cls.host)
     ) {
       preprintOnlyCount += 1;
     } else if (isPeerOrPrimaryDomain) {
@@ -1164,7 +1203,6 @@ export function mergeProjectResearchSessions(
         rejectedIds.add(canonicalizeWebUrl(rawId).toLowerCase());
       }
     }
-    if (r.label?.trim()) rejectedIds.add(r.label.trim().toLowerCase());
   }
 
   const sourceMap = new Map<string, ExternalWebSource>();

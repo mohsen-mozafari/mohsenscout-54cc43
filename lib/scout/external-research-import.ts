@@ -1230,7 +1230,15 @@ function normalizeWebSources(
       snippet: src.snippet?.trim() || undefined,
       supportsClaim: src.supportsClaim?.trim() || undefined,
       caveats: src.caveats?.trim() || undefined,
-      epistemicStatus: src.epistemicStatus ?? (cls.isPreprint ? 'hypothesis' : 'news'),
+      epistemicStatus:
+        src.epistemicStatus ??
+        (cls.isPreprint
+          ? 'hypothesis'
+          : src.sourceType === 'peer_reviewed' ||
+              src.sourceType === 'primary' ||
+              src.sourceType === 'institutional'
+            ? 'measured'
+            : 'news'),
       isPreprint: cls.isPreprint,
       peerReviewed: cls.peerReviewed,
       verificationStatus: 'ai_reported_unverified',
@@ -1706,13 +1714,21 @@ export function validateAndImportCurationResponse(params: {
 
   for (const r of parsed.data.rejectedRecords ?? []) {
     if (r.engineId === 'externalWebDiscovery') {
-      const rKey = `${r.engineId}:${r.recordId}`;
+      const rawId = r.recordId.trim();
+      const looksLikeUrl = /^[a-z][a-z0-9+.-]*:/i.test(rawId);
+      if (looksLikeUrl && !isSafeHttpUrl(rawId)) {
+        invalidRefsRejected += 1;
+        warnings.push(`لینک ناامن در rejectedRecords (externalWebDiscovery) رد شد: ${r.recordId}`);
+        continue;
+      }
+      const canonId = isSafeHttpUrl(rawId) ? canonicalizeWebUrl(rawId) : rawId;
+      const rKey = `${r.engineId}:${canonId}`;
       if (rejectedKeySet.has(rKey)) continue;
       rejectedKeySet.add(rKey);
       rejectedItems.push({
         tab: r.engineId,
         label: r.label ?? r.recordId,
-        idOrHandle: r.recordId,
+        idOrHandle: canonId,
         reason: r.reason,
       });
       continue;
@@ -1856,6 +1872,28 @@ export function validateAndImportCurationResponse(params: {
     }
   }
 
+  // Cross-engine videoId contradiction check: warn when the same videoId is both selected in one engine and rejected in another
+  const rejectedVideoIds = new Map<string, string>();
+  for (const rej of rejectedItems) {
+    if (rej.tab === 'youtubeSearch' || rej.tab === 'opportunityRadar' || rej.tab === 'pythonScout') {
+      if (rej.idOrHandle?.trim()) {
+        rejectedVideoIds.set(rej.idOrHandle.trim(), rej.tab);
+      }
+    }
+  }
+  const warnedCrossEngineIds = new Set<string>();
+  for (const acc of acceptedVideos) {
+    const vid = acc.videoId?.trim();
+    if (!vid || warnedCrossEngineIds.has(vid)) continue;
+    const rejEngine = rejectedVideoIds.get(vid);
+    if (rejEngine && rejEngine !== acc.tab) {
+      warnedCrossEngineIds.add(vid);
+      warnings.push(
+        `تعارض بین‌موتوری: ویدیوی ${vid} در ${acc.tab} انتخاب و هم‌زمان در ${rejEngine} رد شده است.`,
+      );
+    }
+  }
+
   // BUG-11: Reconcile engineCoverage.relevantCount against actual valid selectedRecords after filtering fake/conflicting/duplicate IDs
   if (parsed.data.engineCoverage && parsed.data.engineCoverage.length > 0) {
     const actualSelectedByEngine: Record<EngineId, number> = {
@@ -1864,9 +1902,16 @@ export function validateAndImportCurationResponse(params: {
       pythonScout: acceptedVideos.filter((v) => v.tab === 'pythonScout').length,
       channelAnalyzer: acceptedChannels.length,
     };
+    const actualRejectedByEngine: Record<EngineId, number> = {
+      youtubeSearch: rejectedItems.filter((r) => r.tab === 'youtubeSearch').length,
+      opportunityRadar: rejectedItems.filter((r) => r.tab === 'opportunityRadar').length,
+      pythonScout: rejectedItems.filter((r) => r.tab === 'pythonScout').length,
+      channelAnalyzer: rejectedItems.filter((r) => r.tab === 'channelAnalyzer').length,
+    };
     const reconciliationErrors: string[] = [];
     for (const cov of parsed.data.engineCoverage) {
       const actualSelected = actualSelectedByEngine[cov.engineId];
+      const actualRejected = actualRejectedByEngine[cov.engineId];
       if (parsed.data.qualityPassed && cov.relevantCount !== actualSelected) {
         reconciliationErrors.push(
           `تعارض engineCoverage برای ${cov.engineId}: relevantCount (${cov.relevantCount}) با تعداد واقعی رکوردهای انتخاب‌شده در selectedRecords (${actualSelected}) برابر نیست.`,
@@ -1874,6 +1919,11 @@ export function validateAndImportCurationResponse(params: {
       } else if (!parsed.data.qualityPassed && cov.relevantCount > actualSelected) {
         warnings.push(
           `هشدار Stage B برای ${cov.engineId}: relevantCount (${cov.relevantCount}) از تعداد selectedRecords معتبر (${actualSelected}) بیشتر است.`,
+        );
+      }
+      if (cov.rejectedCount > actualRejected) {
+        warnings.push(
+          `هشدار پوشش ردشده‌ها برای ${cov.engineId}: rejectedCount (${cov.rejectedCount}) از تعداد رکوردهای ثبت‌شده در rejectedRecords (${actualRejected}) بیشتر است.`,
         );
       }
     }
@@ -1936,7 +1986,15 @@ export function validateAndImportCurationResponse(params: {
     arxivId: src.arxivId,
     caveats: src.caveats,
     keyFact: src.snippet ?? src.supportsClaim ?? src.title,
-    epistemicStatus: src.epistemicStatus ?? 'news',
+    epistemicStatus:
+      src.epistemicStatus ??
+      (src.isPreprint
+        ? 'hypothesis'
+        : src.sourceType === 'peer_reviewed' ||
+            src.sourceType === 'primary' ||
+            src.sourceType === 'institutional'
+          ? 'measured'
+          : 'news'),
     isPreprint: src.isPreprint,
     peerReviewed: src.peerReviewed,
     verificationStatus: 'ai_reported_unverified',
@@ -2364,13 +2422,19 @@ export function validateAndImportScriptAuditResponse(params: {
     parsed.data.overallScore >= 80 &&
     effectivePolicyScore < 50
   ) {
+    const hasExplicitPolicySafetyScore = typeof parsed.data.policySafetyScore === 'number';
     if (criticalIssuesCount > 0) {
       consistencyErrors.push(
         `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با امتیاز ایمنی پالیسی پایین (${effectivePolicyScore}) و وجود خطای بحرانی هم‌خوانی ندارد.`,
       );
+    } else if (hasExplicitPolicySafetyScore && parsed.data.overallScore >= 85) {
+      consistencyErrors.push(
+        `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با policySafetyScore پایین (${parsed.data.policySafetyScore}) هم‌خوانی ندارد.`,
+      );
     } else {
-      const policyFieldName =
-        typeof parsed.data.policySafetyScore === 'number' ? 'policySafetyScore' : 'policyRiskScore';
+      const policyFieldName = hasExplicitPolicySafetyScore
+        ? 'policySafetyScore'
+        : 'policyRiskScore';
       warnings.push(
         `هشدار مقیاس امتیاز پالیسی: امتیاز کل ${parsed.data.overallScore} است ولی ${policyFieldName}=${effectivePolicyScore} گزارش شده (اگر AI به اشتباه مقیاس «ریسک کمتر = عدد کمتر» را نوشته، ایمنی پالیسی بالاست؛ طبق قرارداد ۱۰۰ یعنی کاملاً ایمن).`,
       );

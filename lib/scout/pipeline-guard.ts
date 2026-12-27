@@ -440,17 +440,15 @@ export function verifySnapshotLinkage(params: {
     return { linked: true, stale: false, reasonFa: '' };
   }
 
-  const latestFollowupImport = findLatestValidImport(session, 'followup');
-  if (
-    latestFollowupImport &&
-    snapshot.planRequestId === latestFollowupImport.requestId &&
-    fingerprintMatches(
-      currentFingerprint,
-      latestFollowupImport.projectFingerprint,
-      latestFollowupImport.researchFingerprint,
-    ) &&
-    Boolean(findPackageByRequestId(session, 'followup', latestFollowupImport.requestId))
-  ) {
+  const matchingFollowupImport = (session.imports ?? []).find(
+    (imp) =>
+      imp.stage === 'followup' &&
+      imp.valid &&
+      imp.requestId === snapshot.planRequestId &&
+      fingerprintMatches(currentFingerprint, imp.projectFingerprint, imp.researchFingerprint) &&
+      Boolean(findPackageByRequestId(session, 'followup', imp.requestId)),
+  );
+  if (matchingFollowupImport) {
     return { linked: true, stale: false, reasonFa: '' };
   }
 

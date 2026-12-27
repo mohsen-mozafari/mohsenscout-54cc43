@@ -3,7 +3,7 @@ import {
   loadChannelAnalysis,
   type ChannelAnalysis,
 } from './channel-analysis';
-import { buildFourEngineSnapshot } from './four-engine-research';
+import { buildFourEngineSnapshot, type RadarRunInput } from './four-engine-research';
 import { analyzeOpportunityVideos, type OpportunityAnalysis } from './opportunity';
 import { fingerprintMatches } from './pipeline-guard';
 import { acquireSharedResourceSlot } from './pipeline-runtime-store';
@@ -137,6 +137,7 @@ export function discoverTopChannelsFromLocalData(params: {
   brief?: string;
   maxTotal?: number;
   maxBackups?: number;
+  allowShorts?: boolean;
 }): CoordinatorChannelDiscovery {
   const maxTotal = Math.max(1, Math.min(12, params.maxTotal ?? 3));
   const maxBackups = Math.max(0, Math.min(8, params.maxBackups ?? 5));
@@ -192,6 +193,7 @@ export function discoverTopChannelsFromLocalData(params: {
         channelTitle: candidate.channelTitle,
         videoTitle: candidate.videoTitle,
         durationSec: candidate.durationSec,
+        allowShorts: params.allowShorts,
       })
     ) {
       return;
@@ -206,6 +208,7 @@ export function discoverTopChannelsFromLocalData(params: {
           views: candidate.views,
           viewsPerSub: candidate.viewsPerSub,
           momentumScore: candidate.momentumScore,
+          allowShorts: params.allowShorts,
         })
       : null;
     if (coherence && coherence.isNoise) return;
@@ -457,8 +460,10 @@ function isLikelyQuotaErrorMessage(msg: string): boolean {
 }
 
 function isTimeoutErrorMessage(err: unknown): boolean {
+  if (isAbortError(err)) return false;
   const msg = err instanceof Error ? err.message : String(err);
-  return /timeout|timed?\s*out|aborted/i.test(msg);
+  if (/\babort(?:ed)?\b/i.test(msg) && !/timeout|timed?\s*out/i.test(msg)) return false;
+  return /timeout|timed?\s*out/i.test(msg);
 }
 
 function cleanQueryAfterPersianStrip(raw: string): {
@@ -661,6 +666,7 @@ export async function runFourLocalEnginesFromPlan(params: {
     ytError?: string;
     ytSkippedReason?: string;
     radarAnalysis: OpportunityAnalysis | null;
+    radarRuns: RadarRunInput[];
     radarError?: string;
     radarSkippedReason?: string;
     pythonResponse: AndroidPythonScoutResponse | null;
@@ -672,6 +678,7 @@ export async function runFourLocalEnginesFromPlan(params: {
   } = {
     ytVideos: [],
     radarAnalysis: null,
+    radarRuns: [],
     pythonResponse: null,
     channelAnalyses: [],
     channelErrors: [],
@@ -889,28 +896,33 @@ export async function runFourLocalEnginesFromPlan(params: {
               const altQuery = recoveryQueries[0];
               if (altQuery) {
                 ytFinalQueriesTried.add(altQuery.toLowerCase());
-                const recovered = await runWithTransientRetry({
-                  fn: () => ytFn(altQuery, ytOpts, youtubeApiKey, signal),
-                  maxRetries: 0,
-                  baseDelayMs: 0,
-                  signal,
-                });
-                if (recovered.value.length > 0) {
-                  if (asyncResults.ytVideos.length === 0) {
-                    asyncResults.ytVideos = recovered.value;
-                  } else {
-                    const seenIds = new Set(recovered.value.map((v) => v.id));
-                    asyncResults.ytVideos = [
-                      ...recovered.value,
-                      ...asyncResults.ytVideos.filter((v) => !seenIds.has(v.id)),
-                    ];
+                try {
+                  const recovered = await runWithTransientRetry({
+                    fn: () => ytFn(altQuery, ytOpts, youtubeApiKey, signal),
+                    maxRetries: 0,
+                    baseDelayMs: 0,
+                    signal,
+                  });
+                  if (recovered.value.length > 0) {
+                    if (asyncResults.ytVideos.length === 0) {
+                      asyncResults.ytVideos = recovered.value;
+                    } else {
+                      const seenIds = new Set(recovered.value.map((v) => v.id));
+                      asyncResults.ytVideos = [
+                        ...recovered.value,
+                        ...asyncResults.ytVideos.filter((v) => !seenIds.has(v.id)),
+                      ];
+                    }
+                    ytFinalQuery = altQuery;
+                    warnings.push(
+                      ytNoiseOnly
+                        ? `نتایج اولیه YouTube Search هم‌موضوع نبود؛ با کوئری علمی جایگزین («${altQuery}») تقویت شد.`
+                        : `YouTube Search با کوئری جایگزین خودکار («${altQuery}») بازیابی شد.`,
+                    );
                   }
-                  ytFinalQuery = altQuery;
-                  warnings.push(
-                    ytNoiseOnly
-                      ? `نتایج اولیه YouTube Search هم‌موضوع نبود؛ با کوئری علمی جایگزین («${altQuery}») تقویت شد.`
-                      : `YouTube Search با کوئری جایگزین خودکار («${altQuery}») بازیابی شد.`,
-                  );
+                } catch (recErr: unknown) {
+                  const recMsg = recErr instanceof Error ? recErr.message : String(recErr);
+                  warnings.push(`بازیابی خودکار YouTube Search («${altQuery}») ناموفق بود: ${recMsg}`);
                 }
               }
             }
@@ -975,6 +987,13 @@ export async function runFourLocalEnginesFromPlan(params: {
               signal,
             });
             asyncResults.radarAnalysis = firstPass.value;
+            asyncResults.radarRuns.push({
+              query: radarQueryCheck.query,
+              options: radarOpts,
+              analysis: firstPass.value,
+              fromCache: false,
+              retrievedAt: new Date().toISOString(),
+            });
             const firstCandidates = asyncResults.radarAnalysis?.candidates ?? [];
             for (const c of firstCandidates) {
               if (!c?.video?.id) continue;
@@ -1019,6 +1038,13 @@ export async function runFourLocalEnginesFromPlan(params: {
                     signal,
                   });
                   const extraCandidates = extraPass.value?.candidates ?? [];
+                  asyncResults.radarRuns.push({
+                    query: fanItem.query,
+                    options: radarOpts,
+                    analysis: extraPass.value,
+                    fromCache: false,
+                    retrievedAt: new Date().toISOString(),
+                  });
                   for (const c of extraCandidates) {
                     if (!c?.video?.id) continue;
                     recordQueryFanOutHit(
@@ -1088,34 +1114,57 @@ export async function runFourLocalEnginesFromPlan(params: {
               const altQuery = recoveryQueries[0];
               if (altQuery) {
                 radarFinalQueriesTried.add(altQuery.toLowerCase());
-                const recovered = await runWithTransientRetry({
-                  fn: () => radarFn(altQuery, radarOpts, youtubeApiKey, signal),
-                  maxRetries: 0,
-                  baseDelayMs: 0,
-                  signal,
-                });
-                if ((recovered.value?.candidates?.length ?? 0) > 0) {
-                  const prevCands = asyncResults.radarAnalysis?.candidates ?? [];
-                  const mergedCandMap = new Map(
-                    recovered.value.candidates.map((c) => [c.video.id, c]),
-                  );
-                  for (const c of prevCands) {
-                    if (!mergedCandMap.has(c.video.id)) mergedCandMap.set(c.video.id, c);
+                try {
+                  const recovered = await runWithTransientRetry({
+                    fn: () => radarFn(altQuery, radarOpts, youtubeApiKey, signal),
+                    maxRetries: 0,
+                    baseDelayMs: 0,
+                    signal,
+                  });
+                  if ((recovered.value?.candidates?.length ?? 0) > 0) {
+                    asyncResults.radarRuns.push({
+                      query: altQuery,
+                      options: radarOpts,
+                      analysis: recovered.value,
+                      fromCache: false,
+                      retrievedAt: new Date().toISOString(),
+                    });
+                    const prevCands = asyncResults.radarAnalysis?.candidates ?? [];
+                    const mergedCandMap = new Map(
+                      recovered.value.candidates.map((c) => [c.video.id, c]),
+                    );
+                    for (const c of prevCands) {
+                      if (!mergedCandMap.has(c.video.id)) mergedCandMap.set(c.video.id, c);
+                    }
+                    asyncResults.radarAnalysis = {
+                      ...recovered.value,
+                      candidates: [...mergedCandMap.values()],
+                    };
+                    radarFinalQuery = altQuery;
+                    warnings.push(
+                      radarNoiseOnly
+                        ? `نتایج اولیه Opportunity Radar نویز موضوعی داشت؛ با کوئری علمی («${altQuery}») تقویت شد.`
+                        : `Opportunity Radar با کوئری جایگزین خودکار («${altQuery}») بازیابی شد.`,
+                    );
                   }
-                  asyncResults.radarAnalysis = {
-                    ...recovered.value,
-                    candidates: [...mergedCandMap.values()],
-                  };
-                  radarFinalQuery = altQuery;
+                } catch (recErr: unknown) {
+                  const recMsg = recErr instanceof Error ? recErr.message : String(recErr);
                   warnings.push(
-                    radarNoiseOnly
-                      ? `نتایج اولیه Opportunity Radar نویز موضوعی داشت؛ با کوئری علمی («${altQuery}») تقویت شد.`
-                      : `Opportunity Radar با کوئری جایگزین خودکار («${altQuery}») بازیابی شد.`,
+                    `بازیابی خودکار Opportunity Radar («${altQuery}») ناموفق بود: ${recMsg}`,
                   );
                 }
               }
             }
-            const count = asyncResults.radarAnalysis?.candidates?.length ?? 0;
+            const uniqueRadarIds = new Set<string>();
+            for (const run of asyncResults.radarRuns) {
+              for (const c of run.analysis?.candidates ?? []) {
+                if (c?.video?.id) uniqueRadarIds.add(c.video.id);
+              }
+            }
+            const count =
+              uniqueRadarIds.size > 0
+                ? uniqueRadarIds.size
+                : (asyncResults.radarAnalysis?.candidates?.length ?? 0);
             statuses.opportunityRadar = count > 0 ? 'complete' : 'empty';
             const radarFanFailedCount = executionLog.filter(
               (entry) =>
@@ -1133,13 +1182,22 @@ export async function runFourLocalEnginesFromPlan(params: {
             statuses.opportunityRadar = 'failed';
             warnings.push(`Opportunity Radar ناموفق بود: ${asyncResults.radarError}`);
           }
+          const finalUniqueRadarCount = (() => {
+            const ids = new Set<string>();
+            for (const run of asyncResults.radarRuns) {
+              for (const c of run.analysis?.candidates ?? []) {
+                if (c?.video?.id) ids.add(c.video.id);
+              }
+            }
+            return ids.size > 0 ? ids.size : (asyncResults.radarAnalysis?.candidates?.length ?? 0);
+          })();
           executionLog.push({
             engineId: 'opportunityRadar',
             runId,
             status: statuses.opportunityRadar,
             queryOrTarget: radarFinalQuery,
             durationMs: Date.now() - started,
-            recordCount: asyncResults.radarAnalysis?.candidates?.length ?? 0,
+            recordCount: finalUniqueRadarCount,
             fromCache: false,
             error: asyncResults.radarError,
             executedAt: new Date().toISOString(),
@@ -1177,10 +1235,17 @@ export async function runFourLocalEnginesFromPlan(params: {
           });
           const rawPyTopic = plan.pythonScout.topic.trim();
           const pyQuery = preserveAiQueries
-            ? rawPyTopic
-                .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
-                .replace(/\s+/g, ' ')
-                .trim()
+            ? (() => {
+                const cleaned = cleanQueryAfterPersianStrip(rawPyTopic);
+                if (cleaned.adjusted) {
+                  warnings.push(
+                    cleaned.query
+                      ? `کاراکترهای فارسی از موضوع Python Scout پاک‌سازی شدند: «${cleaned.query}»`
+                      : 'موضوع Python Scout پس از پاک‌سازی کاراکترهای فارسی خالی شد و این موتور رد شد.',
+                  );
+                }
+                return cleaned.query;
+              })()
             : validateAndDisambiguateQuery({
                 query: stripPersianForEnglishQuery(
                   rawPyTopic || params.topic,
@@ -1193,6 +1258,16 @@ export async function runFourLocalEnginesFromPlan(params: {
           if (!pyFinalTopic) {
             asyncResults.pythonSkippedReason = 'Python Scout topic is empty after sanitization.';
             statuses.pythonScout = 'skipped';
+            executionLog.push({
+              engineId: 'pythonScout',
+              runId,
+              status: 'skipped',
+              queryOrTarget: rawPyTopic,
+              durationMs: Date.now() - started,
+              recordCount: 0,
+              fromCache: false,
+              executedAt: new Date().toISOString(),
+            });
             return;
           }
           let releasePythonSlot: (() => void) | null = null;
@@ -1316,6 +1391,8 @@ export async function runFourLocalEnginesFromPlan(params: {
       existingSnapshot: params.existingSnapshot,
       topic: params.topic,
       maxTotal: Math.max(3, Math.min(10, plan.channelAnalyzerTargets.length)),
+      allowShorts:
+        plan.youtubeSearch.duration === 'short' || plan.opportunityRadar.duration === 'short',
     });
     const hasNewFollowupTargets =
       existingChannelMap.size > 0 &&
@@ -1590,6 +1667,7 @@ export async function runFourLocalEnginesFromPlan(params: {
     radarQuery: radarFinalQuery,
     radarOptions: radarOpts,
     radarAnalysis: asyncResults.radarAnalysis,
+    ...(asyncResults.radarRuns.length > 0 ? { radarRuns: asyncResults.radarRuns } : {}),
     radarError: asyncResults.radarError,
     radarSkippedReason: asyncResults.radarSkippedReason,
     pythonTopic: pyFinalTopic,

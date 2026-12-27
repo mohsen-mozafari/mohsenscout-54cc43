@@ -1,6 +1,6 @@
 import { collectSnapshotUrls, formatFourEngineSnapshotForPrompt } from './four-engine-research';
 import { evaluateLocalCompletenessGate } from './research-coordinator';
-import { toEnglishPromptDiagnostic } from './research-quality-helpers';
+import { canonicalizeWebUrl, toEnglishPromptDiagnostic } from './research-quality-helpers';
 import type { ExternalResearchSession } from './research-types';
 import type { LiveResearchSummary } from './live-research-types';
 import {
@@ -589,20 +589,28 @@ function countWords(text: string): number {
   return trimmed.split(/\s+/).length;
 }
 
+const OFFICIAL_SPACE_HOST_RE =
+  /(?:^|\.)(?:nasa\.gov|esa\.int|webbtelescope\.org|hubblesite\.org|stsci\.edu|jpl\.nasa\.gov|arxiv\.org|nature\.com|science\.org|iopscience\.iop\.org|eso\.org|cern\.ch)$/i;
+const STRICT_OFFICIAL_PUBLISHER_RE =
+  /^(?:nasa|esa|european space agency|stsci|space telescope science institute|jpl|jet propulsion laboratory|arxiv|nature|science|eso|european southern observatory|cern)(?:\s*(?:\/|-|—|:)\s*.+)?$/i;
+
 function isOfficialSpaceFindingUrl(url: string, sourceName: string): boolean {
-  return (
-    /(?:nasa\.gov|esa\.int|webbtelescope\.org|hubblesite\.org|stsci\.edu|jpl\.nasa\.gov|arxiv\.org|nature\.com|science\.org|iopscience\.iop\.org|eso\.org|cern\.ch)/i.test(
-      url,
-    ) || /\b(?:nasa|esa|stsci|jpl|arxiv|nature|science|eso|cern)\b/i.test(sourceName)
-  );
+  const trimmedUrl = url.trim();
+  if (trimmedUrl) {
+    try {
+      const host = new URL(trimmedUrl).hostname.replace(/^www\./i, '').toLowerCase();
+      return OFFICIAL_SPACE_HOST_RE.test(host);
+    } catch {
+      return false;
+    }
+  }
+  return STRICT_OFFICIAL_PUBLISHER_RE.test(sourceName.trim());
 }
 
 function normalizeAuditSourceUrl(raw?: string | null): string {
-  return (raw ?? '')
-    .trim()
-    .toLowerCase()
-    .replace(/#.*$/, '')
-    .replace(/\/+$/, '');
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  return canonicalizeWebUrl(trimmed);
 }
 
 function buildDataAudit(params: {

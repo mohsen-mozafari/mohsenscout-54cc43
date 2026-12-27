@@ -180,6 +180,38 @@ const STOP_WORDS = new Set([
   'astrophysics',
   'nasa',
   'esa',
+  'talks',
+  'talk',
+  'something',
+  'weird',
+  'vs',
+  'update',
+  'found',
+  'find',
+  'second',
+  'seconds',
+  'minute',
+  'minutes',
+  'hour',
+  'hours',
+  'day',
+  'days',
+  'year',
+  'years',
+  'way',
+  'ways',
+  'reason',
+  'reasons',
+  'happens',
+  'happened',
+  'watch',
+  'today',
+  'latest',
+  'breaking',
+  'new',
+  'wild',
+  'crazy',
+  'insane',
   'در',
   'به',
   'از',
@@ -634,6 +666,16 @@ const BILINGUAL_CONCEPT_MAP: ReadonlyArray<{
     enTokens: ['cryovolcano', 'plume', 'ice'],
     queryPhrase: 'cryovolcanism icy moons',
   },
+  {
+    faPattern: /(?:^|[^\u0600-\u06FF])زمین(?:$|[^\u0600-\u06FF])/,
+    enTokens: ['earth', 'planet', 'planetary'],
+    queryPhrase: 'Earth planet',
+  },
+  {
+    faPattern: /می[\s‌]*چرخد|چرخش|دوران/,
+    enTokens: ['spin', 'rotation', 'rotate'],
+    queryPhrase: 'rotation spin',
+  },
 ];
 
 const SCIENCE_ANCHOR_RE =
@@ -669,7 +711,8 @@ export interface TopicSemanticProfile {
 }
 
 function tokenizeNormalized(text: string): string[] {
-  return normalizeTextForBrain(text)
+  const withoutPossessive = (text || '').replace(/['’`]s\b/gi, '');
+  return normalizeTextForBrain(withoutPossessive)
     .split(/[^a-z0-9\u0600-\u06ff-]+/i)
     .map((t) => t.replace(/^-+|-+$/g, ''))
     .filter((t) => t.length >= 2 && !STOP_WORDS.has(t));
@@ -821,6 +864,7 @@ export function scoreCandidateCoherence(
     views?: number | null;
     viewsPerSub?: number | null;
     momentumScore?: number | null;
+    allowShorts?: boolean;
   },
 ): CandidateCoherenceScore {
   const title = (candidate.title ?? '').trim();
@@ -837,6 +881,7 @@ export function scoreCandidateCoherence(
       channelTitle: channel,
       videoTitle: title,
       durationSec: candidate.durationSec,
+      allowShorts: candidate.allowShorts,
     }) ||
     homonymEval.isHomonymNoise ||
     (!SCIENCE_ANCHOR_RE.test(corpusLower) && HOMONYM_OR_OFFTOPIC_NOISE_RE.test(corpusLower));
