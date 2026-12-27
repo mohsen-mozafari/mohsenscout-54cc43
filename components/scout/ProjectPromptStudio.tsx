@@ -288,20 +288,8 @@ export function ProjectPromptStudio({
     [project.id],
   );
 
-  // Reset component-local transient inputs/candidates whenever switching projects in-place
-  // so Project A's Phase 1 drafts, notices, or file-picker candidates never leak into Project B.
-  useEffect(() => {
-    setManualTranslateNote('');
-    setTranslatingManual(false);
-    setPhase1ImportOpen(false);
-    setPhase1RawInput('');
-    setPhase1ParsedOptions([]);
-    setPhase1ImportNotice('');
-    setPhase1SafCandidates(null);
-    setScriptAuditSafCandidates(null);
-    setScriptCheckSafCandidates(null);
-    setProjectMenuOpen(false);
-  }, [project.id]);
+  // Transient local inputs, notices, and file-picker candidates reset cleanly when switching
+  // projects because app/project-prompt.tsx mounts <ProjectPromptStudio key={activeProject.id} />.
 
   const storedResearchSession = useResearch((s) => s.researchSessionsByProject[project.id] ?? null);
   const otherEpisodeTitlesSignature = useResearch((s) =>

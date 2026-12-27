@@ -502,16 +502,18 @@ void test('Stage D word-budget hint reuses TARGET_WORD_BUDGETS from channel-blue
   assert.ok(pkgShort.content.includes(TARGET_WORD_BUDGETS['30-45s'].targetWordsEn));
 });
 
-void test('Studio state reset, deduped persistPrefs, ManualResearchPipelineCard step-3/fingerprint/pruning, and CI test script parity', async () => {
-  const [studioSrc, cardSrc, pkgRaw, testFiles] = await Promise.all([
+void test('Studio key-based state reset, deduped persistPrefs, ManualResearchPipelineCard step-3/fingerprint/pruning, and CI test script parity', async () => {
+  const [routeSrc, studioSrc, cardSrc, pkgRaw, testFiles] = await Promise.all([
+    readFile(new URL('../app/project-prompt.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../components/scout/ProjectPromptStudio.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../components/scout/ManualResearchPipelineCard.tsx', import.meta.url), 'utf8'),
     readFile(new URL('../package.json', import.meta.url), 'utf8'),
     readdir(new URL('.', import.meta.url)),
   ]);
 
-  // 1) ProjectPromptStudio resets transient local states when project.id changes
-  assert.match(studioSrc, /setPhase1RawInput\(''\);[\s\S]{0,400}\}, \[project\.id\]\);/);
+  // 1) ProjectPromptStudio resets transient local states cleanly via key={activeProject.id} remount (no setState-in-effect)
+  assert.match(routeSrc, /<ProjectPromptStudio\s+key=\{activeProject\.id\}/);
+  assert.doesNotMatch(studioSrc, /useEffect\(\(\) => \{\s*setManualTranslateNote\(''\);/);
   // 2) Uses story.source display name before raw site URL
   assert.match(studioSrc, /sourceOrChannel:\s*story\.source\s*\|\|\s*story\.publisher/);
   // 3) No duplicate setXxx(...); persistPrefs(...) in ProjectPromptStudio
@@ -536,11 +538,22 @@ void test('Studio state reset, deduped persistPrefs, ManualResearchPipelineCard 
   assert.ok(cardSrc.includes('mergedFactClaimsOnRecuration'));
 
   // 8) Every tests/*.test.ts file is listed in package.json "test" script
-  const pkg = JSON.parse(pkgRaw) as { scripts: { test: string } };
+  const parsedPkg: unknown = JSON.parse(pkgRaw);
+  assert.ok(
+    parsedPkg &&
+      typeof parsedPkg === 'object' &&
+      'scripts' in parsedPkg &&
+      parsedPkg.scripts &&
+      typeof parsedPkg.scripts === 'object' &&
+      'test' in parsedPkg.scripts &&
+      typeof parsedPkg.scripts.test === 'string',
+    'package.json must contain a scripts.test string',
+  );
+  const testScript = parsedPkg.scripts.test;
   const allTestFiles = testFiles.filter((f) => f.endsWith('.test.ts')).sort();
   for (const file of allTestFiles) {
     assert.ok(
-      pkg.scripts.test.includes(`tests/${file}`),
+      testScript.includes(`tests/${file}`),
       `CI test script in package.json is missing tests/${file}`,
     );
   }
