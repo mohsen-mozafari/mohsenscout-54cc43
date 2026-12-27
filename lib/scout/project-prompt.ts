@@ -1871,7 +1871,7 @@ function formatEnrichedDataPacket(params: {
           `- **YouTube Search (${snap.youtubeSearch.status}):** ${snap.youtubeSearch.records.length} record(s), query="${snap.youtubeSearch.query}"`,
           ...ytTop.map(
             (r) =>
-              `  * \`${r.videoId}\` | ${r.title} (${r.channel}${r.views !== null ? `, ${r.views.toLocaleString()} views` : ''})`,
+              `  * \`${r.videoId}\` | ${r.title} (${r.channel}${typeof r.views === 'number' && Number.isFinite(r.views) ? `, ${r.views.toLocaleString()} views` : ''})`,
           ),
           `- **Opportunity Radar (${snap.opportunityRadar.status}):** ${snap.opportunityRadar.records.length} record(s), medianViews=${snap.opportunityRadar.medianViews ?? 'n/a'}, marketSignal=${snap.opportunityRadar.marketSignal || 'n/a'}`,
           ...radarTop.map(
@@ -2684,7 +2684,9 @@ function formatEnrichedDataPacket(params: {
           (ch.subscriberCount !== null
             ? ` · ${formatCompactNumber(ch.subscriberCount)} subscribers`
             : '') +
-          (ch.uploadsPerMonth !== null ? ` · ${ch.uploadsPerMonth.toFixed(1)} uploads/mo` : ''),
+          (typeof ch.uploadsPerMonth === 'number' && Number.isFinite(ch.uploadsPerMonth)
+            ? ` · ${ch.uploadsPerMonth.toFixed(1)} uploads/mo`
+            : ''),
       );
       lines.push(
         `- **Format Performance:** Long-form (${ch.longCount}) median ${formatCompactNumber(ch.longMedianViews)} views vs. Shorts (${ch.shortCount}) median ${formatCompactNumber(ch.shortMedianViews)} views`,
