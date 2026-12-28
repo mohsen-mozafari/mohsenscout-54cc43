@@ -214,8 +214,8 @@ export const sources: Record<Desk, Source[]> = {
       site: 'https://blog.youtube/',
       feed: 'https://blog.youtube/rss/',
       fallbackFeeds: [
-        'https://blog.youtube/news-and-events/rss/',
         'https://blog.google/products-and-platforms/products/youtube/rss/',
+        'https://news.google.com/rss/search?q=site:blog.youtube+OR+site:blog.google/products-and-platforms/products/youtube&hl=en-US&gl=US&ceid=US:en',
       ],
       official: true,
     },
@@ -223,7 +223,10 @@ export const sources: Record<Desk, Source[]> = {
       name: 'Google — YouTube',
       site: 'https://blog.google/products-and-platforms/products/youtube/',
       feed: 'https://blog.google/products-and-platforms/products/youtube/rss/',
-      fallbackFeeds: ['https://blog.google/products/youtube/rss/', 'https://blog.youtube/rss/'],
+      fallbackFeeds: [
+        'https://blog.youtube/rss/',
+        'https://news.google.com/rss/search?q=site:blog.youtube+OR+site:blog.google/products-and-platforms/products/youtube&hl=en-US&gl=US&ceid=US:en',
+      ],
       official: true,
     },
     {

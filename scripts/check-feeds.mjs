@@ -84,7 +84,7 @@ function isTransientStatus(status) {
 
 async function checkUrlOnce(url, profile = 'reader') {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 10_000);
+  const timer = setTimeout(() => controller.abort(), 15_000);
   const started = Date.now();
   try {
     const headers = {
@@ -120,22 +120,30 @@ async function checkUrlOnce(url, profile = 'reader') {
   }
 }
 
-async function checkUrl(url) {
-  let profile = 'reader';
-  let result = await checkUrlOnce(url, profile);
-  if (result.ok) return result;
-  if (
-    result.status === 403 ||
-    result.status === 406 ||
-    (typeof result.status === 'string' && result.status.includes('empty/non-feed'))
-  ) {
-    profile = 'browser';
-    result = await checkUrlOnce(url, profile);
+const urlCheckCache = new Map();
+
+function checkUrl(url) {
+  const cached = urlCheckCache.get(url);
+  if (cached) return cached;
+  const promise = (async () => {
+    let profile = 'reader';
+    let result = await checkUrlOnce(url, profile);
     if (result.ok) return result;
-  }
-  if (!isTransientStatus(result.status)) return result;
-  await new Promise((resolve) => setTimeout(resolve, 1500));
-  return checkUrlOnce(url, profile);
+    if (
+      result.status === 403 ||
+      result.status === 406 ||
+      (typeof result.status === 'string' && result.status.includes('empty/non-feed'))
+    ) {
+      profile = 'browser';
+      result = await checkUrlOnce(url, profile);
+      if (result.ok) return result;
+    }
+    if (!isTransientStatus(result.status)) return result;
+    await new Promise((resolve) => setTimeout(resolve, 1500));
+    return checkUrlOnce(url, profile);
+  })();
+  urlCheckCache.set(url, promise);
+  return promise;
 }
 
 async function checkSource(desk, source) {

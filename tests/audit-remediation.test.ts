@@ -584,7 +584,8 @@ void test('Humanizer false positives reduced, CosyVoice Fast Split/Text Normaliz
   );
 
   const runSnap = makeFiveVideoSnapshot();
-  const baseRec = runSnap.youtubeSearch.records[0]!;
+  const baseRec = runSnap.youtubeSearch.records[0];
+  assert.ok(baseRec, 'Expected at least one YouTube record in fixture');
   runSnap.youtubeSearch.records = [];
   runSnap.youtubeSearch.runs = [
     {
