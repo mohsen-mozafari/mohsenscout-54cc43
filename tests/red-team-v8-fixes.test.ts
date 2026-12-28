@@ -3,6 +3,7 @@ import test from 'node:test';
 
 import {
   buildCurationRequestPackage,
+  buildDiscoveryRequestPackage,
   buildScriptAuditRequestPackage,
 } from '../lib/scout/external-research-package';
 import {
@@ -10,12 +11,13 @@ import {
   validateAndImportFollowupResponse,
   validateAndImportScriptAuditResponse,
 } from '../lib/scout/external-research-import';
-import {
-  auditEnglishScriptForHumanAndTts,
-  extractCleanScriptFromAiOutput,
-  validateTwoFileNarrationConsistency,
-} from '../lib/scout/humanizer-audit';
+import { formatFourEngineSnapshotForExternalAi } from '../lib/scout/four-engine-research';
 import { buildPersianAuditFollowUpPrompt, buildProjectPrompt } from '../lib/scout/project-prompt';
+import { isVerifiedInstitutionalHost } from '../lib/scout/research-quality-helpers';
+import {
+  extractCleanScriptFromAiOutput,
+  extractCosyVoiceTimedScriptFromAiOutput,
+} from '../lib/scout/script-extraction';
 import type {
   ExternalResearchSession,
   FourEngineResearchSnapshot,
@@ -237,51 +239,6 @@ function makeMixedProvenanceSession(): ExternalResearchSession {
   };
 }
 
-void test('V8-01 & V8-08 (ATK-3 & ATK-10): modern RLHF Stack of No’s, sentence-split antithesis, false agency, and starter spam never score pass', () => {
-  const modernSlop = [
-    'No telescope. No warning. No second chance. Just a quiet smudge across deep starlight.',
-    'It is not just an exoplanet. It is a paradigm shift.',
-    'What starts as a faint absorption dip quickly turns into a triumph for modern astronomy.',
-    'The cosmos sits quietly remembering every photon, waiting patiently to tell us its oldest secret.',
-    'Quietly reshaped over millions of years, that atmosphere stands as a quiet triumph in the dark.',
-  ].join('\n\n');
-
-  const slopAudit = auditEnglishScriptForHumanAndTts(modernSlop, { mode: 'short' });
-  assert.notEqual(
-    slopAudit.verdict,
-    'pass',
-    `Modern RLHF slop must never pass (got score=${slopAudit.overallScore})`,
-  );
-  assert.ok(
-    slopAudit.findings.some((f) => f.id === 'ai-cliches'),
-    'Expected ai-cliches finding on modern RLHF tells',
-  );
-  assert.ok(
-    slopAudit.findings.some((f) => f.id === 'false-agency'),
-    'Expected false-agency finding on cosmos waiting/remembering/telling us',
-  );
-
-  // ATK-10: Uniform sentence starters + monotone cadence must not receive pass
-  const repetitiveStarters = [
-    'Webb measured the faint starlight passing through the outer haze.',
-    'Webb recorded every infrared photon along the narrow absorption curve.',
-    'Webb compared those narrow dips against archival baseline calibration frames.',
-    'Webb traced a clear methane signature across two distinct detector modes.',
-    'Webb flagged a tiny carbon dioxide bump beside the primary hydrogen continuum.',
-    'Webb repeated the transit scan several months later with tighter thermal stability.',
-    'Webb sent those calibrated wavelength tables back to teams on Earth.',
-  ].join(' ');
-  const starterAudit = auditEnglishScriptForHumanAndTts(repetitiveStarters, { mode: 'short' });
-  assert.notEqual(
-    starterAudit.verdict,
-    'pass',
-    `Starter-spam monotone script must not pass (rhythm=${starterAudit.rhythmScore}, overall=${starterAudit.overallScore})`,
-  );
-  const starterFinding = starterAudit.findings.find((f) => f.id === 'repetitive-starters');
-  assert.ok(starterFinding, 'Expected repetitive-starters finding');
-  assert.equal(starterFinding.severity, 'critical');
-});
-
 void test('V8-02: mixed local video snapshot + AI-reported-only web sources stays capped <= 64 and keeps external-web-sources warning unresolved', () => {
   const session = makeMixedProvenanceSession();
   const built = buildProjectPrompt({
@@ -430,7 +387,7 @@ void test('V8-03 & V8-04 & V8-12: Section 5 headings, concise short/titles/audit
   assert.equal(explicitPhase1Fa.includes('[B-ROLL]'), false);
 });
 
-void test('V8-05 & V8-05b (ATK-14B & ATK-13): legacy detectionRiskScore scale-inversion & missing livePolicyChecks warnings', () => {
+void test('V8-05 & V8-05b (ATK-14B & ATK-13): empty livePolicyChecks rejects pass/95 and legacy detectionRiskScore=10 warns when livePolicyChecks is present', () => {
   const saPkg = buildScriptAuditRequestPackage({
     projectId: 'proj-v8-audit-imp',
     topic: 'K2-18b',
@@ -442,7 +399,7 @@ void test('V8-05 & V8-05b (ATK-14B & ATK-13): legacy detectionRiskScore scale-in
     requestId: 'audit_v8_1',
   });
 
-  const imported = validateAndImportScriptAuditResponse({
+  const rejectedWithoutPolicy = validateAndImportScriptAuditResponse({
     rawText: JSON.stringify({
       packageType: 'mohsen-scout-external-ai-response',
       schemaVersion: '2.0.0',
@@ -465,18 +422,44 @@ void test('V8-05 & V8-05b (ATK-14B & ATK-13): legacy detectionRiskScore scale-in
     expectedProjectFingerprint: saPkg.metadata.projectFingerprint,
   });
 
-  assert.equal(imported.ok, true);
+  assert.equal(rejectedWithoutPolicy.ok, false);
   assert.ok(
-    imported.warnings.some((w) => w.includes('detectionRiskScore=10')),
-    `Expected scale-inversion warning for detectionRiskScore=10, got ${imported.warnings.join(' | ')}`,
+    rejectedWithoutPolicy.errors.some((e) => e.includes('livePolicyChecks')),
+    `Expected missing livePolicyChecks rejection, got ${rejectedWithoutPolicy.errors.join(' | ')}`,
   );
+
+  const importedWithPolicy = validateAndImportScriptAuditResponse({
+    rawText: JSON.stringify({
+      packageType: 'mohsen-scout-external-ai-response',
+      schemaVersion: '2.0.0',
+      requestId: 'audit_v8_1',
+      projectFingerprint: saPkg.metadata.projectFingerprint,
+      stage: 'script_audit',
+      verdictLabel: 'pass',
+      overallScore: 95,
+      humanScore: 94,
+      rhythmScore: 92,
+      epistemicScore: 95,
+      ttsScore: 96,
+      policyRiskScore: 95,
+      detectionRiskScore: 10,
+      livePolicyChecks: ['Checked latest YPP Inauthentic Content policy'],
+      summary: 'High score with inverted legacy detectionRiskScore.',
+      issues: [],
+      fixPromptEn: '',
+    }),
+    expectedRequestId: 'audit_v8_1',
+    expectedProjectFingerprint: saPkg.metadata.projectFingerprint,
+  });
+
+  assert.equal(importedWithPolicy.ok, true);
   assert.ok(
-    imported.warnings.some((w) => w.includes('livePolicyChecks')),
-    `Expected missing livePolicyChecks warning, got ${imported.warnings.join(' | ')}`,
+    importedWithPolicy.warnings.some((w) => w.includes('detectionRiskScore=10')),
+    `Expected scale-inversion warning for detectionRiskScore=10, got ${importedWithPolicy.warnings.join(' | ')}`,
   );
 });
 
-void test('V8-06 & V8-13 & V8-14 (ATK-6, ATK-1B, ATK-9): producer-note stripping, spoken Description: preservation, and clean Note: leak detection', () => {
+void test('V8-06 (ATK-6): producer-note stripping in extractCleanScriptFromAiOutput', () => {
   // ATK-6: short script + bold producer notes
   const withBoldNotes = [
     'On Mars, dust storms can wrap an entire hemisphere inside seventy-two hours.',
@@ -489,63 +472,6 @@ void test('V8-06 & V8-13 & V8-14 (ATK-6, ATK-1B, ATK-9): producer-note stripping
   assert.equal(extracted.cleanText.includes('Notes for Mohsen'), false);
   assert.equal(extracted.cleanText.includes('Editor Notes'), false);
   assert.ok(extracted.cleanText.includes('polar dry ice'));
-
-  // ATK-1B: Spoken "Description:" mid-narration preserved while BOTTOM "Description:" + "Tags:" still stops
-  const cosyWithSpokenDescription = [
-    '[00:00–00:12] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
-    'Instruction: Calm documentary mystery narration.',
-    'Text to synthesize: Astronomers stared at the new Webb table.',
-    '',
-    'Description: one faint infrared absorption line appeared beside methane. Nobody expected that peak in archival reductions.',
-    '',
-    '[00:12–00:25] | Section: Evidence | Code: [COSYVOICE D] | Speaker: Mohsen | Speed: 1.00x',
-    'Instruction: Clear scientific explanation cadence.',
-    'Text to synthesize: Then independent pipelines re-checked the raw detector flux.',
-    '',
-    'Description: Full breakdown of K2-18b spectroscopy.',
-    'Tags: K2-18b, JWST, exoplanets',
-    'Hashtags: #JWST #K218b #Space',
-  ].join('\n');
-
-  const cleanWithSpokenDesc = [
-    'Astronomers stared at the new Webb table.',
-    '',
-    'Description: one faint infrared absorption line appeared beside methane. Nobody expected that peak in archival reductions.',
-    '',
-    'Then independent pipelines re-checked the raw detector flux.',
-  ].join('\n');
-
-  const cosyConsistency = validateTwoFileNarrationConsistency(
-    cosyWithSpokenDescription,
-    cleanWithSpokenDesc,
-    { allowBriefInstructions: true },
-  );
-  assert.equal(cosyConsistency.cosySectionCount, 2);
-  assert.equal(cosyConsistency.exactOrderedMatch, true, cosyConsistency.summaryFa);
-  assert.equal(cosyConsistency.cosySentenceCount, 4);
-  assert.equal(cosyConsistency.cleanSentenceCount, 4);
-  assert.equal(cosyConsistency.missingInClean.length, 0);
-  assert.equal(cosyConsistency.extraInClean.length, 0);
-  assert.equal(cosyConsistency.invalidInstructions.length, 0);
-
-  // ATK-9: Clean TTS leak detector catches Note: / AI Disclosure: / Asset Log:
-  const parity = validateTwoFileNarrationConsistency(
-    '[00:00–00:10] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x\nInstruction: Warm.\nText to synthesize: Light left that galaxy before oceans cooled.',
-    'Light left that galaxy before oceans cooled.\nNote: Re-record if tone drags.\nAsset Log: ESA Webb CC BY 4.0',
-  );
-  assert.ok(parity.cleanMetadataLeaks.length >= 2);
-});
-
-void test('V8-07 (ATK-11): TTS audit catches chemical subscripts, Greek symbols, math approximation signs, and short equations', () => {
-  const hazScript =
-    'Webb measured CO₂ and CH₄ absorption where z = 11.1 and ΔT ≈ 40 degrees above the baseline curve.';
-  const audit = auditEnglishScriptForHumanAndTts(hazScript, { mode: 'short' });
-  const symFinding = audit.findings.find((f) => f.id === 'tts-symbols-and-parens');
-  assert.ok(symFinding, 'Expected tts-symbols-and-parens finding for CO₂, CH₄, z = 11.1, ΔT, ≈');
-  assert.equal(symFinding.severity, 'critical');
-  assert.ok(symFinding.examples.some((ex) => ex.includes('CO₂') || ex.includes('CH₄')));
-  assert.ok(symFinding.examples.some((ex) => ex.includes('Δ') || ex.includes('≈')));
-  assert.ok(symFinding.examples.some((ex) => ex.includes('z = 11.1')));
 });
 
 void test('V8-09 & V8-10 & V8-11 (ATK-7 & ATK-8): English prompt blocks Persian title/brief/focus leaks, warns on empty Phase 2 locks, and flags live own-voice/C2PA verification', () => {
@@ -670,4 +596,123 @@ void test('V8-15 (ATK-14): unsafe URLs in Curation and Follow-up externalSources
   assert.equal(followRes.ok, true, followRes.errors.join('; '));
   assert.equal(followRes.externalSources.length, 1);
   assert.equal(followRes.rejectedExternalUrlsCount, 1);
+});
+
+void test('External-AI-Only Architecture & Remediation Regression Suite', () => {
+  // 1) Wildcard TLD spoof bypass removed from verified institutional host check
+  assert.equal(isVerifiedInstitutionalHost('nasa.gov'), true);
+  assert.equal(isVerifiedInstitutionalHost('esa.int'), true);
+  assert.equal(isVerifiedInstitutionalHost('random-fake-blog.gov'), false);
+  assert.equal(isVerifiedInstitutionalHost('scam-space-portal.edu'), false);
+
+  // 2) Raw snapshot sent to external AI contains NO localBrainPreAnalysis injection
+  const formattedRaw = JSON.parse(
+    formatFourEngineSnapshotForExternalAi(makeSnapshotWithOneYoutube()),
+  ) as Record<string, unknown>;
+  assert.equal('localBrainPreAnalysis' in formattedRaw, false);
+
+  // 3) Legacy productionLevel: "auto" infers discovery_update on breaking discovery topics
+  const legacyDiscPkg = buildDiscoveryRequestPackage({
+    projectId: 'proj-ext-only-auto',
+    topic: 'JWST Breaking Preprint: New Discovery on K2-18b Announced This Week',
+    prefs: { ...makePrefs(), productionLevel: 'auto' as unknown as 'standard' },
+    requestId: 'disc_auto_1',
+    createdAt: NOW,
+  });
+  assert.match(legacyDiscPkg.content, /"productionLevel": "discovery_update"/);
+
+  // 4) Flexible "Section N [MM:SS-MM:SS] [COSYVOICE X]" header extraction
+  const rawFlex = [
+    'Section 1 [00:00-00:12] [COSYVOICE B]',
+    'Instruction: Calm documentary hook.',
+    'Text to synthesize: One faint line in starlight changed everything.',
+    '',
+    'Section 2 [00:12-00:25] [COSYVOICE D]',
+    'Instruction: Clear analytical explanation.',
+    'Text to synthesize: Two independent pipelines checked the raw noise floor.',
+  ].join('\n');
+  const extractedTimed = extractCosyVoiceTimedScriptFromAiOutput(rawFlex);
+  assert.ok(extractedTimed.text.includes('Section 1 [00:00-00:12]'));
+  assert.ok(extractedTimed.text.includes('Two independent pipelines checked the raw noise floor.'));
+
+  // 5) Contradictory Stage D audit verdicts are rejected strictly
+  const saPkg = buildScriptAuditRequestPackage({
+    projectId: 'proj-stage-d-strict',
+    topic: 'K2-18b',
+    scriptText: 'Astronomers checked the raw detector curves.',
+    requestId: 'aud_strict_1',
+    createdAt: NOW,
+  });
+  const base = {
+    packageType: 'mohsen-scout-external-ai-response',
+    schemaVersion: '2.0.0',
+    requestId: 'aud_strict_1',
+    projectFingerprint: saPkg.metadata.projectFingerprint,
+    stage: 'script_audit',
+    livePolicyChecks: ['Checked current YPP Inauthentic Content policy'],
+    summary: 'Strict check.',
+    fixPromptEn: '',
+  };
+
+  assert.equal(
+    validateAndImportScriptAuditResponse({
+      rawText: JSON.stringify({
+        ...base,
+        verdictLabel: 'rewrite',
+        overallScore: 92,
+        issues: [],
+      }),
+      expectedRequestId: 'aud_strict_1',
+      expectedProjectFingerprint: saPkg.metadata.projectFingerprint,
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateAndImportScriptAuditResponse({
+      rawText: JSON.stringify({
+        ...base,
+        verdictLabel: 'pass',
+        overallScore: 88,
+        issues: [
+          {
+            severity: 'critical',
+            category: 'epistemic',
+            title: 'Unsupported claim',
+            detail: 'Claim lacks primary source.',
+          },
+        ],
+      }),
+      expectedRequestId: 'aud_strict_1',
+      expectedProjectFingerprint: saPkg.metadata.projectFingerprint,
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateAndImportScriptAuditResponse({
+      rawText: JSON.stringify({
+        ...base,
+        verdictLabel: 'pass',
+        overallScore: 62,
+        issues: [],
+      }),
+      expectedRequestId: 'aud_strict_1',
+      expectedProjectFingerprint: saPkg.metadata.projectFingerprint,
+    }).ok,
+    false,
+  );
+  assert.equal(
+    validateAndImportScriptAuditResponse({
+      rawText: JSON.stringify({
+        ...base,
+        verdictLabel: 'revise',
+        overallScore: 78,
+        parityScore: 98,
+        dimensionScores: { twoFileParityCleanliness: 55 },
+        issues: [],
+      }),
+      expectedRequestId: 'aud_strict_1',
+      expectedProjectFingerprint: saPkg.metadata.projectFingerprint,
+    }).ok,
+    false,
+  );
 });

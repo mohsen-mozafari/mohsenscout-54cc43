@@ -2628,7 +2628,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           <View style={styles.brainDetailsBody}>
             <Text style={[styles.brainInsightLine, styles.faRtl]}>
               {displayFaText(
-                'فقط با کوئری‌ها و فایل‌های تأییدشده هوش مصنوعی خارجی اجرا می‌شود (بدون کوئری آفلاین یا خودسرانه).',
+                'فقط با کوئری‌ها و فایل‌های تأییدشده هوش مصنوعی خارجی اجرا می‌شود؛ فیلتر نویز، ارزیابی کیفیت علمی و تست نهایی سناریو ۱۰۰٪ بر عهده هوش مصنوعی خارجی است.',
               )}
             </Text>
             <Text style={[styles.brainInsightLine, styles.faRtl]}>

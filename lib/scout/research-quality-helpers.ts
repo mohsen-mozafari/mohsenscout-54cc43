@@ -516,7 +516,7 @@ export interface ScientificSourceClassification {
 }
 
 const VERIFIED_INSTITUTIONAL_HOST_RE =
-  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|caltech\.edu|mit\.edu|harvard\.edu|stanford\.edu|cam\.ac\.uk|ox\.ac\.uk|ethz\.ch|mpg\.de|csiro\.au|seti\.org|bigear\.org|iau\.org|noaa\.gov|jaxa\.jp|asc-csa\.gc\.ca|nist\.gov|almaobservatory\.org|nature\.com|science\.org|aaas\.org|iop\.org|iopscience\.iop\.org|oup\.com|academic\.oup\.com|springer\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org)$|\.(?:gov|edu|int|ac\.uk)$/i;
+  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|caltech\.edu|mit\.edu|harvard\.edu|stanford\.edu|cam\.ac\.uk|ox\.ac\.uk|ethz\.ch|mpg\.de|csiro\.au|seti\.org|bigear\.org|iau\.org|noaa\.gov|jaxa\.jp|asc-csa\.gc\.ca|nist\.gov|almaobservatory\.org|nature\.com|science\.org|aaas\.org|iop\.org|iopscience\.iop\.org|oup\.com|academic\.oup\.com|springer\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org)$/i;
 
 const PEER_REVIEWED_JOURNAL_HOST_RE =
   /(?:^|\.)(?:nature\.com|science\.org|aaas\.org|iop\.org|iopscience\.iop\.org|aps\.org|springer\.com|oup\.com|academic\.oup\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|agu\.org|pnas\.org)$/i;

@@ -12,7 +12,6 @@ import {
   type ResolvedNarrativeModeId,
 } from './channel-blueprint';
 import { formatFourEngineSnapshotForExternalAi } from './four-engine-research';
-import type { ScriptAuditReport, TwoFileNarrationConsistencyReport } from './humanizer-audit';
 import {
   ENGINE_CATALOG_VERSION,
   formatEngineCatalogForPackage,
@@ -271,8 +270,13 @@ function buildSafeSettingsObject(
   };
 }
 
+const DISCOVERY_UPDATE_SIGNAL_RE =
+  /\b(breaking|just discovered|new discovery|newly discovered|announced|announcement|press release|preprint|arxiv|alert|rapid response|this week|yesterday|today)\b/i;
+
 function resolveIdentityContext(params: {
   prefs?: ProjectStudioPrefs;
+  topic?: string;
+  brief?: string;
   resolvedPillar?: ResolvedChannelPillarId;
   resolvedNarrativeMode?: ResolvedNarrativeModeId;
   resolvedProductionLevel?: ProductionLevelId;
@@ -293,11 +297,16 @@ function resolveIdentityContext(params: {
     (rawNarrative === 'investigation' || rawNarrative === 'mechanism_scale'
       ? rawNarrative
       : 'investigation');
+  const inferredAutoProductionLevel: ProductionLevelId =
+    rawProd === 'auto' &&
+    DISCOVERY_UPDATE_SIGNAL_RE.test(`${params.topic ?? ''} ${params.brief ?? ''}`)
+      ? 'discovery_update'
+      : 'standard';
   const productionLevel: ProductionLevelId =
     params.resolvedProductionLevel ??
     (rawProd === 'standard' || rawProd === 'signature' || rawProd === 'discovery_update'
       ? rawProd
-      : 'standard');
+      : inferredAutoProductionLevel);
 
   return {
     resolvedPillar,
@@ -496,6 +505,8 @@ export function buildDiscoveryRequestPackage(params: {
       });
   const resolvedIdentity = resolveIdentityContext({
     prefs: params.prefs,
+    topic: params.topic,
+    brief: params.brief,
   });
   const settings = buildSafeSettingsObject(
     params.prefs,
@@ -632,6 +643,7 @@ export function buildDiscoveryRequestPackage(params: {
     '',
     buildFullIdentitySection({
       prefs: params.prefs,
+      resolvedProductionLevel: resolvedIdentity.productionLevel,
     }),
     '',
     formatEngineCatalogForPackage(),
@@ -727,6 +739,8 @@ export function buildCurationRequestPackage(params: {
       });
   const resolvedIdentity = resolveIdentityContext({
     prefs: params.prefs,
+    topic: params.topic,
+    brief: params.brief,
   });
   const settings = buildSafeSettingsObject(
     params.prefs,
@@ -826,7 +840,7 @@ export function buildCurationRequestPackage(params: {
     '# MOHSEN SCOUT — Stage B: Curation, Viral Audit & Independent Web Research',
     '',
     '> **CONTINUE OUR RESEARCH SESSION (also 100% self-contained if starting fresh).**',
-    '> Our 4 device engines just finished executing the research plan and captured proprietary metrics unavailable anywhere on the public web (Radar baselines, Python Excel columns, Channel Analyzer 200-upload DNA audits, and Video Intelligence).',
+    '> Our 4 device engines just finished executing the research plan and captured **raw, unfiltered** proprietary metrics unavailable anywhere on the public web (Radar baselines, Python Excel columns, Channel Analyzer 200-upload DNA audits, and Video Intelligence). **NO offline noise filtering, shorts-farm dropping, or source-credibility gating was applied locally** — you own 100% of quality judgment.',
     '> **YOUR MISSION**: (1) Audit and filter EVERY engine record strictly against the topic, settings, Channel Identity V2.1, and viral-growth potential (keep high-signal benchmarks/breakouts, ruthlessly reject homonyms/noise/off-topic channels). (2) Run your OWN independent live web research for primary science papers, institutional releases, breaking news, and trending angles (internal app news tabs are NOT connected).',
     '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only**. Do NOT include Persian text.',
     '> Do NOT fabricate or modify any internal `videoId`/`channelId`. Any external web sources you return will be labeled `ai_reported_unverified` in the app until independently checked.',
@@ -847,6 +861,7 @@ export function buildCurationRequestPackage(params: {
     '',
     buildTargetedIdentitySection({
       prefs: params.prefs,
+      resolvedProductionLevel: resolvedIdentity.productionLevel,
       stageLabel: 'Stage B Curation',
     }),
     '',
@@ -950,6 +965,8 @@ export function buildFollowupRequestPackage(params: {
       });
   const resolvedIdentity = resolveIdentityContext({
     prefs: params.prefs,
+    topic: params.topic,
+    brief: params.brief,
     resolvedPillar: params.session.resolvedPillar,
     resolvedNarrativeMode: params.session.resolvedNarrativeMode,
   });
@@ -1209,6 +1226,7 @@ export function buildFollowupRequestPackage(params: {
       prefs: params.prefs,
       resolvedPillar: params.session.resolvedPillar,
       resolvedNarrativeMode: params.session.resolvedNarrativeMode,
+      resolvedProductionLevel: resolvedIdentity.productionLevel,
       stageLabel: 'Stage C Follow-up',
     }),
     '',
@@ -1305,10 +1323,6 @@ export function buildScriptAuditRequestPackage(params: {
   scriptText: string;
   cleanScriptText?: string;
   cosyVoiceScriptText?: string;
-  /** @deprecated Offline parity is intentionally ignored — external AI audits raw scripts directly. */
-  twoFileParity?: TwoFileNarrationConsistencyReport | null;
-  /** @deprecated Offline audit is intentionally ignored — external AI performs the full audit independently. */
-  localAudit?: ScriptAuditReport;
   prefs?: ProjectStudioPrefs;
   resolvedProductionLevel?: ProductionLevelId;
   keyFacts?: readonly string[];
@@ -1349,6 +1363,8 @@ export function buildScriptAuditRequestPackage(params: {
       });
   const resolvedIdentity = resolveIdentityContext({
     prefs: params.prefs,
+    topic: params.topic,
+    brief: params.brief,
     resolvedProductionLevel: params.resolvedProductionLevel,
   });
   const settings = buildSafeSettingsObject(
@@ -1411,8 +1427,6 @@ export function buildScriptAuditRequestPackage(params: {
     ttsScore: 0,
     policySafetyScore: 0,
     humanAuthenticityScore: 0,
-    policyRiskScore: 0,
-    detectionRiskScore: 0,
     parityScore: 0,
     dimensionScores: {
       perplexityNaturalness: 0,
@@ -1520,7 +1534,7 @@ export function buildScriptAuditRequestPackage(params: {
     '- Write concise, factual summaries of what you actually checked inside `livePolicyChecks[]` (**NEVER fabricate URLs**). If web browsing is unavailable, explicitly put `"WEB SEARCH UNAVAILABLE - audited against embedded 2025/2026 baseline"` in `livePolicyChecks[]` AND `warnings[]`.',
     '',
     '### 2) 12-Dimension Deep Inspection Rubric (Score 0–100 Honestly — Never Rubber-Stamp)',
-    'Populate ALL top-level scores (CRITICAL SCALE — ALWAYS higher-is-better 0–100: `100 = BEST / COMPLETELY SAFE`, `0 = WORST / HIGHEST RISK`. NEVER invert! Even on legacy-alias fields `policyRiskScore` / `detectionRiskScore`, `100 = SAFE`, `0 = UNSAFE` — set `policySafetyScore` equal to `policyRiskScore` and `humanAuthenticityScore` equal to `detectionRiskScore` so there is zero ambiguity. Also fill `overallScore`, `humanScore`, `rhythmScore`, `epistemicScore`, `ttsScore`, `parityScore` where `100 = exact 1-to-1 match`) AND ALL 12 keys inside `dimensionScores`:',
+    'Populate ALL top-level scores (CRITICAL SCALE — ALWAYS higher-is-better 0–100: `100 = BEST / COMPLETELY SAFE`, `0 = WORST / HIGHEST RISK`. NEVER invert! Emit ONLY the canonical `policySafetyScore` and `humanAuthenticityScore` keys — do NOT emit duplicate legacy alias keys `policyRiskScore` or `detectionRiskScore`. Also fill `overallScore`, `humanScore`, `rhythmScore`, `epistemicScore`, `ttsScore`, `parityScore` where `100 = exact 1-to-1 match`) AND ALL 12 keys inside `dimensionScores`:',
     '1. **`perplexityNaturalness` (Statistical Predictability):** Hunt overly safe, textbook-average phrasing and predictable next-sentence progressions. Reject superficial "synonym-swap" humanization — detectors catch robotic skeletons even with rare synonyms.',
     '2. **`burstinessMacroCadence` (Sentence & Paragraph Geometry):** Measure real variance manually. Flag uniform 15–20 word metronome phrasing or symmetric paragraph lengths. Demand jagged human pacing (sharp 3–6 word beats mixed beside flowing 15–22 word explanations, rare dense clauses <=30 words).',
     '3. **`structuralAntiFingerprint` (Modern `WP:AISIGNS` & RLHF Tells):** Ruthlessly catch ALL modern LLM signatures (including latest live-checked `WP:AISIGNS` additions):',

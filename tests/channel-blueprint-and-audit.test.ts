@@ -13,11 +13,9 @@ import {
   selectContextCosyVoiceCodes,
 } from '../lib/scout/channel-blueprint';
 import {
-  auditEnglishScriptForHumanAndTts,
   extractCleanScriptFromAiOutput,
   extractCosyVoiceTimedScriptFromAiOutput,
-} from '../lib/scout/humanizer-audit';
-import { collectOfflineProjectIntel } from '../lib/scout/offline-prompt-intel';
+} from '../lib/scout/script-extraction';
 import {
   AUDIENCE_DEPTH_OPTIONS,
   buildProjectPrompt,
@@ -208,73 +206,7 @@ void test('Clean Script Extractor — strips AI chatter, packaging, source table
   assert.ok(stripped.cleanText.includes('Galileo sent home'));
 });
 
-void test('First-Pass 100/100 Calibration — polished Pass-B CosyVoice 3 script scores 100/100 cleanly', () => {
-  const passBScript = [
-    OUTPUT_DELIMITERS.cleanScriptStart,
-    'Astronomers pointed a radio dish at a quiet patch of sky in 1977. Seventy-two seconds later, a spike jumped off the printout.',
-    "Then it vanished. It hasn't repeated once in nearly fifty years.",
-    '',
-    "People quickly called it an alien broadcast. That's a tempting jump, especially when you see a famous circle on paper.",
-    'Check the raw frequency band first. The signal sat right beside the hydrogen line, at one thousand four hundred twenty megahertz.',
-    '',
-    'Why does that matter? Because cold hydrogen clouds across the Milky Way glow naturally near that exact spot.',
-    "[breath] Wait. A normal hydrogen cloud doesn't turn on and off in seventy-two seconds.",
-    'So researchers tested three ideas. A spinning star, a passing comet cloud, and a brief flare from a cold gas pocket.',
-    '',
-    "None of them fit every detail cleanly yet. What's clear right now is simpler: we saw a real narrow spike once, and we still don't know what made it.",
-    'Until a modern survey catches a repeat with two dishes at once, that circle stays an open question.',
-    OUTPUT_DELIMITERS.cleanScriptEnd,
-    '',
-    OUTPUT_DELIMITERS.researchSourcesStart,
-    '| Claim | Source | Status |',
-    '| 72-second spike | Ohio State Big Ear | Verified |',
-    OUTPUT_DELIMITERS.researchSourcesEnd,
-  ].join('\n');
-
-  const report = auditEnglishScriptForHumanAndTts(passBScript);
-  assert.equal(report.extraction.extractionMode, 'delimiter');
-  assert.equal(report.verdict, 'pass');
-  assert.equal(report.overallScore, 100);
-  assert.equal(report.humanScore, 100);
-  assert.equal(report.rhythmScore, 100);
-  assert.equal(report.structureScore, 100);
-  assert.equal(report.epistemicScore, 100);
-  assert.equal(report.ttsScore, 100);
-  assert.equal(report.findings.filter((f) => f.severity !== 'info').length, 0);
-});
-
-void test('Expanded Forensic Detector — catches false agency, -ing tails, overclaims, CosyVoice clichés, tag spam, and generates 1-shot fix prompt', () => {
-  const messyScript = [
-    'This changes everything! The universe has a secret waiting for us! The data refuses to stay silent, highlighting a pivotal shift in cosmic physics. Experts agree that it is 100% certain this signal is definitely aliens! Why would a star do that? How could anyone miss it? Who designed this? Could it happen again? Um, researchers tested the model versus old scans [breath] [breath] [breath] <strong>very very important phrase</strong> <strong>another phrase</strong> <strong>third phrase</strong>. Ultimately, only time will tell what comes next.',
-    '',
-    'This is the second paragraph with no contractions and stiff wording. It repeats the same conclusion in plain form. In the end, one thing is clear.',
-    '',
-    'Here is a third paragraph for bow-tie testing. All of this shows we still need patience. That is why the answer lies in future telescopes.',
-  ].join('\n');
-
-  const report = auditEnglishScriptForHumanAndTts(messyScript);
-  assert.equal(report.verdict, 'rewrite');
-  const ids = new Set(report.findings.map((f) => f.id));
-  assert.ok(ids.has('ai-cliches'));
-  assert.ok(ids.has('false-agency'));
-  assert.ok(ids.has('inflated-ing-tail'));
-  assert.ok(ids.has('staging-vague-attribution'));
-  assert.ok(ids.has('epistemic-overclaim'));
-  assert.ok(ids.has('bow-tie-closers'));
-  assert.ok(ids.has('rhetorical-question-spam'));
-  assert.ok(ids.has('filler-speech'));
-  assert.ok(ids.has('tts-inline-tag-overuse'));
-  assert.ok(ids.has('no-contractions'));
-  assert.ok(report.epistemicScore < 75);
-  assert.ok(report.structureScore < 70);
-  assert.ok(report.targetedFixPrompt.includes(OUTPUT_DELIMITERS.cleanScriptStart));
-  assert.ok(report.targetedFixPrompt.includes(OUTPUT_DELIMITERS.cleanScriptEnd));
-  assert.ok(
-    report.targetedFixPrompt.includes('SURGICAL') || report.targetedFixPrompt.includes('surgical'),
-  );
-});
-
-void test('Audit Upgrades — Persian/ASCII boundary detection, off-topic auto-research guard, aligned tones, and standalone export sheets', () => {
+void test('Audit Upgrades — Persian/ASCII boundary detection, aligned tones, and standalone export sheets', () => {
   // 1) Short Persian word "جو" must NOT match inside "نجوم", "وجود", "جستجو", or "پژوهش"
   const falseTrap = detectChannelPillarDetailed('نجوم و پژوهش موجودات در جستجوی سیاه‌چاله');
   assert.equal(falseTrap.id, 'defies_expectations');
@@ -295,102 +227,7 @@ void test('Audit Upgrades — Persian/ASCII boundary detection, off-topic auto-r
   assert.equal(avoidCheck.id, 'worlds_beyond_earth');
   assert.equal(avoidCheck.matchedTerms.includes('void'), false);
 
-  // 3) Off-topic live stories & cached Radar/Search sessions must NOT pollute intel or Brain Synthesis
-  const proj = {
-    id: 'p-europa-guard',
-    name: 'Europa Ice Ocean',
-    description: 'Subsurface ocean chemistry and Galileo magnetic data',
-    storyIds: [],
-    videoIds: [],
-    createdAt: NOW,
-    updatedAt: NOW,
-  };
-  const guarded = collectOfflineProjectIntel({
-    project: proj,
-    projectStories: [],
-    projectVideos: [],
-    liveStories: [
-      {
-        id: 'junk-live',
-        title: 'Solar Panel Manufacturing Trends in Germany',
-        url: 'https://example.org/solar',
-        source: 'Random Feed',
-        publisher: 'Random',
-        official: false,
-        summary: 'Factory output increased in 2026.',
-        body: '',
-        date: NOW,
-      },
-      {
-        id: 'good-live',
-        title: 'NASA Updates Europa Clipper Ocean Plume Study',
-        url: 'https://www.nasa.gov/europa-plume',
-        source: 'NASA',
-        publisher: 'NASA',
-        official: true,
-        summary: 'New measurements constrain Europa ice shell thickness.',
-        body: '',
-        date: NOW,
-      },
-      {
-        id: 'excluded-live',
-        title: 'Europa Ice Shell Radar Model',
-        url: 'https://www.esa.int/europa-model',
-        source: 'ESA',
-        publisher: 'ESA',
-        official: true,
-        summary: 'Model predictions for Europa ocean depth.',
-        body: '',
-        date: NOW,
-      },
-    ],
-    excludedAutoStoryIds: ['excluded-live'],
-    lastRadarSearch: {
-      query: 'Bitcoin Crypto Market Crash',
-      days: 30,
-      order: 'relevance',
-      duration: 'any',
-      language: 'en',
-      count: 10,
-      savedAt: NOW,
-      subscriberCounts: {},
-      items: [
-        {
-          id: 'vid-crypto-1',
-          title: 'Why Bitcoin Crashed Today',
-          description: 'Crypto analysis',
-          channel: 'Finance Daily',
-          stats: [{ label: 'views', count: '100000' }],
-          duration: '12:00',
-          date: new Date(NOW).toISOString(),
-        },
-      ],
-    },
-  });
-
-  assert.equal(guarded.matchedSpaceStories.length, 1);
-  assert.equal(guarded.matchedSpaceStories[0]?.story.id, 'good-live');
-  assert.equal(guarded.radarIntel?.topicMatchesProject, false);
-  assert.equal(guarded.brainSynthesis.activeEngines.includes('Opportunity Radar'), false);
-
-  const builtGuarded = buildProjectPrompt({
-    project: proj,
-    stories: [],
-    videos: [],
-    annotations: {},
-    timestampNotes: {},
-    offlineIntel: guarded,
-    mode: 'long',
-    tone: 'scientific',
-    capturedAt: NOW,
-  });
-  assert.equal(builtGuarded.prompt.includes('Why Bitcoin Crashed Today'), false);
-  assert.ok(builtGuarded.prompt.includes('Off-Topic Filter'));
-  assert.equal(builtGuarded.prompt.includes('NEVER write `[PAUSE]`'), true);
-  assert.equal(builtGuarded.isLarge, false);
-  assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(builtGuarded.prompt), false);
-
-  // 4) All 8 PROMPT_TONES stay aligned with V2.1 & CosyVoice 3 v4.0
+  // 3) All 8 PROMPT_TONES stay aligned with V2.1 & CosyVoice 3 v4.0
   for (const t of PROMPT_TONES) {
     assert.equal(t.voiceProfile.includes('[PAUSE]'), false);
     assert.equal(/jaw[-\s]dropping/i.test(t.voiceProfile), false);
@@ -410,83 +247,8 @@ void test('Audit Upgrades — Persian/ASCII boundary detection, off-topic auto-r
   assert.equal(/[\u0600-\u06FF]/.test(cvExport), false);
 });
 
-void test('Pinpoint First-Pass Fix Prompt & Two-File CosyVoice Workflow', () => {
-  // 1) Multi-run uniform-sentence-run must list ALL runs verbatim with exact word counts + lock rule
-  const multiRunScript = [
-    // Run 1: 4 consecutive sentences of ~10 words each
-    'Black holes merge inside the hearts of distant active galaxies.',
-    'Gravitational waves carry away huge amounts of linear orbital momentum.',
-    'The newborn remnant receives a sudden and powerful physical kick.',
-    'Some simulations predict speeds reaching thousands of kilometers per second.',
-    // Deliberate separator (3w + 20w) so Run 2 is distinct
-    'Wait right there.',
-    'Modern quasar catalogs now let astronomers test whether real galaxies actually contain shifted broad emission lines near their bright centers.',
-    // Run 2: 4 consecutive sentences of ~11 words each
-    'Each telescope spectrum measures the exact velocity of surrounding glowing gas.',
-    'Researchers compare those shifted lines against the quiet host galaxy light.',
-    'Statistical patterns can hide inside noisy samples of many distant quasars.',
-    'Honest teams publish their full error bars beside every candidate measurement.',
-    // Include prompt-recommended swap phrase to verify zero self-contradiction
-    "That number needs one important footnote, because we still don't know for sure.",
-  ].join(' ');
-
-  const multiReport = auditEnglishScriptForHumanAndTts(multiRunScript);
-  const runFinding = multiReport.findings.find((f) => f.id === 'uniform-sentence-run');
-  assert.ok(runFinding);
-  assert.equal(runFinding.severity, 'critical');
-  assert.ok(multiReport.targetedFixPrompt.includes('CRITICAL LOCK RULE'));
-  assert.ok(multiReport.targetedFixPrompt.includes('Edit ONLY the exact flagged lines'));
-  assert.ok(multiReport.targetedFixPrompt.includes('Run 1'));
-  assert.ok(multiReport.targetedFixPrompt.includes('Run 2'));
-  assert.ok(
-    multiReport.targetedFixPrompt.includes('Black holes merge inside the hearts of distant'),
-  );
-  assert.ok(
-    multiReport.targetedFixPrompt.includes('Each telescope spectrum measures the exact velocity'),
-  );
-  assert.ok(
-    multiReport.targetedFixPrompt.includes('10w') || multiReport.targetedFixPrompt.includes('11w'),
-  );
-  // Recommended swap phrase must NOT trigger ai-cliches!
-  assert.equal(
-    multiReport.findings.some((f) => f.id === 'ai-cliches'),
-    false,
-  );
-
-  // 2) Pinpoint quotes for long sentence, bow-tie closer, overclaim, TTS symbols, and unsupported [PAUSE]
-  const pinpointMessy = [
-    'This test paragraph has one very long rambling sentence that stretches well past twenty-four spoken words without giving the narrator a single clean place to stop and take a natural breath. [PAUSE]',
-    'Experts agree that it is 100% certain this model measures ~10^4 km/s accurately. Ultimately, only time will tell what happens next.',
-    'Here is a second paragraph with another neat wrap-up ending for testing. In the end, one thing is clear.',
-    'Here is a third paragraph for bow-tie coverage. That is why the answer lies in patience.',
-  ].join('\n\n');
-
-  const pinpointReport = auditEnglishScriptForHumanAndTts(pinpointMessy);
-  assert.ok(pinpointReport.findings.some((f) => f.id === 'unsupported-pause-tag'));
-  assert.ok(pinpointReport.targetedFixPrompt.includes('Remove EVERY [PAUSE] tag'));
-  assert.ok(pinpointReport.targetedFixPrompt.includes('~10^4'));
-  assert.ok(pinpointReport.targetedFixPrompt.includes('km/s'));
-  assert.ok(pinpointReport.targetedFixPrompt.includes('100% certain'));
-  assert.ok(pinpointReport.targetedFixPrompt.includes('Ultimately, only time will tell'));
-  assert.ok(pinpointReport.targetedFixPrompt.includes('stretches well past twenty-four'));
-
-  // Optional info tip on long clean scripts must NOT mention recommending [PAUSE]
-  const longClean = [
-    'Black holes reshape spacetime right around their event horizons.',
-    'Watch closely.',
-    "Astronomers can't see the hole directly, so they track nearby stars whipping past at wild speeds.",
-    'Then the gas heats up.',
-    'A glowing ring forms outside the shadow, and radio dishes across Earth combine to capture that faint curve.',
-  ]
-    .join(' ')
-    .repeat(4);
-  const longCleanReport = auditEnglishScriptForHumanAndTts(longClean);
-  const optionalTip = longCleanReport.findings.find((f) => f.id === 'no-pause-cues');
-  assert.ok(optionalTip);
-  assert.ok(optionalTip.titleFa.includes('[breath]'));
-  assert.ok(optionalTip.detailFa.includes('[PAUSE]')); // only as warning "از [PAUSE] استفاده نکن"
-
-  // 3) Two-file extraction: extractCosyVoiceTimedScriptFromAiOutput + fallback stripping
+void test('Two-File CosyVoice Extraction & Output Contract', () => {
+  // 1) Two-file extraction: extractCosyVoiceTimedScriptFromAiOutput + fallback stripping
   const twoFileOutput = [
     'Sure! Here are your two deliverables.',
     OUTPUT_DELIMITERS.cleanScriptStart,
@@ -622,121 +384,6 @@ void test('Compound/plural/Persian pillar detection, manual topic-only mode, and
     completedAt: NOW,
     warnings: [],
   };
-  const fakeIntel = collectOfflineProjectIntel({
-    project: {
-      id: 'p-bh',
-      name: 'Blackhole',
-      description: 'Compare TON 618 and Phoenix A.',
-      storyIds: [],
-      videoIds: [],
-      createdAt: NOW,
-      updatedAt: NOW,
-    },
-    projectStories: [],
-    projectVideos: [],
-    spaceDeskStories: Array.from({ length: 5 }, (_, idx) => ({
-      ...fakeStory,
-      id: `match-${idx}`,
-      title: `Black hole study ${idx + 1}`,
-      url: `https://www.nasa.gov/black-hole-${idx + 1}`,
-      source: idx < 2 ? 'NASA' : `Space Outlet ${idx}`,
-      publisher: idx < 2 ? 'NASA' : `Space Outlet ${idx}`,
-      official: idx < 2,
-      summary: 'Observational constraints on supermassive black hole mass and spin.',
-    })),
-    liveStories: Array.from({ length: 5 }, (_, idx) => ({
-      ...fakeStory,
-      id: `match-${idx + 5}`,
-      title: `Black hole live study ${idx + 6}`,
-      url: `https://www.nasa.gov/black-hole-${idx + 6}`,
-      source: idx === 0 ? 'ESA' : `Live Outlet ${idx + 6}`,
-      publisher: idx === 0 ? 'ESA' : `Live Outlet ${idx + 6}`,
-      official: idx === 0,
-      summary: 'Fresh black hole observation from telescope release.',
-    })),
-    youtubeDeskStories: [],
-    lastRadarSearch: {
-      query: 'Blackhole',
-      days: 30,
-      items: Array.from({ length: 50 }, (_, idx) => ({
-        ...fakeVideo,
-        id: `radar${idx}`,
-        title: `Black hole explained ${idx}`,
-      })),
-      savedAt: NOW,
-    },
-    lastPythonScout: {
-      topic: 'Blackhole',
-      since: 'month',
-      length: 'any',
-      sort: 'breakout',
-      maxResults: 25,
-      savedAt: NOW,
-      response: {
-        ok: true,
-        topic: 'Blackhole',
-        workbookFileName: null,
-        quota: { searchCalls: 1, generalUnits: 2 },
-        warnings: [],
-        error: null,
-        rows: Array.from({ length: 25 }, (_, idx) => ({
-          title: `Black hole deep dive ${idx}`,
-          channel: 'Scout Ch',
-          views: 120_000,
-          likes: 6_000,
-          comments: 400,
-          published: '2026-12-19',
-          url: `https://www.youtube.com/watch?v=py${idx}`,
-        })),
-      },
-    },
-  });
-
-  const cachedArticles = Object.fromEntries(
-    Array.from({ length: 5 }, (_, idx) => [
-      `match-${idx + 5}`,
-      {
-        title: `Black hole live study ${idx + 6}`,
-        paragraphs: [
-          'Detailed full article body covering Event Horizon Telescope observations and relativistic jet physics.',
-        ],
-        fetchedAt: NOW,
-      },
-    ]),
-  );
-
-  // Research mode: readiness score calibrated to strong & counts cached articles from matched stories
-  const researchBuilt = buildProjectPrompt({
-    project: {
-      id: 'p-bh',
-      name: 'Blackhole',
-      description: 'Compare TON 618 and Phoenix A.',
-      storyIds: [],
-      videoIds: [],
-      createdAt: NOW,
-      updatedAt: NOW,
-    },
-    stories: [],
-    videos: [],
-    annotations: {},
-    timestampNotes: {},
-    mode: 'long',
-    tone: 'scientific',
-    audienceDepth: 'broad',
-    offlineIntel: fakeIntel,
-    cachedArticles,
-    liveResearchSummary,
-    capturedAt: NOW,
-  });
-  assert.equal(researchBuilt.sourceMode, 'research');
-  assert.equal(researchBuilt.cachedArticleCount, 5);
-  assert.equal(researchBuilt.audit.readinessLevel, 'strong');
-  assert.ok(
-    researchBuilt.audit.readinessScore >= 75,
-    `Expected strong readiness >= 75, got ${researchBuilt.audit.readinessScore}`,
-  );
-  assert.equal(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(researchBuilt.prompt), false);
-
   // Manual mode: excludes all internal engines, keeps pure English & V2.1/CosyVoice contract
   const manualBuilt = buildProjectPrompt({
     project: {
@@ -755,8 +402,6 @@ void test('Compound/plural/Persian pillar detection, manual topic-only mode, and
     mode: 'long',
     tone: 'scientific',
     audienceDepth: 'broad',
-    offlineIntel: fakeIntel,
-    cachedArticles,
     liveResearchSummary,
     promptSourceMode: 'manual',
     manualTopic: 'Rogue Black Holes Drifting Through Intergalactic Space',
@@ -909,32 +554,7 @@ void test('File-only 2-file output contract, 2-file Test AI fix prompt, raw Cosy
   assert.equal(phase1.persianAuditPrompt.includes('چک ۲ فایل خروجی'), false);
   assert.equal(phase1.persianAuditPrompt.includes('نسخهٔ فارسی خلاصهٔ خروجی اصلی'), true);
 
-  // 4) Test AI targetedFixPrompt returns BOTH downloadable .txt files + active codes + NO chat bloat
-  const draftWithSinglePct =
-    'A black hole merger radiates energy away. About 4% of the total mass disappears into ripples. That sounds tiny until you remember the star weighed thirty suns. Yet the kick matters.';
-  const fixReport = auditEnglishScriptForHumanAndTts(draftWithSinglePct, {
-    includeCosyVoiceFile: true,
-    cosyVoiceCodes: ['A', 'D', 'O', 'P'],
-  });
-  assert.ok(fixReport.findings.some((f) => f.id === 'tts-symbols-and-parens'));
-  assert.ok(fixReport.targetedFixPrompt.includes('EXACTLY TWO downloadable UTF-8 `.txt` files'));
-  assert.ok(fixReport.targetedFixPrompt.includes('clean_tts_script.txt'));
-  assert.ok(fixReport.targetedFixPrompt.includes('cosyvoice_production_script.txt'));
-  assert.ok(fixReport.targetedFixPrompt.includes('DO NOT BLOAT CHAT CONTEXT'));
-  assert.ok(fixReport.targetedFixPrompt.includes('[COSYVOICE O]'));
-  assert.ok(fixReport.targetedFixPrompt.includes('FULL verbatim ready-to-copy Instruction'));
-  assert.ok(
-    fixReport.targetedFixPrompt.includes('Update timestamps if any edited section changed length'),
-  );
-
-  // With includeCosyVoiceFile=false, fix prompt requests ONLY clean_tts_script.txt
-  const oneFileFix = auditEnglishScriptForHumanAndTts(draftWithSinglePct, {
-    includeCosyVoiceFile: false,
-  });
-  assert.ok(oneFileFix.targetedFixPrompt.includes('EXACTLY ONE downloadable UTF-8 `.txt` file'));
-  assert.equal(oneFileFix.targetedFixPrompt.includes('cosyvoice_production_script.txt'), false);
-
-  // 5) Raw downloaded cosyvoice_production_script.txt pasted without delimiters is extracted cleanly
+  // 4) Raw downloaded cosyvoice_production_script.txt pasted without delimiters is extracted cleanly
   const rawCosyFile = [
     '[00:00–00:22] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
     'Instruction: Speak as a curious science-documentary narrator opening an investigation.',

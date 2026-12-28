@@ -1,0 +1,628 @@
+import { OUTPUT_DELIMITERS } from './channel-blueprint';
+
+export interface CleanScriptExtractionResult {
+  cleanText: string;
+  extracted: boolean;
+  extractionMode: 'delimiter' | 'stripped_meta' | 'raw';
+  strippedReasonsFa: string[];
+  strippedChars: number;
+}
+
+export interface CosyVoiceTimedExtractionResult {
+  text: string;
+  extracted: boolean;
+  sectionCount: number;
+}
+
+const COSY_STRUCTURAL_STOP_RE =
+  /^(?:===|-{3,}|\*{3,}|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS|COMPACT\s+PRODUCTION\s+CARD|PRODUCTION\s+CARD)\b|(?:TOP|BOTTOM)\s*\([^)]+\)\s*:?|BOTTOM\s*:|Compact\s+Production\s+Card\b|SEO\s+Package\s*:)/i;
+const COSY_SOFT_FOOTER_LABEL_RE =
+  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|Alternate\s+Titles?|Winning\s+Title|Title|Thumbnail(?:\s+Text|\s+Visual)?|AI\s+Disclosure|Evidence\s+Labels?|ESA\/Webb(?:\s+CC\s+BY\s+4\.0)?(?:\s+credit\s+check)?|Asset\s+Log)\s*:/i;
+const COSY_UNCONDITIONAL_FOOTER_LABEL_RE =
+  /^(?:YouTube\s+Description|SEO\s+Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log)\s*:/i;
+const COSY_CHAPTER_TIMESTAMP_STOP_RE = /^\d{1,2}:\d{2}(?::\d{2})?\s+\S+/;
+const COSY_SPOKEN_CLOCK_LINE_RE =
+  /^\d{1,2}:\d{2}(?::\d{2})?\s+(?:midnight|noon|am|pm|a\.m\.|p\.m\.|utc|gmt|est|edt|cst|cdt|mst|mdt|pst|pdt|cet|cest|ist|jst|o['’]?clock|in\s+the\s+(?:morning|afternoon|evening|night)|on\s+|at\s+|of\s+|the\s+|when\s+|after\s+|before\s+|every\s+|each\s+|is\s+|was\s+|were\s+)\b/i;
+
+const COSY_SECTION_HEADER_RE =
+  /^(?:(?:#{1,4}\s*)?Section\s+\d+\s+)?\[\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*[–—-]\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*\]/i;
+const COSY_INLINE_CODE_RE = /\[COSYVOICE\s+([A-Z0-9]+)\]/i;
+const TIMESTAMP_RANGE_RE = /\[\s*\d{1,2}:\d{2}(?::\d{2})?\s*[–—-]\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]/;
+const TIMESTAMP_RANGE_GLOBAL_RE =
+  /\[\s*\d{1,2}:\d{2}(?::\d{2})?\s*[–—-]\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]/g;
+
+const EDITING_CUE_RE =
+  /\[(?:B-ROLL|ON-SCREEN\s*TEXT|SFX|PAUSE|MUSIC\s*SHIFT|PATTERN\s*INTERRUPT|EVIDENCE\s*OVERLAY|COSYVOICE|INSTRUCTION|OBSERVED\s*IMAGE|MEASURED\s*DATA|MODEL\s*\/?\s*SIMULATION|ARTIST'?S?\s*CONCEPT|RECONSTRUCTION|CUT|VISUAL|CHAPTER|SCENE|NOTE)(?:[:\s][^\]]*)?\]/gi;
+
+const AI_META_OPENING_LINE_RE =
+  /^(?:sure[!,.]|certainly[!,.]|of course[!,.]|great[!,.]|absolutely[!,.]|below is|here(?:'s|’s| is) (?:the|your|a)\b|i(?:'ve|’ve| have) (?:written|revised|rewritten|updated|prepared|polished)\b|\[WEB SEARCH UNAVAILABLE\])/i;
+
+const AI_META_CLOSING_LINE_RE =
+  /^(?:i hope this helps|let me know if|would you like me to|feel free to ask|(?:[*_]{0,2}|#{1,4}\s*)(?:notes?(?:\s+for\s+(?:mohsen|the\s+editor|editor|narrator|producer|production|speaker|voiceover|[a-z][a-z0-9_-]*))?|producer\s+notes?|production\s+notes?|editor(?:'s|’s)?\s+notes?)(?:[*_]{0,2})\s*:|disclaimer:|sources?:|references?:|claim\s*\||seo package|seo keywords?:|primary seo keyword:|keywords?:|pinned comment|chapter timestamps|alternate titles?:|final audit report|audit report|human audit|self-audit|===\s*research_and_sources_start\s*===|research_and_sources_start)/i;
+const STRONG_PRODUCER_NOTE_LINE_RE =
+  /^\s*(?:[*_]{1,2}|#{1,4}\s*)?(?:notes?\s+for\s+[a-z][a-z0-9 _-]{1,32}|producer\s+notes?|production\s+notes?|editor(?:'s|’s)?\s+notes?|notes?)\s*(?:[*_]{0,2})\s*:/i;
+
+const MARKDOWN_TABLE_LINE_RE = /^\s*\|.+\|\s*$/;
+const MARKDOWN_DIVIDER_RE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
+const MARKDOWN_SECTION_STOP_RE =
+  /^(?:#{1,4}\s*(?:\d+\.\s*)?(?:source|fact|verification|seo|chapter|pinned comment|pre-recording|asset|license|packaging|research|angle delta|winning triangle|claim[–-]evidence|final audit report|audit report|human audit|self-audit)|===\s*research_and_sources_start\s*===)/i;
+
+interface ParsedCosySection {
+  sectionLabel: string;
+  code: string;
+  instruction: string;
+  spokenText: string;
+  startSec?: number;
+  endSec?: number;
+  speaker?: string;
+  speed?: string;
+}
+
+function escapeRegExp(value: string): string {
+  return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function parseClockToSeconds(raw: string): number | undefined {
+  const parts = raw
+    .trim()
+    .split(':')
+    .map((p) => Number.parseInt(p, 10));
+  if (parts.some((n) => !Number.isFinite(n) || n < 0)) return undefined;
+  if (parts.length === 2) return (parts[0] ?? 0) * 60 + (parts[1] ?? 0);
+  if (parts.length === 3) return (parts[0] ?? 0) * 3600 + (parts[1] ?? 0) * 60 + (parts[2] ?? 0);
+  return undefined;
+}
+
+function parseHeaderSpeakerSpeed(line: string): {
+  speaker?: string;
+  speed?: string;
+} {
+  const speakerMatch = line.match(/\bSpeaker\s*:\s*([^|\n]+)/i);
+  const speedMatch = line.match(/\bSpeed\s*:\s*([^|\n]+)/i);
+  return {
+    ...(speakerMatch?.[1]?.trim() ? { speaker: speakerMatch[1].trim() } : {}),
+    ...(speedMatch?.[1]?.trim() ? { speed: speedMatch[1].trim() } : {}),
+  };
+}
+
+function isCosyStopFooterLine(
+  trimmed: string,
+  prevLineBlank: boolean,
+  insideTextMode = false,
+  nextNonEmptyLine = '',
+): boolean {
+  if (!trimmed) return false;
+  if (COSY_STRUCTURAL_STOP_RE.test(trimmed)) return true;
+  if (COSY_UNCONDITIONAL_FOOTER_LABEL_RE.test(trimmed)) return true;
+  if (
+    prevLineBlank &&
+    COSY_CHAPTER_TIMESTAMP_STOP_RE.test(trimmed) &&
+    !COSY_SPOKEN_CLOCK_LINE_RE.test(trimmed)
+  ) {
+    if (insideTextMode && (/[.!?,;]$/.test(trimmed) || trimmed.split(/\s+/).length > 10)) {
+      return false;
+    }
+    return true;
+  }
+  if (/^Description\s*:/i.test(trimmed)) {
+    if (!insideTextMode) return true;
+    const nextIsChapter =
+      Boolean(nextNonEmptyLine) &&
+      COSY_CHAPTER_TIMESTAMP_STOP_RE.test(nextNonEmptyLine) &&
+      !COSY_SPOKEN_CLOCK_LINE_RE.test(nextNonEmptyLine);
+    const nextLooksLikeFooter =
+      !nextNonEmptyLine ||
+      COSY_STRUCTURAL_STOP_RE.test(nextNonEmptyLine) ||
+      COSY_UNCONDITIONAL_FOOTER_LABEL_RE.test(nextNonEmptyLine) ||
+      COSY_SOFT_FOOTER_LABEL_RE.test(nextNonEmptyLine) ||
+      nextIsChapter;
+    return nextLooksLikeFooter;
+  }
+  if (prevLineBlank && COSY_SOFT_FOOTER_LABEL_RE.test(trimmed)) {
+    return true;
+  }
+  return false;
+}
+
+function unwrapDelimiterIfPresent(raw: string, startDelim: string, endDelim: string): string {
+  const normalized = raw.replace(/\r\n/g, '\n').trim();
+  const startRe = new RegExp(escapeRegExp(startDelim), 'i');
+  const endRe = new RegExp(escapeRegExp(endDelim), 'i');
+  const startMatch = startRe.exec(normalized);
+  if (!startMatch) return normalized;
+  const afterStart = normalized.slice(startMatch.index + startMatch[0].length);
+  const endMatch = endRe.exec(afterStart);
+  return (endMatch ? afterStart.slice(0, endMatch.index) : afterStart)
+    .replace(/^```(?:text|txt|markdown|md)?\s*\n?/i, '')
+    .replace(/\n?```\s*$/, '')
+    .trim();
+}
+
+function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
+  const text = unwrapDelimiterIfPresent(
+    rawCosyText,
+    OUTPUT_DELIMITERS.cosyTimedScriptStart,
+    OUTPUT_DELIMITERS.cosyTimedScriptEnd,
+  );
+  if (!text) return [];
+
+  const lines = text.split('\n');
+  const sections: ParsedCosySection[] = [];
+  let current: ParsedCosySection | null = null;
+  let mode: 'none' | 'instruction' | 'text' = 'none';
+  let instrLines: string[] = [];
+  let textLines: string[] = [];
+
+  const flushCurrent = () => {
+    if (!current) return;
+    current.instruction = instrLines.join(' ').replace(/\s+/g, ' ').trim();
+    current.spokenText = textLines
+      .join('\n')
+      .replace(/\n{3,}/g, '\n\n')
+      .trim();
+    if (current.instruction || current.spokenText || current.code) {
+      sections.push(current);
+    }
+    current = null;
+    mode = 'none';
+    instrLines = [];
+    textLines = [];
+  };
+
+  let prevLineBlank = true;
+  for (let i = 0; i < lines.length; i += 1) {
+    const rawLine = lines[i];
+    const trimmed = rawLine.trim();
+
+    let nextNonEmptyLine = '';
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const candidate = lines[j]?.trim() ?? '';
+      if (candidate) {
+        nextNonEmptyLine = candidate;
+        break;
+      }
+    }
+    const isExplicitSectionHeader =
+      COSY_SECTION_HEADER_RE.test(trimmed) &&
+      (mode !== 'text' ||
+        COSY_INLINE_CODE_RE.test(trimmed) ||
+        /\|\s*(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed) ||
+        /^(?:Instruction|Section|Code|Speaker|Speed|Text(?:\s+to\s+synthesize)?)\s*:/i.test(
+          nextNonEmptyLine,
+        ));
+
+    if (isExplicitSectionHeader || (/^\s*Section\s*:/i.test(trimmed) && mode !== 'text')) {
+      flushCurrent();
+      const tsMatch = trimmed.match(COSY_SECTION_HEADER_RE);
+      const startSec = tsMatch?.[1] ? parseClockToSeconds(tsMatch[1]) : undefined;
+      const endSec = tsMatch?.[2] ? parseClockToSeconds(tsMatch[2]) : undefined;
+      const codeMatch = trimmed.match(COSY_INLINE_CODE_RE);
+      const secMatch = trimmed.match(/Section\s*:\s*([^|\n]+)/i);
+      const headerMeta = parseHeaderSpeakerSpeed(trimmed);
+      current = {
+        sectionLabel: secMatch?.[1]?.trim() || trimmed.slice(0, 60),
+        code: codeMatch?.[1]?.toUpperCase() ?? '',
+        instruction: '',
+        spokenText: '',
+        ...(startSec !== undefined ? { startSec } : {}),
+        ...(endSec !== undefined ? { endSec } : {}),
+        ...headerMeta,
+      };
+      prevLineBlank = false;
+      continue;
+    }
+
+    const instrMatch = trimmed.match(/^Instruction\s*:\s*(.*)$/i);
+    if (instrMatch) {
+      if (!current) {
+        current = {
+          sectionLabel: `Section ${sections.length + 1}`,
+          code: '',
+          instruction: '',
+          spokenText: '',
+        };
+      }
+      mode = 'instruction';
+      if (instrMatch[1]?.trim()) instrLines.push(instrMatch[1].trim());
+      prevLineBlank = false;
+      continue;
+    }
+
+    const textMatch = trimmed.match(/^Text(?:\s+to\s+synthesize)?\s*:\s*(.*)$/i);
+    if (textMatch) {
+      if (!current) {
+        current = {
+          sectionLabel: `Section ${sections.length + 1}`,
+          code: '',
+          instruction: '',
+          spokenText: '',
+        };
+      }
+      mode = 'text';
+      if (textMatch[1]?.trim()) textLines.push(textMatch[1].trim());
+      prevLineBlank = false;
+      continue;
+    }
+
+    if (isCosyStopFooterLine(trimmed, prevLineBlank, mode === 'text', nextNonEmptyLine)) {
+      if (current && mode === 'text') {
+        flushCurrent();
+      } else {
+        mode = 'none';
+      }
+      if (
+        sections.length > 0 &&
+        /^(?:[-*]{3,}\s*BOTTOM|#{1,4}\s*BOTTOM|BOTTOM\s*(?:\(|:)|Compact\s+Production\s+Card\b|#{1,4}\s*SEO\b|SEO\s+Package\s*:)/i.test(
+          trimmed,
+        )
+      ) {
+        break;
+      }
+      prevLineBlank = false;
+      continue;
+    }
+
+    if (!current) {
+      prevLineBlank = !trimmed;
+      continue;
+    }
+    const headerMetaMatch = trimmed.match(/^(Code|Speaker|Speed)\s*:\s*(.*)$/i);
+    if (headerMetaMatch && mode !== 'text') {
+      const key = headerMetaMatch[1].toLowerCase();
+      const val = headerMetaMatch[2]?.trim() ?? '';
+      const cMatch = trimmed.match(COSY_INLINE_CODE_RE);
+      if (cMatch && !current.code) current.code = cMatch[1].toUpperCase();
+      if (key === 'speaker' && val && !current.speaker) current.speaker = val;
+      if (key === 'speed' && val && !current.speed) current.speed = val;
+      prevLineBlank = false;
+      continue;
+    }
+
+    if (mode === 'instruction') {
+      if (!trimmed) {
+        mode = 'none';
+      } else {
+        instrLines.push(trimmed);
+      }
+    } else if (mode === 'text') {
+      textLines.push(trimmed);
+    }
+    prevLineBlank = !trimmed;
+  }
+  flushCurrent();
+  return sections;
+}
+
+/**
+ * Pure structural detector for CosyVoice 3 production script files (file 1),
+ * resilient to missing delimiters or pasted raw text. Performs zero quality judgment.
+ */
+export function isLikelyCosyVoiceProductionScript(raw: string): boolean {
+  const normalized = raw.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return false;
+  const hasTimestamp = TIMESTAMP_RANGE_RE.test(normalized);
+  const hasInstruction = /^\s*Instruction\s*:/im.test(normalized);
+  const hasTextToSynth = /^\s*Text(?:\s+to\s+synthesize)?\s*:/im.test(normalized);
+  const hasCosyCode = /\[COSYVOICE\s+[A-Q0-9]+\]/i.test(normalized);
+  const hasStartDelim = normalized
+    .toLowerCase()
+    .includes(OUTPUT_DELIMITERS.cosyTimedScriptStart.toLowerCase());
+  return (
+    hasStartDelim ||
+    (hasTimestamp && (hasInstruction || hasTextToSynth || hasCosyCode)) ||
+    (hasInstruction && hasTextToSynth)
+  );
+}
+
+/**
+ * Pure extractor for the CosyVoice 3 timed production script block from raw AI output.
+ */
+export function extractCosyVoiceTimedScriptFromAiOutput(
+  rawInput: string,
+): CosyVoiceTimedExtractionResult {
+  const normalized = rawInput.replace(/\r\n/g, '\n').trim();
+  if (!normalized) return { text: '', extracted: false, sectionCount: 0 };
+
+  const startRe = new RegExp(escapeRegExp(OUTPUT_DELIMITERS.cosyTimedScriptStart), 'i');
+  const endRe = new RegExp(escapeRegExp(OUTPUT_DELIMITERS.cosyTimedScriptEnd), 'i');
+  const startMatch = startRe.exec(normalized);
+  if (startMatch) {
+    const afterStart = normalized.slice(startMatch.index + startMatch[0].length);
+    const endMatch = endRe.exec(afterStart);
+    const inner = (endMatch ? afterStart.slice(0, endMatch.index) : afterStart)
+      .replace(/^```(?:text|txt|markdown|md)?\s*\n?/i, '')
+      .replace(/\n?```\s*$/, '')
+      .trim();
+    if (inner) {
+      const sectionCount = (inner.match(TIMESTAMP_RANGE_GLOBAL_RE) ?? []).length;
+      return { text: inner, extracted: true, sectionCount };
+    }
+  }
+
+  const timestampMatches = normalized.match(TIMESTAMP_RANGE_GLOBAL_RE) ?? [];
+  const sectionLineMatches = normalized.match(/^\s*Section\s*:/gim) ?? [];
+  const hasInstructionLine = /^\s*Instruction\s*:/im.test(normalized);
+  const hasTextToSynthLine = /^\s*Text(?:\s+to\s+synthesize)?\s*:/im.test(normalized);
+  if (
+    (timestampMatches.length > 0 && (hasInstructionLine || hasTextToSynthLine)) ||
+    (hasInstructionLine && hasTextToSynthLine)
+  ) {
+    return {
+      text: normalized,
+      extracted: true,
+      sectionCount: Math.max(timestampMatches.length, sectionLineMatches.length, 1),
+    };
+  }
+
+  return { text: '', extracted: false, sectionCount: 0 };
+}
+
+function extractSpokenLinesFromRawCosyFile(rawText: string): string {
+  const parsedSections = parseCosyVoiceSections(rawText);
+  if (parsedSections.length > 0) {
+    const joinedFromSections = parsedSections
+      .map((s) => s.spokenText.trim())
+      .filter(Boolean)
+      .join('\n\n')
+      .trim();
+    if (joinedFromSections) return joinedFromSections;
+  }
+  const lines = rawText.replace(/\r\n/g, '\n').split('\n');
+  const spokenBlocks: string[] = [];
+  let inTextBlock = false;
+  let currentPara: string[] = [];
+
+  const flushPara = () => {
+    const joined = currentPara.join(' ').replace(/\s+/g, ' ').trim();
+    if (joined) spokenBlocks.push(joined);
+    currentPara = [];
+  };
+
+  let prevLineBlank = true;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const trimmed = line.trim();
+    const synthMatch = trimmed.match(/^Text(?:\s+to\s+synthesize)?\s*:\s*(.*)$/i);
+    if (synthMatch) {
+      flushPara();
+      inTextBlock = true;
+      const firstPart = (synthMatch[1] ?? '').trim();
+      if (firstPart) currentPara.push(firstPart);
+      prevLineBlank = false;
+      continue;
+    }
+    let nextNonEmptyLine = '';
+    for (let j = i + 1; j < lines.length; j += 1) {
+      const candidate = lines[j]?.trim() ?? '';
+      if (candidate) {
+        nextNonEmptyLine = candidate;
+        break;
+      }
+    }
+    const tsLooksLikeHeader =
+      COSY_SECTION_HEADER_RE.test(trimmed) &&
+      (!inTextBlock ||
+        COSY_INLINE_CODE_RE.test(trimmed) ||
+        /\|\s*(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed) ||
+        /^(?:Instruction|Section|Code|Speaker|Speed|Text(?:\s+to\s+synthesize)?)\s*:/i.test(
+          nextNonEmptyLine,
+        ));
+    const isHardHeader =
+      tsLooksLikeHeader ||
+      /^Instruction\s*:/i.test(trimmed) ||
+      ((prevLineBlank || !inTextBlock) && /^(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed));
+    if (
+      isHardHeader ||
+      isCosyStopFooterLine(trimmed, prevLineBlank, inTextBlock, nextNonEmptyLine)
+    ) {
+      flushPara();
+      inTextBlock = false;
+      prevLineBlank = false;
+      continue;
+    }
+    if (inTextBlock) {
+      if (!trimmed) {
+        flushPara();
+      } else {
+        currentPara.push(trimmed);
+      }
+    }
+    prevLineBlank = !trimmed;
+  }
+  flushPara();
+  return spokenBlocks.join('\n\n').trim();
+}
+
+/**
+ * Pure extractor for the Clean TTS Script narration text from raw AI output.
+ * Strips delimiters, AI meta chatter, source tables, editing cues, and CosyVoice headers.
+ * Performs zero quality scoring or script auditing.
+ */
+export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExtractionResult {
+  const normalized = rawInput.replace(/\r\n/g, '\n').trim();
+  if (!normalized) {
+    return {
+      cleanText: '',
+      extracted: false,
+      extractionMode: 'raw',
+      strippedReasonsFa: [],
+      strippedChars: 0,
+    };
+  }
+
+  const strippedReasonsFa: string[] = [];
+
+  const startRe = new RegExp(escapeRegExp(OUTPUT_DELIMITERS.cleanScriptStart), 'i');
+  const endRe = new RegExp(escapeRegExp(OUTPUT_DELIMITERS.cleanScriptEnd), 'i');
+  const startMatch = startRe.exec(normalized);
+  if (startMatch) {
+    const afterStart = normalized.slice(startMatch.index + startMatch[0].length);
+    const endMatch = endRe.exec(afterStart);
+    const inner = (endMatch ? afterStart.slice(0, endMatch.index) : afterStart)
+      .replace(/^```(?:text|txt|markdown|md)?\s*\n?/i, '')
+      .replace(/\n?```\s*$/, '')
+      .trim();
+    if (inner.length > 0) {
+      strippedReasonsFa.push('بلوک ایزوله Clean TTS Script از بین توضیحات و منابع جدا شد');
+      return {
+        cleanText: inner,
+        extracted: true,
+        extractionMode: 'delimiter',
+        strippedReasonsFa,
+        strippedChars: Math.max(0, normalized.length - inner.length),
+      };
+    }
+  }
+
+  let working = normalized;
+  let didStrip = false;
+
+  const cosyBlockRe = new RegExp(
+    `${escapeRegExp(OUTPUT_DELIMITERS.cosyTimedScriptStart)}[\\s\\S]*?(?:${escapeRegExp(OUTPUT_DELIMITERS.cosyTimedScriptEnd)}|$)`,
+    'gi',
+  );
+  if (cosyBlockRe.test(working)) {
+    const withoutCosy = working.replace(cosyBlockRe, '\n').trim();
+    if (withoutCosy.length >= 20) {
+      working = withoutCosy;
+      didStrip = true;
+      strippedReasonsFa.push('بلوک تایم‌استمپ‌شده CosyVoice جدا شد');
+    } else {
+      const recovered = extractSpokenLinesFromRawCosyFile(working);
+      if (recovered) {
+        return {
+          cleanText: recovered,
+          extracted: true,
+          extractionMode: 'stripped_meta',
+          strippedReasonsFa: ['فقط متن‌های «Text to synthesize» از فایل CosyVoice جدا شد'],
+          strippedChars: Math.max(0, normalized.length - recovered.length),
+        };
+      }
+    }
+  }
+
+  if (
+    (/\b(?:Instruction|Section)\s*:/im.test(working) || TIMESTAMP_RANGE_RE.test(working)) &&
+    /^\s*Text(?:\s+to\s+synthesize)?\s*:/im.test(working)
+  ) {
+    const recovered = extractSpokenLinesFromRawCosyFile(working);
+    if (recovered) {
+      return {
+        cleanText: recovered,
+        extracted: true,
+        extractionMode: 'stripped_meta',
+        strippedReasonsFa: ['فقط متن‌های «Text to synthesize» از فایل CosyVoice جدا شد'],
+        strippedChars: Math.max(0, normalized.length - recovered.length),
+      };
+    }
+  }
+
+  const fencedOnlyMatch = working.match(/^```(?:text|txt|markdown|md)?\s*\n([\s\S]+?)\n```\s*$/i);
+  if (fencedOnlyMatch?.[1]) {
+    working = fencedOnlyMatch[1].trim();
+    didStrip = true;
+    strippedReasonsFa.push('کادر کد Markdown (```) حذف شد');
+  }
+
+  const lines = working.split('\n');
+  const keptLines: string[] = [];
+  let skippedTableRows = 0;
+  let skippedMetaLines = 0;
+  let hitTrailingMetaSection = false;
+
+  let startIdx = 0;
+  while (startIdx < Math.min(4, lines.length)) {
+    const line = (lines[startIdx] ?? '').trim();
+    if (!line) {
+      startIdx += 1;
+      continue;
+    }
+    if (AI_META_OPENING_LINE_RE.test(line)) {
+      startIdx += 1;
+      skippedMetaLines += 1;
+      didStrip = true;
+      continue;
+    }
+    break;
+  }
+
+  for (let i = startIdx; i < lines.length; i += 1) {
+    const line = lines[i] ?? '';
+    const trimmedLine = line.trim();
+
+    if (hitTrailingMetaSection) {
+      skippedMetaLines += 1;
+      continue;
+    }
+
+    if (
+      /^\s*===\s*research_and_sources_start\s*===/i.test(trimmedLine) ||
+      (MARKDOWN_SECTION_STOP_RE.test(trimmedLine) && keptLines.join(' ').split(/\s+/).length >= 35)
+    ) {
+      hitTrailingMetaSection = true;
+      didStrip = true;
+      skippedMetaLines += 1;
+      continue;
+    }
+
+    if (MARKDOWN_TABLE_LINE_RE.test(trimmedLine)) {
+      skippedTableRows += 1;
+      didStrip = true;
+      continue;
+    }
+
+    if (MARKDOWN_DIVIDER_RE.test(trimmedLine)) {
+      didStrip = true;
+      continue;
+    }
+
+    const collectedWordCount = keptLines.join(' ').split(/\s+/).filter(Boolean).length;
+    if (
+      (collectedWordCount >= 8 && STRONG_PRODUCER_NOTE_LINE_RE.test(trimmedLine)) ||
+      (collectedWordCount >= 35 && AI_META_CLOSING_LINE_RE.test(trimmedLine))
+    ) {
+      hitTrailingMetaSection = true;
+      didStrip = true;
+      skippedMetaLines += 1;
+      continue;
+    }
+
+    const lineWithoutCues = trimmedLine.replace(EDITING_CUE_RE, '').trim();
+    if (trimmedLine.length > 0 && lineWithoutCues.length === 0) {
+      didStrip = true;
+      continue;
+    }
+
+    keptLines.push(line);
+  }
+
+  if (skippedTableRows > 0) {
+    strippedReasonsFa.push(`${skippedTableRows} ردیف جدول منابع/فکت‌چک حذف شد`);
+  }
+  if (skippedMetaLines > 0) {
+    strippedReasonsFa.push(`${skippedMetaLines} خط توضیحات/مقدمه یا مؤخره AI حذف شد`);
+  }
+
+  const candidate = keptLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+
+  if (!didStrip || !candidate) {
+    return {
+      cleanText: normalized,
+      extracted: false,
+      extractionMode: 'raw',
+      strippedReasonsFa: [],
+      strippedChars: 0,
+    };
+  }
+
+  return {
+    cleanText: candidate,
+    extracted: true,
+    extractionMode: 'stripped_meta',
+    strippedReasonsFa,
+    strippedChars: Math.max(0, normalized.length - candidate.length),
+  };
+}

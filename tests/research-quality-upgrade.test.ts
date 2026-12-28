@@ -7,7 +7,6 @@ import {
   buildCompactChannelIdentityMasterText,
   buildOptimizedChannelIdentityMasterText,
   buildOptimizedCosyVoiceMasterText,
-  getCosyVoiceInstruction,
 } from '../lib/scout/channel-blueprint';
 import {
   buildCurationRequestPackage,
@@ -34,10 +33,6 @@ import {
   formatFourEngineSnapshotForExternalAi,
   formatFourEngineSnapshotForPrompt,
 } from '../lib/scout/four-engine-research';
-import {
-  auditEnglishScriptForHumanAndTts,
-  validateTwoFileNarrationConsistency,
-} from '../lib/scout/humanizer-audit';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
 import {
   formatEngineCatalogForPackage,
@@ -592,33 +587,17 @@ void test('assessExternalWebSourceQuality distinguishes news blogs from primary 
 });
 
 // ---------------------------------------------------------------------------
-// 9. Local Offline Script Audit, Two-File TTS Consistency & External Audit Round-Trip
+// 9. External AI Script Audit Round-Trip
 // ---------------------------------------------------------------------------
-void test('9. Local script audit, 2-file TTS consistency, and external script audit package round-trip work offline', () => {
+void test('9. External script audit package round-trip works cleanly without offline audit bias', () => {
   const cleanScript =
     'In November 2026, astronomers spotted a bright burst deep inside a quiet galaxy. The signal lasted less than two seconds, yet it released more energy than our Sun emits in ten million years. Nobody expected a neutron star merger to hide behind so much dust.';
-  const report = auditEnglishScriptForHumanAndTts(cleanScript);
-  assert.ok(report.overallScore > 0);
-  assert.ok(report.wordCount >= 35);
-
-  const instrA = getCosyVoiceInstruction('A').enInstruction;
-  const cosyVoiceScript = `Section: 00:00-00:30 | Hook [A]\nInstruction: ${instrA}\nText to synthesize: ${cleanScript}`;
-  const consistency = validateTwoFileNarrationConsistency(cosyVoiceScript, cleanScript);
-  assert.equal(consistency.ok, true);
-
-  // [PAUSE] tag inside clean TTS file must be flagged
-  const badConsistency = validateTwoFileNarrationConsistency(
-    cosyVoiceScript,
-    `${cleanScript} [PAUSE]`,
-  );
-  assert.equal(badConsistency.ok, false);
 
   // External AI Script Audit export + zero-trust import
   const pkg = buildScriptAuditRequestPackage({
     projectId: 'proj-audit',
     topic: 'Magnetar Giant Flare',
     scriptText: cleanScript,
-    localAudit: report,
   });
   assert.equal(pkg.metadata.stage, 'script_audit');
   assert.ok(pkg.content.includes('Magnetar Giant Flare'));
@@ -1081,14 +1060,12 @@ void test('13. Stage A auto-pillar resolution, Stage B multi-run runId + unresol
   assert.equal(emptyFup.ok, false);
 
   // Script Audit variant rules & safe fence when script contains triple backticks
-  const cleanReport = auditEnglishScriptForHumanAndTts('A short clean science narration sentence.');
   const scriptPkg = buildScriptAuditRequestPackage({
     projectId: 'p-auto',
     topic: 'Deep Sea Extremophiles',
     scriptText: 'Clean voice line ```nested fence``` still safe.',
     scriptVariant: 'clean_tts',
     referenceUrls: ['https://astrobiology.nasa.gov/example/'],
-    localAudit: cleanReport,
   });
   assert.ok(scriptPkg.content.includes('Submitted Script Variant**: `clean_tts`'));
   assert.ok(scriptPkg.content.includes('````text'));
@@ -1376,9 +1353,6 @@ void test('15. English-only packages & final prompt, exact scout.py catalog, zer
     projectId: 'p15',
     topic,
     scriptText: 'A magnetar field can stretch an atom into a needle.',
-    localAudit: auditEnglishScriptForHumanAndTts(
-      'A magnetar field can stretch an atom into a needle.',
-    ),
     prefs: {
       workflow: 'single',
       mode: 'long',
@@ -2445,103 +2419,8 @@ void test('18. Golden E2E pipeline preserves Stage-A/B signals, Data Manifest, V
 // ---------------------------------------------------------------------------
 // 20. Red Team Hardening Regression Suite
 // ---------------------------------------------------------------------------
-void test('20. Red Team fixes — multi-paragraph extraction, Note preservation, abbreviations, stealth tropes, unbalanced strong, tragic laughter, instruction spoofing, Stage B dedup/compaction, Phase 1 slimming, Phase 2 handoff, URL provenance, and neutral English keys', () => {
-  // 1) Multi-paragraph Text to synthesize: keeps paragraph 2 & detects issues inside it
-  const instrA = getCosyVoiceInstruction('A').enInstruction;
-  const multiParaCosy = [
-    'TITLE: Why Europa Might Hide an Ocean',
-    'Thumbnail: ICE WALL?',
-    '[00:00–00:30] | Section: Hook | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x',
-    `Instruction: ${instrA}`,
-    'Text to synthesize: Europa orbits Jupiter under a crust of cracked ice.',
-    '',
-    'We delve deeper and know for sure life waits below.',
-    '',
-    '00:00 Intro',
-    'Tags: europa, jupiter, ocean',
-  ].join('\n');
-  const multiAudit = auditEnglishScriptForHumanAndTts(multiParaCosy, {
-    includeCosyVoiceFile: true,
-    cosyVoiceCodes: ['A'],
-  });
-  assert.ok(
-    multiAudit.findings.some((f) => f.id === 'ai-cliches'),
-    'Paragraph 2 inside Text to synthesize: must be audited (delve)',
-  );
-  assert.ok(
-    multiAudit.findings.some((f) => f.id === 'epistemic-overclaim'),
-    'Expanded overclaim (know for sure) must be caught',
-  );
-
-  // 2) Organic spoken "Note: that observatory..." must NOT truncate following text
-  const noteScript =
-    'Astronomers tracked the signal for six nights straight. Note: that observatory only runs during dry winter weeks. Then we delve into the second spectrum and discover what shifted.';
-  const noteAudit = auditEnglishScriptForHumanAndTts(noteScript);
-  assert.ok(
-    noteAudit.findings.some((f) => f.id === 'ai-cliches'),
-    'Organic spoken "Note:" must NOT truncate the rest of the script',
-  );
-
-  // 3) Abbreviations must NOT shred sentence count
-  const abbrScript =
-    'Dr. Vance at the U.S. observatory started at 8 a.m. near St. Helena to measure Saturn rings clearly.';
-  const abbrAudit = auditEnglishScriptForHumanAndTts(abbrScript);
-  assert.equal(abbrAudit.sentenceCount, 1, 'Abbreviations should keep one logical sentence intact');
-
-  // 4) Stealth YouTube-AI slop tropes + expanded TTS symbols + unbalanced <strong> + tragic [laughter]
-  const nastyScript =
-    "Here's the truth: we will rewrite the textbooks. Imagine a world where <strong>Europa drops to -180C, sits 4.2 ly away, accelerates at 3 m/s^2, and shines 3x brighter, e.g. under Jupiter. [laughter] The crew died in the tragic crash.";
-  const nastyAudit = auditEnglishScriptForHumanAndTts(nastyScript);
-  assert.ok(
-    nastyAudit.findings.some((f) => f.id === 'ai-cliches'),
-    'Stealth slop tropes caught',
-  );
-  assert.ok(
-    nastyAudit.findings.some((f) => f.id === 'tts-symbols-and-parens'),
-    'Expanded TTS symbols (-180C, 4.2 ly, m/s^2, 3x, e.g.) caught',
-  );
-  assert.ok(
-    nastyAudit.findings.some((f) => f.id === 'unbalanced-strong-tag'),
-    'Unbalanced <strong> tag caught',
-  );
-  assert.ok(
-    nastyAudit.findings.some((f) => f.id === 'laughter-in-serious-context'),
-    '[laughter] in tragic/lethal context caught',
-  );
-
-  // 5) Reject 52-char prefix hijack AND [COSYVOICE Z] in validateTwoFileNarrationConsistency
-  const prefixHijack = instrA.slice(0, 105);
-  const hijackCosy = `[00:00–00:30] | Section: Hook | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x\nInstruction: ${prefixHijack}\nText to synthesize: Europa hides a salty ocean beneath thick ice.`;
-  const hijackRes = validateTwoFileNarrationConsistency(
-    hijackCosy,
-    'Europa hides a salty ocean beneath thick ice.',
-  );
-  assert.equal(hijackRes.ok, false, 'Prefix hijack instruction must fail');
-
-  const bogusCodeCosy = `[00:00–00:30] | Section: Hook | Code: [COSYVOICE Z] | Speaker: Mohsen | Speed: 1.00x\nInstruction: ${instrA}\nText to synthesize: Europa hides a salty ocean beneath thick ice.`;
-  const bogusRes = validateTwoFileNarrationConsistency(
-    bogusCodeCosy,
-    'Europa hides a salty ocean beneath thick ice.',
-  );
-  assert.equal(bogusRes.ok, false, 'Out-of-range [COSYVOICE Z] must fail');
-
-  // Unbalanced <strong> must fail two-file consistency check too
-  const unbalCosy = `[00:00–00:30] | Section: Hook | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x\nInstruction: ${instrA}\nText to synthesize: <strong>Europa hides an ocean.`;
-  const unbalRes = validateTwoFileNarrationConsistency(unbalCosy, 'Europa hides an ocean.');
-  assert.equal(unbalRes.ok, false, 'Unbalanced <strong> must fail consistency check');
-  assert.ok(unbalRes.issues.some((i) => i.id === 'unbalanced-strong-tag'));
-
-  // Missing Top/Bottom layout is advisory info (does not fail ok on valid narration)
-  const minimalOk = `[00:00–00:30] | Section: Hook | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x\nInstruction: ${instrA}\nText to synthesize: Europa hides a salty ocean beneath thick ice.`;
-  const minimalRes = validateTwoFileNarrationConsistency(
-    minimalOk,
-    'Europa hides a salty ocean beneath thick ice.',
-  );
-  assert.equal(minimalRes.ok, true);
-  const layoutIssue = minimalRes.issues.find((i) => i.id === 'missing-top-or-bottom-layout');
-  assert.equal(layoutIssue?.severity, 'info');
-
-  // 6) Stage B formatFourEngineSnapshotForExternalAi deduplicates runs vs top-level records & compacts analyzedVideos
+void test('20. Red Team fixes — Stage B dedup/compaction, Phase 1 slimming, Phase 2 handoff, URL provenance, and neutral English keys', () => {
+  // Stage B formatFourEngineSnapshotForExternalAi deduplicates runs vs top-level records & compacts analyzedVideos
   const nowIso = new Date().toISOString();
   const ytSampleVideos = Array.from({ length: 12 }, (_, idx) => ({
     id: `vid_rt_${idx}`,
@@ -2736,7 +2615,7 @@ void test('20. Red Team fixes — multi-paragraph extraction, Note preservation,
   assert.ok(p2Out.prompt.includes('Local Verified Snapshot URLs'));
   assert.ok(p2Out.prompt.includes('AI-Reported External URLs'));
 
-  // 8) Script Audit fingerprint matches Stage B when brief is passed + includes local findings + factClaims + neutral keys
+  // 8) Script Audit fingerprint matches Stage B when brief is passed + includes factClaims + neutral keys
   const briefText = 'Focus on JWST upper limits.';
   const curPkg = buildCurationRequestPackage({
     projectId: 'p-rt',
@@ -2748,8 +2627,7 @@ void test('20. Red Team fixes — multi-paragraph extraction, Note preservation,
     projectId: 'p-rt',
     topic: 'Europa Plumes',
     brief: briefText,
-    scriptText: nastyScript,
-    localAudit: nastyAudit,
+    scriptText: 'For ten years, telescopes searched Europa for water plumes.',
     factClaims: [
       {
         claim: 'Plume height exceeds 100 km',

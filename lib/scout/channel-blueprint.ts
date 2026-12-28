@@ -968,8 +968,8 @@ export const OUTPUT_DELIMITERS = {
   researchSourcesEnd: '=== RESEARCH_AND_SOURCES_END ===',
 } as const;
 
-// SINGLE SOURCE OF TRUTH: shared numeric thresholds + banned patterns used identically
-// by BOTH project-prompt.ts (generation rules) AND humanizer-audit.ts (detector & fix prompt).
+// SINGLE SOURCE OF TRUTH: shared numeric thresholds + banned patterns used in
+// project-prompt.ts (generation rules) and External AI Stage D audit rubric.
 export const SHARED_SCRIPT_RULES = {
   targetSentenceWordsMin: 8,
   targetSentenceWordsMax: 16,
@@ -999,7 +999,7 @@ export interface TargetWordBudget {
 
 /**
  * Single Source of Truth for script duration word budgets at ~152 WPM.
- * Consumed by both project-prompt.ts (generation targets) and humanizer-audit.ts (length check).
+ * Consumed by project-prompt.ts (generation targets) and External AI Stage D audit rubric.
  */
 export const TARGET_WORD_BUDGETS: Readonly<Record<string, TargetWordBudget>> = {
   '8-10m': {

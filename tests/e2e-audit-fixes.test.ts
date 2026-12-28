@@ -4,7 +4,6 @@ import test from 'node:test';
 import { TARGET_WORD_BUDGETS } from '../lib/scout/channel-blueprint';
 import { buildTopicSemanticProfile } from '../lib/scout/research-brain';
 import { isLikelyShortsFarmOrOffTopicCandidate } from '../lib/scout/research-quality-helpers';
-import { auditEnglishScriptForHumanAndTts } from '../lib/scout/humanizer-audit';
 import {
   buildDiscoveryRequestPackage,
   buildScriptAuditRequestPackage,
@@ -25,47 +24,6 @@ void test('Topic semantic profile filters YouTube title filler stopwords out of 
   assert.equal(profile.coreTerms.includes('we'), false);
   assert.equal(profile.coreTerms.includes('actually'), false);
   assert.equal(profile.coreTerms.includes('know'), false);
-});
-
-void test('humanizer-audit fixes double-period artifact, paragraph-aware uniform runs, short-run lengthen hint, full long-sentence listing, and breath portability note', () => {
-  // 1) Paragraph boundary reset must NOT create false uniform run or double period ".."
-  const crossParaScript = [
-    'Think of Clipper as inspecting a cosmic kitchen. First check for water, salt, and a working stove. Only then hire someone to look for dinner.',
-    'Here is the clean case file.',
-  ].join('\n\n');
-  const crossRes = auditEnglishScriptForHumanAndTts(crossParaScript);
-  assert.equal(
-    crossRes.findings.some((f) => f.id === 'uniform-sentence-run'),
-    false,
-    'Natural paragraph break should not fuse sentences into a false uniform run',
-  );
-
-  // 2) Within-paragraph short run (4 short sentences avg <= 9w) tells writer to LENGTHEN, never shorten
-  const shortRunPara =
-    'That discovery rewrote biology textbooks. Does Europa host vents? Maybe warm rock reacts below. Maybe the floor stays quiet.';
-  const shortRunRes = auditEnglishScriptForHumanAndTts(shortRunPara);
-  const runFinding = shortRunRes.findings.find((f) => f.id === 'uniform-sentence-run');
-  assert.ok(runFinding);
-  assert.match(runFinding.fixInstructionEn, /lengthen ONE sentence/i);
-  assert.doesNotMatch(runFinding.fixInstructionEn, /\.\."/);
-
-  // 3) All 7 long sentences (>24w) appear in fixInstructionEn (no 6-item silent drop)
-  const sevenLong = Array.from(
-    { length: 7 },
-    (_, i) =>
-      `Sentence number ${i + 1} intentionally runs well past twenty-four spoken English words so our narrator genuinely needs a clean period before continuing onward through fascinating planetary space science.`,
-  ).join(' ');
-  const longRes = auditEnglishScriptForHumanAndTts(sevenLong);
-  const longFinding = longRes.findings.find((f) => f.id === 'long-tts-sentences');
-  assert.ok(longFinding);
-  assert.match(longFinding.fixInstructionEn, /Sentence number 7/);
-
-  // 4) [breath] triggers 0-penalty portability info note (not an error)
-  const withBreath =
-    'Nobody drilled into Europa yet. [breath] Yet a magnetic wobble exposed an entire hidden ocean beneath solid ice.';
-  const breathRes = auditEnglishScriptForHumanAndTts(withBreath);
-  assert.equal(breathRes.ttsScore, 100);
-  assert.ok(breathRes.findings.some((f) => f.id === 'breath-tag-portability'));
 });
 
 void test('Stage D template includes roundIndex and unambiguous safety-score aliases', () => {

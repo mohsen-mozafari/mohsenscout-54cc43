@@ -2,7 +2,7 @@ import {
   extractCleanScriptFromAiOutput,
   extractCosyVoiceTimedScriptFromAiOutput,
   isLikelyCosyVoiceProductionScript,
-} from './humanizer-audit';
+} from './script-extraction';
 import type { PromptWorkflow } from './project-prompt';
 import type { ExternalScriptAuditResult } from './research-types';
 import type { ResearchProject } from './research-utils';

@@ -3,7 +3,6 @@ import test from 'node:test';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { buildChannelAnalysis, type ChannelAnalysis } from '../lib/scout/channel-analysis';
 import { computeChannelSummary, computeVideoRows } from '../lib/scout/vendor/tubescope/lib/metrics';
-import { getCosyVoiceInstruction } from '../lib/scout/channel-blueprint';
 import {
   hasValidEnglishSearchQuery,
   validateAndImportCurationResponse,
@@ -22,10 +21,6 @@ import {
   buildFourEngineSnapshot,
   formatFourEngineSnapshotForPrompt,
 } from '../lib/scout/four-engine-research';
-import {
-  auditEnglishScriptForHumanAndTts,
-  validateTwoFileNarrationConsistency,
-} from '../lib/scout/humanizer-audit';
 import {
   derivePipelineStepperState,
   verifyStage1Authorization,
@@ -1178,115 +1173,12 @@ void test('BUG-18..22: buildProjectPrompt compacts snapshot, marks overlays non-
   assert.ok(
     built.prompt.includes('https://webbtelescope.org/contents/news-releases/2023/news-2023-139'),
   );
-  // BUG-22 (superseded by V3 #12): Non-English previous episode titles preserved with annotation
-  assert.match(built.prompt, /راز کیهان فارسی \(non-English prior episode title\)/);
+  // BUG-22 (External-AI-Only English purity): Non-English previous episode titles are stripped from English prompt
+  assert.equal(built.prompt.includes('راز کیهان فارسی'), false);
   assert.ok(built.prompt.includes('Why JWST Saw Methane on K2-18b'));
 });
 
 // --- BUG-24 through BUG-33 ---
-
-void test('BUG-24..30: Humanizer/Viral/Epistemic/CosyVoice/TTS audits catch all new defect classes', () => {
-  // BUG-24: Throat-clearing opener & empty hype & monotone stretch
-  const weakHookScript = [
-    "In today's video, we are going to explore a cosmic mystery that will blow your mind!",
-    'Let us dive into the fascinating world of exoplanet spectroscopy right now.',
-    Array.from(
-      { length: 24 },
-      (_, i) =>
-        `Sentence number ${i + 1} states another uniform declarative astrophysical measurement value with twelve solid words inside.`,
-    ).join(' '),
-  ].join('\n\n');
-  const viralAudit = auditEnglishScriptForHumanAndTts(weakHookScript, {
-    useRawInput: true,
-    mode: 'long',
-  });
-  assert.ok(viralAudit.findings.some((f) => f.id === 'throat-clearing-opener'));
-  assert.ok(viralAudit.findings.some((f) => f.id === 'empty-clickbait-hype'));
-  assert.ok(viralAudit.findings.some((f) => f.id === 'monotone-expository-stretch'));
-
-  // BUG-25: Non-em-dash negative parallelism, WP:AISIGNS puffery, tricolon stacking, low lexical diversity
-  const aiSlopScript = [
-    'This spectrum is less about distance and more about atmospheric chemistry.',
-    'It is not just noise, but a signature that stands as a testament to cosmic biology.',
-    'Webb plays a pivotal role with enduring legacy in this rich tapestry of intricate interplay.',
-    'Gas, pressure, and light shift together. Heat, dust, and wind alter every line.',
-    ...Array.from(
-      { length: 10 },
-      () => 'Light moves across dense cold gas layers slowly while cold gas scatters light.',
-    ),
-  ].join(' ');
-  const slopAudit = auditEnglishScriptForHumanAndTts(aiSlopScript, {
-    useRawInput: true,
-    mode: 'long',
-  });
-  const aiClicheFinding = slopAudit.findings.find((f) => f.id === 'ai-cliches');
-  assert.ok(aiClicheFinding);
-  assert.match(aiClicheFinding.examples.join(' | '), /formula contrast|WP:AISIGNS puffery/i);
-  assert.ok(slopAudit.findings.some((f) => f.id === 'tricolon-stacking'));
-  assert.ok(slopAudit.findings.some((f) => f.id === 'low-lexical-diversity'));
-
-  // BUG-26: Expanded epistemic overclaim & missing hedging
-  const overclaimScript =
-    'There is no doubt anywhere that this gas proves extraterrestrial aliens live under the clouds. ' +
-    Array.from(
-      { length: 12 },
-      () =>
-        'The infrared signal shows that the planet contains an ocean beneath dark clouds and proves that biology formed when methane entered the atmosphere.',
-    ).join(' ');
-  const epistemicAudit = auditEnglishScriptForHumanAndTts(overclaimScript, {
-    useRawInput: true,
-    mode: 'long',
-  });
-  assert.ok(epistemicAudit.findings.some((f) => f.id === 'epistemic-overclaim'));
-  assert.ok(epistemicAudit.findings.some((f) => f.id === 'missing-epistemic-hedging'));
-
-  // BUG-27: Scrambled Instruction tokens rejected via ordered LCS check
-  const canonical = getCosyVoiceInstruction('A').enInstruction;
-  const scrambled = canonical.split(/\s+/).toReversed().join(' ');
-  const cosyScrambled = [
-    '[00:00–00:12] [COSYVOICE A — Opening Hook]',
-    `Instruction: ${scrambled}`,
-    'Text to synthesize: A single spectrum sparked a sharp debate about methane and carbon dioxide.',
-  ].join('\n');
-  const cleanMatch = 'A single spectrum sparked a sharp debate about methane and carbon dioxide.';
-  const scrambledParity = validateTwoFileNarrationConsistency(cosyScrambled, cleanMatch);
-  assert.equal(scrambledParity.ok, false);
-  assert.ok(scrambledParity.issues.some((i) => i.id === 'short-or-code-only-instruction'));
-
-  // BUG-28: YouTube Chapter footer cutoff inside CosyVoice parser
-  const cosyWithChapters = [
-    '[00:00–00:12] [COSYVOICE A — Opening Hook]',
-    `Instruction: ${canonical}`,
-    'Text to synthesize: A single spectrum sparked a sharp debate about methane and carbon dioxide.',
-    '',
-    '00:00 Opening Hook',
-    '00:12 Why Methane Matters',
-  ].join('\n');
-  const chapterParity = validateTwoFileNarrationConsistency(cosyWithChapters, cleanMatch);
-  assert.equal(chapterParity.ok, true, chapterParity.issues.map((i) => i.detailFa).join('; '));
-
-  // BUG-29: Visual overlay tags & [PAUSE] rejected inside Clean & CosyVoice spoken text
-  const dirtyClean = 'JWST measured [OBSERVED IMAGE] methane bands [PAUSE] at three microns.';
-  const dirtyCleanAudit = auditEnglishScriptForHumanAndTts(dirtyClean, { useRawInput: true });
-  assert.ok(dirtyCleanAudit.findings.some((f) => f.id === 'unsupported-pause-tag'));
-
-  const cosyForbiddenTag = [
-    '[00:00–00:12] [COSYVOICE A — Opening Hook]',
-    `Instruction: ${canonical}`,
-    'Text to synthesize: JWST measured [OBSERVED IMAGE] methane bands cleanly.',
-  ].join('\n');
-  const forbiddenParity = validateTwoFileNarrationConsistency(
-    cosyForbiddenTag,
-    'JWST measured methane bands cleanly.',
-  );
-  assert.ok(forbiddenParity.issues.some((i) => i.id === 'forbidden-cosy-inline-tag'));
-
-  // BUG-30: Scientific notation, attached units, superscripts, and comparison operators caught in TTS check
-  const dirtyTts =
-    'Density reaches 1e-5 kg/m³ over 4.6 Gyr at ±2 ppm across 1.2 AU with <5% error.';
-  const ttsAudit = auditEnglishScriptForHumanAndTts(dirtyTts, { useRawInput: true });
-  assert.ok(ttsAudit.findings.some((f) => f.id === 'tts-symbols-and-parens'));
-});
 
 void test('BUG-31 & BUG-32 & BUG-33: resolveTwoFileAuditPair, filtered External Fix Prompt, and strengthened Viral/CTR script audit package', () => {
   // BUG-31: Broken Box 2 is NOT silently swapped into Clean
@@ -1351,9 +1243,6 @@ void test('BUG-31 & BUG-32 & BUG-33: resolveTwoFileAuditPair, filtered External 
     projectId: 'proj_rt',
     topic: 'K2-18b Biosignature Debate',
     scriptText: 'Clean script line for audit package check.',
-    localAudit: auditEnglishScriptForHumanAndTts('Clean script line for audit package check.', {
-      useRawInput: true,
-    }),
   });
   assert.equal(PERSIAN_RE.test(pkg.content), false);
   assert.match(pkg.content, /hookAndRetentionEnergy/);

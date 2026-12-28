@@ -8,10 +8,6 @@ import {
   computeScriptContentHash,
   PACKAGE_TYPE_RESPONSE,
 } from '../lib/scout/external-research-package';
-import {
-  auditEnglishScriptForHumanAndTts,
-  validateTwoFileNarrationConsistency,
-} from '../lib/scout/humanizer-audit';
 import { buildProjectPrompt, parsePhase1PackagingResponse } from '../lib/scout/project-prompt';
 import {
   buildFilteredExternalFixPrompt,
@@ -121,7 +117,7 @@ void test('V3 #3: stale external fix prompt prepends warning and omits mismatche
   assert.equal(fix.includes('STALE_COSY_SHOULD_NOT_BE_ATTACHED'), false);
 });
 
-void test('V3 #5, #12 & V4 #2: project prompt preserves non-English prior titles and Phase 1 parser enforces strict CosyVoice opening codes', () => {
+void test('V3 #5, #12 & V4 #2: project prompt strips non-English prior titles from English prompt and Phase 1 parser enforces strict CosyVoice opening codes', () => {
   const built = buildProjectPrompt({
     project: makeProject(),
     stories: [],
@@ -134,7 +130,7 @@ void test('V3 #5, #12 & V4 #2: project prompt preserves non-English prior titles
     previousEpisodeTitles: ['راز کیهان فارسی', 'Why JWST Saw Methane on K2-18b'],
   });
 
-  assert.match(built.prompt, /راز کیهان فارسی \(non-English prior episode title\)/);
+  assert.equal(built.prompt.includes('راز کیهان فارسی'), false);
   assert.ok(built.prompt.includes('Why JWST Saw Methane on K2-18b'));
 
   const parsedOptions = parsePhase1PackagingResponse(
@@ -256,30 +252,10 @@ void test('V3 #11 & V4 #1, #3: Stage D package resolves auto productionLevel, fo
   assert.match(pkg.content, /CC BY 4\.0/i);
 });
 
-void test('V3 #10, #16 & V4 #5: semantic profile key avoids collision, TIMELY_DISCOVERY_RE is canonical, serious tone catches tragedy terms, and bracketed timestamps inside text blocks stay spoken', () => {
+void test('V3 #10 & #16: semantic profile key avoids collision and TIMELY_DISCOVERY_RE is canonical', () => {
   const p1 = buildTopicSemanticProfile('Solar Flare', 'Brief A');
   const p2 = buildTopicSemanticProfile('Solar FlareB', 'rief A');
   assert.notEqual(p1.englishTopicSeed, p2.englishTopicSeed);
 
   assert.equal(TIMELY_DISCOVERY_RE.test('New JWST discovery announced in 2026'), true);
-
-  const tragedyAudit = auditEnglishScriptForHumanAndTts(
-    'The Challenger crew lost their lives in 1986 [laughter] during a routine memorial review.',
-    { useRawInput: true, mode: 'long' },
-  );
-  assert.ok(tragedyAudit.findings.length > 0);
-
-  const cleanText =
-    'On launch morning the window\n[00:00–00:05] held steady before ignition occurred.';
-  const cosyText = [
-    '[00:00–00:10] A (Hook)',
-    'Text to synthesize:',
-    'On launch morning the window',
-    '[00:00–00:05] held steady before ignition occurred.',
-  ].join('\n');
-  const parity = validateTwoFileNarrationConsistency(cosyText, cleanText, {
-    allowBriefInstructions: true,
-  });
-  assert.equal(parity.exactOrderedMatch, true);
-  assert.equal(parity.cosySectionCount, 1);
 });

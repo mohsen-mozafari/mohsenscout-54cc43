@@ -21,10 +21,6 @@ import {
   validateAndImportScriptAuditResponse,
 } from '../lib/scout/external-research-import';
 import { formatFourEngineSnapshotForExternalAi } from '../lib/scout/four-engine-research';
-import {
-  auditEnglishScriptForHumanAndTts,
-  validateTwoFileNarrationConsistency,
-} from '../lib/scout/humanizer-audit';
 import { buildIsolatedTargetBaseSession } from '../lib/scout/pipeline-guard';
 import { buildPersianAuditFollowUpPrompt, buildProjectPrompt } from '../lib/scout/project-prompt';
 import {
@@ -157,79 +153,6 @@ function makePartialPrefs(): ProjectStudioPrefs {
     updatedAt: Date.now(),
   };
 }
-
-void test('V6-01/02/04: audit & consistency catch serious laughter, >500-char Tags, Description hashtag spam, short-segment WPM, OOV & 10 inline tags', () => {
-  const spoken =
-    'In 1986 the Challenger space shuttle crew perished seconds after liftoff while stunned onlookers watched from the viewing stands. Look at PSR J0740+6620 orbiting at 12.5 km/s alongside HD 140283 in Gaia DR3 with ΛCDM priors.';
-  const manyTags = [
-    'HD 140283 astrophysics parallax measurement anomaly'.padEnd(115, ' x'),
-    'Methuselah star subgiant oxygen abundance'.padEnd(115, ' y'),
-    'Hubble constant cosmological age tension'.padEnd(115, ' z'),
-    'Gaia DR3 stellar parallax distance ladder'.padEnd(115, ' w'),
-    'Challenger shuttle thermal O-ring memorial'.padEnd(80, ' q'),
-  ].join(', ');
-  const spamHashes = Array.from({ length: 58 }, (_, i) => `#space${i + 1}`).join(' ');
-  const cosy = [
-    'Title: Why HD 140283 Looked Older Than the Big Bang',
-    'Thumbnail Text: OLDER THAN TIME?',
-    '',
-    '[00:00–00:05] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
-    `Instruction: ${CANONICAL_B}`,
-    `Text to synthesize: [laughter] [quick_breath] ${spoken}`,
-    '',
-    `Description: Full evidence breakdown. ${spamHashes}`,
-    'Chapters:',
-    '00:00 Hook',
-    `Tags: ${manyTags}`,
-    'Hashtags: #HD140283 #Astrophysics #Cosmology #GaiaDR3',
-  ].join('\n');
-
-  const consistency = validateTwoFileNarrationConsistency(cosy, spoken, {
-    topic: 'Space Shuttle Challenger disaster',
-  });
-  const ids = consistency.issues.map((i) => i.id);
-  assert.ok(
-    ids.includes('laughter-in-serious-context'),
-    `Expected laughter-in-serious-context in ${ids.join(',')}`,
-  );
-  assert.ok(
-    ids.includes('seo-tags-char-limit-exceeded'),
-    `Expected seo-tags-char-limit-exceeded in ${ids.join(',')}`,
-  );
-  const hashCap = consistency.issues.find((i) => i.id === 'seo-hashtags-cap-exceeded');
-  assert.equal(hashCap?.severity, 'critical');
-  assert.ok(
-    ids.includes('cosy-wpm-drift-critical'),
-    `Expected short-segment WPM drift: ${ids.join(',')}`,
-  );
-  assert.ok(
-    ids.includes('unverified-cosy-inline-tag'),
-    `Expected unverified-cosy-inline-tag: ${ids.join(',')}`,
-  );
-
-  const scriptAudit = auditEnglishScriptForHumanAndTts(
-    `[quick_breath] [sigh] [cough] [hissing] [vocalized-noise] [lipsmack] [clucking] ${spoken} [laughter]`,
-    { includeCosyVoiceFile: true },
-  );
-  const auditIds = scriptAudit.findings.map((f) => f.id);
-  assert.ok(
-    auditIds.includes('tts-inline-tag-overuse'),
-    `Expected tts-inline-tag-overuse in ${auditIds.join(',')}`,
-  );
-  assert.ok(
-    auditIds.includes('laughter-in-serious-context'),
-    `Expected laughter-in-serious-context in ${auditIds.join(',')}`,
-  );
-  const oov = scriptAudit.findings.find((f) => f.id === 'oov-scientific-acronyms');
-  assert.ok(oov, 'Expected OOV scientific acronyms finding');
-  assert.ok(
-    oov.examples.some((ex) => /HD 140283|PSR J0740\+6620|Gaia DR3|ΛCDM/.test(ex)),
-    `Expected expanded OOV examples, got ${oov.examples.join(', ')}`,
-  );
-  assert.ok(scriptAudit.targetedFixPrompt.includes('TOP:'));
-  assert.ok(scriptAudit.targetedFixPrompt.includes('BODY:'));
-  assert.ok(scriptAudit.targetedFixPrompt.includes('BOTTOM:'));
-});
 
 void test('V6-03 & V6-10/11: Prompt contracts align File 1=clean_tts / File 2=cosyvoice and embed ESA + tokenizer rules', () => {
   const promptOut = buildProjectPrompt({

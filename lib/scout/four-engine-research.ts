@@ -14,7 +14,6 @@ import type {
 } from './research-types';
 import type { OpportunityAnalysis } from './opportunity';
 import type { AndroidPythonScoutResponse } from './python-scout';
-import { buildCompactSnapshotBrainSummaryForAi } from './research-brain';
 import { toEnglishPromptDiagnostic } from './research-quality-helpers';
 import type { Options, Video } from './youtube';
 
@@ -1166,10 +1165,7 @@ export function formatFourEngineSnapshotForExternalAi(
         }
       : {}),
   };
-  const brainSummary = buildCompactSnapshotBrainSummaryForAi({ snapshot });
-  return JSON.stringify(
-    brainSummary ? { ...payload, localBrainPreAnalysis: brainSummary } : payload,
-  );
+  return JSON.stringify(payload);
 }
 
 function formatPythonCell(v: unknown): string {

@@ -11,11 +11,7 @@ import {
   buildScriptAuditRequestPackage,
 } from '../lib/scout/external-research-package';
 import { formatFourEngineSnapshotForPrompt } from '../lib/scout/four-engine-research';
-import {
-  auditEnglishScriptForHumanAndTts,
-  extractCleanScriptFromAiOutput,
-  validateTwoFileNarrationConsistency,
-} from '../lib/scout/humanizer-audit';
+import { extractCleanScriptFromAiOutput } from '../lib/scout/script-extraction';
 import {
   buildPersianAuditFollowUpPrompt,
   buildProjectPrompt,
@@ -429,12 +425,6 @@ void test('V7 BUG-05: extractCleanScriptFromAiOutput strips trailing audit repor
   const extractedShort = extractCleanScriptFromAiOutput(shortWithDelimiter);
   assert.equal(extractedShort.cleanText.includes('RESEARCH_AND_SOURCES_START'), false);
   assert.equal(extractedShort.cleanText.includes('science.nasa.gov'), false);
-
-  const parity = validateTwoFileNarrationConsistency(
-    '[00:00–00:10] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x\nInstruction: Speak warmly.\nText to synthesize: Short opening line here.',
-    'Short opening line here.\nSEO Keywords: JWST, cosmos',
-  );
-  assert.ok(parity.cleanMetadataLeaks.length > 0);
 });
 
 void test('V7 BUG-08: parsePhase1PackagingResponse handles Persian headings/digits, #N headers, and rejects R-Z codes', () => {
@@ -470,16 +460,6 @@ void test('V7 BUG-08: parsePhase1PackagingResponse handles Persian headings/digi
   const parsedEn = parsePhase1PackagingResponse(enHashRaw);
   assert.equal(parsedEn.length, 1);
   assert.equal(parsedEn[0]?.openingCode, '', 'Invalid code Z must be rejected');
-});
-
-void test('V7 BUG-09: Heavy AI-cliche slop script forces rewrite verdict', () => {
-  const slop = [
-    'Buckle up as we delve into the tapestry of the cosmos and embark on a breathtaking journey.',
-    'Let us unpack this game-changing paradigm shift that will blow your mind and shatter everything you thought you knew.',
-    'It is not just a star — it is a cosmic symphony in the grand tapestry of spacetime, and you will not believe what scientists just found.',
-  ].join(' ');
-  const report = auditEnglishScriptForHumanAndTts(slop, { mode: 'short' });
-  assert.equal(report.verdict, 'rewrite');
 });
 
 void test('V7 BUG-10: Malformed curation snapshot returns clean validation error instead of throwing', () => {

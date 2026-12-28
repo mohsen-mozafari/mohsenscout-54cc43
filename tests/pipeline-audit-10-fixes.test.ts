@@ -14,10 +14,6 @@ import {
   collectSnapshotUrls,
   formatFourEngineSnapshotForPrompt,
 } from '../lib/scout/four-engine-research';
-import {
-  auditEnglishScriptForHumanAndTts,
-  validateTwoFileNarrationConsistency,
-} from '../lib/scout/humanizer-audit';
 import { buildProjectPrompt } from '../lib/scout/project-prompt';
 import { evaluateEpistemicHealth } from '../lib/scout/research-brain-agent';
 import { classifyScientificWebSource } from '../lib/scout/research-quality-helpers';
@@ -340,48 +336,6 @@ function makeSession(overrides: Partial<ExternalResearchSession> = {}): External
   };
 }
 
-void test('Bug 1 — epistemic tags inside BOTTOM Compact Production Card pass while tags inside spoken text fail', () => {
-  const insB = COSYVOICE_INSTRUCTIONS.find((e) => e.code === 'B')?.enInstruction ?? '';
-  assert.ok(insB.length > 40);
-  const spoken =
-    'A bright blue world orbits close to its star. Astronomers tracked its sodium haze with high-resolution spectra. What happens next depends on wind speed.';
-  const validCosy = [
-    'TOP: Packaging Summary',
-    'Title: Why HD 189733b Is Blue Without Oceans',
-    'Thumbnail: Blue exoplanet sliced by sideways wind streaks | Text: NOT WATER',
-    '',
-    '[00:00–00:25] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
-    `Instruction: ${insB}`,
-    `Text to synthesize: ${spoken}`,
-    '',
-    'BOTTOM: Compact Production Card',
-    'Description: How Hubble and JWST measured winds and atmosphere on HD 189733b.',
-    '00:00 Blue Mirage',
-    'AI Disclosure: NO (stylized 2D animation + creator voice clone)',
-    "Evidence Labels: [OBSERVED IMAGE] [MEASURED DATA] [MODEL / SIMULATION] [ARTIST'S CONCEPT]",
-    'ESA/Webb: CC BY 4.0 credit checked',
-    'Asset Log: Hubble spectra plot',
-  ].join('\n');
-
-  const okRes = validateTwoFileNarrationConsistency(validCosy, spoken);
-  assert.equal(okRes.ok, true, okRes.issues.map((i) => `${i.id}: ${i.detailFa}`).join(' | '));
-  assert.equal(
-    okRes.issues.some((i) => i.id === 'forbidden-cosy-inline-tag'),
-    false,
-  );
-
-  const badCosy = [
-    '[00:00–00:25] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
-    `Instruction: ${insB}`,
-    `Text to synthesize: ${spoken} [MODEL / SIMULATION]`,
-  ].join('\n');
-  const badRes = validateTwoFileNarrationConsistency(badCosy, spoken);
-  assert.equal(badRes.ok, false);
-  assert.ok(
-    badRes.issues.some((i) => i.id === 'forbidden-cosy-inline-tag' && i.severity === 'critical'),
-  );
-});
-
 void test('Bugs 2, 3 & 8 — rejected videos/URLs excluded from allowlist, Local Verified URLs, and A–D tables with zero Persian leak', () => {
   const snap = makeSampleSnapshot();
   const excludedIds = new Set(['noiseVid999']);
@@ -577,29 +531,6 @@ void test('Bugs 4 & 5 — casual fallback stays consistent and long CosyVoice ar
     prefs: { tone: 'casual', updatedAt: NOW },
   });
   assert.equal(fpPrefUndef, fpPrefCasual);
-});
-
-function buildRepeatedWords(count: number): string {
-  return Array.from({ length: count }, (_, idx) => (idx % 12 === 11 ? 'planet.' : 'blue')).join(
-    ' ',
-  );
-}
-
-void test('Bug 10 — auditEnglishScriptForHumanAndTts flags 979w script against 8-10m and passes 1,350w script', () => {
-  const shortReport = auditEnglishScriptForHumanAndTts(buildRepeatedWords(979), {
-    expectedLength: '8-10m',
-  });
-  const shortFinding = shortReport.findings.find((f) => f.id === 'target-word-count-out-of-range');
-  assert.ok(shortFinding);
-  assert.ok(shortFinding.severity === 'warning' || shortFinding.severity === 'critical');
-
-  const onTargetReport = auditEnglishScriptForHumanAndTts(buildRepeatedWords(1350), {
-    expectedLength: '8-10m',
-  });
-  const onTargetFinding = onTargetReport.findings.find(
-    (f) => f.id === 'target-word-count-out-of-range',
-  );
-  assert.equal(onTargetFinding, undefined);
 });
 
 void test('Prompt rebalancing — authentic V2.1 narrative guidance present without invented 70/20/10 and all 17 CosyVoice A–Q match master v4.0 verbatim', () => {

@@ -5,10 +5,6 @@ import {
   PACKAGE_TYPE_RESPONSE,
   buildScriptAuditRequestPackage,
 } from '../lib/scout/external-research-package';
-import {
-  auditEnglishScriptForHumanAndTts,
-  validateTwoFileNarrationConsistency,
-} from '../lib/scout/humanizer-audit';
 import { LARGE_PROMPT_CHAR_LIMIT, buildProjectPrompt } from '../lib/scout/project-prompt';
 import { RESEARCH_PACKAGE_SCHEMA_VERSION } from '../lib/scout/research-engine-catalog';
 import type { ResearchProject } from '../lib/scout/research-utils';
@@ -25,13 +21,6 @@ void test('two-file buildScriptAuditRequestPackage emits ONLY raw scripts + 12-d
     'Text to synthesize: A single spectrum from JWST sparked headlines about life on K2-18b. [PAUSE] Extra drift sentence.',
   ].join('\n');
 
-  const localAudit = auditEnglishScriptForHumanAndTts(cleanScript, {
-    useRawInput: true,
-    mode: 'long',
-  });
-  const parity = validateTwoFileNarrationConsistency(cosyScript, cleanScript);
-  assert.equal(parity.ok, false);
-
   const pkg = buildScriptAuditRequestPackage({
     projectId: 'proj_audit_2file',
     topic: 'JWST K2-18b Biosignature Claims',
@@ -39,9 +28,6 @@ void test('two-file buildScriptAuditRequestPackage emits ONLY raw scripts + 12-d
     scriptText: `${cleanScript}\n\n${cosyScript}`,
     cleanScriptText: cleanScript,
     cosyVoiceScriptText: cosyScript,
-    // Even if legacy callers pass offline reports, the package MUST ignore them completely
-    twoFileParity: parity,
-    localAudit,
     useResearchIdentityFingerprint: true,
   });
 
@@ -77,20 +63,20 @@ void test('two-file buildScriptAuditRequestPackage emits ONLY raw scripts + 12-d
   assert.match(pkg.content, /sibilant/i);
   assert.match(pkg.content, /SILENT AUDIT ONLY — ZERO CONVERSATIONAL COMMENTARY/);
   assert.match(pkg.content, /100\/100/);
-  assert.match(pkg.content, /policyRiskScore/);
-  assert.match(pkg.content, /detectionRiskScore/);
+  assert.match(pkg.content, /"policySafetyScore": 0/);
+  assert.match(pkg.content, /"humanAuthenticityScore": 0/);
+  assert.equal(pkg.content.includes('"policyRiskScore":'), false);
+  assert.equal(pkg.content.includes('"detectionRiskScore":'), false);
   assert.match(pkg.content, /parityScore/);
   assert.match(pkg.content, /livePolicyChecks/);
   assert.match(pkg.content, /BOTH.*corrected downloadable.*files/i);
 });
 
 void test('validateAndImportScriptAuditResponse stays backwards-compatible and parses new deep-audit fields + resilient category aliases', () => {
-  const localAudit = auditEnglishScriptForHumanAndTts('Short sample script for schema check.');
   const pkg = buildScriptAuditRequestPackage({
     projectId: 'proj_schema',
     topic: 'Magnetar Starquakes',
     scriptText: 'Short sample script for schema check.',
-    localAudit,
     useResearchIdentityFingerprint: true,
   });
 

@@ -2564,6 +2564,24 @@ export function validateAndImportScriptAuditResponse(params: {
       `تناقض ممیزی: ${criticalIssuesCount} خطای بحرانی گزارش شده اما fixPromptEn خالی است.`,
     );
   }
+  const normalizedVerdict = (parsed.data.verdictLabel ?? parsed.data.verdictLabelFa ?? '')
+    .trim()
+    .toLowerCase();
+  if (normalizedVerdict === 'rewrite' && parsed.data.overallScore >= 85) {
+    consistencyErrors.push(
+      `تناقض ممیزی: حکم "rewrite" با امتیاز کل بالا (${parsed.data.overallScore}) هم‌خوانی ندارد.`,
+    );
+  }
+  if (normalizedVerdict === 'pass' && criticalIssuesCount > 0) {
+    consistencyErrors.push(
+      `تناقض ممیزی: حکم "pass" با وجود ${criticalIssuesCount} خطای بحرانی قابل قبول نیست.`,
+    );
+  }
+  if (normalizedVerdict === 'pass' && parsed.data.overallScore < 70) {
+    consistencyErrors.push(
+      `تناقض ممیزی: حکم "pass" با امتیاز کل پایین (${parsed.data.overallScore}) هم‌خوانی ندارد.`,
+    );
+  }
   if (consistencyErrors.length > 0) {
     return { ok: false, errors: consistencyErrors, warnings };
   }
@@ -2674,13 +2692,27 @@ export function validateAndImportScriptAuditResponse(params: {
         );
       }
     }
+    const dimParity = parsed.data.dimensionScores.twoFileParityCleanliness;
+    if (
+      typeof parsed.data.parityScore === 'number' &&
+      typeof dimParity === 'number' &&
+      Math.abs(parsed.data.parityScore - dimParity) >= 25
+    ) {
+      consistencyErrors.push(
+        `تناقض هم‌ترازی Stage D: parityScore (${parsed.data.parityScore}) با dimensionScores.twoFileParityCleanliness (${dimParity}) فاصله غیرمنطقی دارد.`,
+      );
+    }
   }
   if (!parsed.data.livePolicyChecks || parsed.data.livePolicyChecks.length === 0) {
-    warnings.push(
-      parsed.data.overallScore >= 90 || parsed.data.verdictLabel === 'pass'
-        ? `هشدار ممیزی سیاست زنده: امتیاز ${parsed.data.overallScore} (${parsed.data.verdictLabel ?? 'audit'}) بدون هیچ گزارش livePolicyChecks ثبت شد — بررسی زنده YPP/SEO/Altered Content/ESA پیش از انتشار الزامی است.`
-        : 'گزارش livePolicyChecks در خروجی ممیزی خالی است — انطباق زنده سئو، YPP، افشای محتوای مصنوعی و مجوزهای تصویر را دستی بررسی کن.',
-    );
+    if (parsed.data.overallScore >= 90 || normalizedVerdict === 'pass') {
+      consistencyErrors.push(
+        `تناقض ممیزی سیاست زنده: امتیاز ${parsed.data.overallScore} (${normalizedVerdict || 'audit'}) بدون هیچ گزارش livePolicyChecks قابل پذیرش نیست — بررسی زنده YPP/SEO/Altered Content/ESA الزامی است.`,
+      );
+    } else {
+      warnings.push(
+        'گزارش livePolicyChecks در خروجی ممیزی خالی است — انطباق زنده سئو، YPP، افشای محتوای مصنوعی و مجوزهای تصویر را دستی بررسی کن.',
+      );
+    }
   }
   if (consistencyErrors.length > 0) {
     return { ok: false, errors: consistencyErrors, warnings };

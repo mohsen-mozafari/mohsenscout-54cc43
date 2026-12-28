@@ -21,10 +21,6 @@ import {
   computeScriptContentHash,
 } from '../lib/scout/external-research-package';
 import { buildFourEngineSnapshot } from '../lib/scout/four-engine-research';
-import {
-  auditEnglishScriptForHumanAndTts,
-  validateTwoFileNarrationConsistency,
-} from '../lib/scout/humanizer-audit';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
 import {
   cancelPipelineRun,
@@ -1008,9 +1004,6 @@ void test('V2 #13 & #14 & #15 & #16 & #17 & #18: Stage B/C packages, script audi
     cleanScriptText: 'Infrared light bent through an alien sky.',
     cosyVoiceScriptText: sampleCosy,
     scriptVariant: 'both',
-    localAudit: auditEnglishScriptForHumanAndTts('Infrared light bent through an alien sky.', {
-      useRawInput: true,
-    }),
   });
   assert.equal(saPkg.metadata.scriptContentHash, hash1);
   assert.ok(saPkg.content.includes(hash1));
@@ -1031,6 +1024,7 @@ void test('V2 #13 & #14 & #15 & #16 & #17 & #18: Stage B/C packages, script audi
       policyRiskScore: 5,
       detectionRiskScore: 42,
       parityScore: 100,
+      livePolicyChecks: ['Checked latest YPP Inauthentic Content policy'],
       dimensionScores: {},
       summary: 'Strong human script; creator inverted policyRisk scale.',
       issues: [
@@ -1096,112 +1090,6 @@ void test('V2 #13 & #14 & #15 & #16 & #17 & #18: Stage B/C packages, script audi
   assert.ok(fixWithScripts.includes('ATTACHED ACTIVE SCRIPT FILES TO REWRITE'));
   assert.ok(fixWithScripts.includes('Infrared light bent through an alien sky.'));
   assert.ok(fixWithScripts.includes('[COSYVOICE A'));
-});
-
-void test('V2 #19 & #20: Humanizer handles single-newline wrapping & short punch lines without false periods, protects inline timestamps, scans raw lines for forbidden tags, and pinpoints mismatch section/sentence', () => {
-  const wrappedRunOn = [
-    'JWST MIRI engineers calibrated the infrared spectrum carefully across four',
-    'consecutive transit passes while accounting for stellar spots across the cold',
-    'dwarf photosphere and modeling every competing methane band without finding a single',
-    'clean laboratory baseline inside previous orbital catalogs.',
-    '',
-    'Not even close.',
-    '',
-    'Here is why.',
-    '',
-    'Ultimately, only time will tell.',
-  ].join('\n');
-
-  const audit = auditEnglishScriptForHumanAndTts(wrappedRunOn, {
-    useRawInput: true,
-    mode: 'long',
-  });
-  assert.ok(
-    audit.findings.some((f) => f.id === 'long-tts-sentences'),
-    'Wrapped 34+ word sentence joined across single \\n must trigger long-tts-sentences',
-  );
-  assert.equal(
-    audit.paragraphCount,
-    4,
-    'Short punch paragraphs ("Not even close.", "Here is why.") must be preserved in paragraphCount',
-  );
-
-  const insA = getCosyVoiceInstruction('A').enInstruction;
-  const insD = getCosyVoiceInstruction('D').enInstruction;
-  const validCosyTwoPart = [
-    'Title: The Seven-Micron Anomaly Around K2-18b',
-    'Thumbnail Text: SEVEN MICRONS',
-    '[00:00–00:20] [COSYVOICE A — Opening Hook]',
-    `Instruction: ${insA}`,
-    'Text to synthesize: Look at the raw archive spectrum carefully.',
-    '',
-    '[00:20–00:40] [COSYVOICE D — Evidence]',
-    `Instruction: ${insD}`,
-    'Text to synthesize: Then compare the seven-micron dip directly.',
-    '',
-    'Description: Detailed infrared retrieval breakdown.',
-    'Chapters:',
-    '00:00 Opening',
-    '00:20 Evidence',
-  ].join('\n');
-  const validCleanTwoPart =
-    'Look at the raw archive spectrum carefully. Then compare the seven-micron dip directly.';
-  const validParity = validateTwoFileNarrationConsistency(validCosyTwoPart, validCleanTwoPart);
-  assert.equal(validParity.cosySectionCount, 2);
-  assert.equal(validParity.ok, true, validParity.issues.map((i) => i.detailFa).join('; '));
-
-  const cosyWithWrappedTimestampInText = [
-    '[00:00–00:20] [COSYVOICE A — Opening Hook]',
-    `Instruction: ${insA}`,
-    'Text to synthesize: Look inside the first observation window.',
-    '[00:10–00:25] This second sentence must stay attached to section one.',
-    '',
-    '[00:20–00:40] [COSYVOICE D — Evidence]',
-    `Instruction: ${insD}`,
-    'Text to synthesize: Then compare the seven-micron dip directly.',
-  ].join('\n');
-  const inlineTsParity = validateTwoFileNarrationConsistency(
-    cosyWithWrappedTimestampInText,
-    'Look inside the first observation window. This second sentence must stay attached to section one. Then compare the seven-micron dip directly.',
-  );
-  assert.equal(
-    inlineTsParity.cosySectionCount,
-    2,
-    'Wrapped bracketed time range inside Text to synthesize must not split section 1 into 3 sections',
-  );
-  assert.equal(inlineTsParity.cosySentenceCount, 3);
-
-  const cosyUnparsedForbidden = [
-    'Opening Visual Cue [OBSERVED IMAGE] before block.',
-    '[00:00–00:12] [COSYVOICE A — Opening Hook]',
-    `Instruction: ${insA}`,
-    'Text to synthesize: Methane absorbs infrared light strongly.',
-  ].join('\n');
-  const forbiddenCheck = validateTwoFileNarrationConsistency(
-    cosyUnparsedForbidden,
-    'Methane absorbs infrared light strongly.',
-  );
-  assert.ok(forbiddenCheck.issues.some((i) => i.id === 'forbidden-cosy-inline-tag'));
-
-  const cosyMismatch = [
-    '[00:00–00:15] [COSYVOICE A — Opening Hook]',
-    `Instruction: ${insA}`,
-    'Text to synthesize: First sentence stays identical across both files. Second sentence drifts to wrong chemical name.',
-  ].join('\n');
-  const cleanMismatch =
-    'First sentence stays identical across both files. Second sentence names sulfur dioxide cleanly.';
-  const mismatchParity = validateTwoFileNarrationConsistency(cosyMismatch, cleanMismatch);
-  assert.equal(mismatchParity.ok, false);
-  assert.ok(mismatchParity.firstMismatch);
-  assert.equal(mismatchParity.firstMismatch.sectionIndex, 1);
-  assert.equal(mismatchParity.firstMismatch.sentenceIndex, 2);
-  assert.match(mismatchParity.firstMismatch.cleanLine ?? '', /sulfur dioxide/i);
-  assert.match(mismatchParity.firstMismatch.cosyLine ?? '', /wrong chemical/i);
-  assert.ok(
-    mismatchParity.issues.some(
-      (i) => i.id === 'exact-text-mismatch' && i.titleFa.includes('Section 1'),
-    ),
-  );
 });
 
 void test('E2E Red-Team Creator Workflow: Stage A -> 4 engines -> Stage B -> Brain -> Prompt -> Two-File Parity -> External Audit & Rewrite Hash Lock', () => {
@@ -1436,12 +1324,6 @@ void test('E2E Red-Team Creator Workflow: Stage A -> 4 engines -> Stage B -> Bra
   assert.equal(pair.hasBothFiles, true);
   assert.equal(pair.pairErrorFa, undefined);
 
-  const parity = validateTwoFileNarrationConsistency(
-    pair.cosyVoiceScriptText,
-    pair.cleanScriptText,
-  );
-  assert.equal(parity.ok, true, parity.issues.map((i) => i.detailFa).join('; '));
-
   const hashV1 = computeScriptContentHash(pair.cleanScriptText, pair.cosyVoiceScriptText);
   const auditPkg = buildScriptAuditRequestPackage({
     projectId: project.id,
@@ -1450,7 +1332,6 @@ void test('E2E Red-Team Creator Workflow: Stage A -> 4 engines -> Stage B -> Bra
     cleanScriptText: pair.cleanScriptText,
     cosyVoiceScriptText: pair.cosyVoiceScriptText,
     scriptVariant: 'both',
-    localAudit: auditEnglishScriptForHumanAndTts(pair.cleanScriptText, { useRawInput: true }),
     prefs,
   });
   assert.equal(auditPkg.metadata.scriptContentHash, hashV1);
@@ -1471,6 +1352,7 @@ void test('E2E Red-Team Creator Workflow: Stage A -> 4 engines -> Stage B -> Bra
       policySafetyScore: 98,
       humanAuthenticityScore: 91,
       parityScore: 100,
+      livePolicyChecks: ['Checked latest YPP Inauthentic Content policy'],
       summary: 'High quality draft.',
       issues: [],
       fixPromptEn: '',

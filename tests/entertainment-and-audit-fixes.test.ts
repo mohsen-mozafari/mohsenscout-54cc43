@@ -8,14 +8,9 @@ import {
   buildCosyVoiceExportText,
   buildOptimizedChannelIdentityMasterText,
   detectNarrativeMode,
-  getCosyVoiceInstruction,
   selectContextCosyVoiceCodes,
 } from '../lib/scout/channel-blueprint';
 import { buildScriptAuditRequestPackage } from '../lib/scout/external-research-package';
-import {
-  auditEnglishScriptForHumanAndTts,
-  validateTwoFileNarrationConsistency,
-} from '../lib/scout/humanizer-audit';
 import {
   LONG_LENGTH_OPTIONS,
   PROMPT_TONES,
@@ -288,45 +283,6 @@ void test('synthesizeFourEngineBrain guards missing topOutliers and avoids 100% 
   assert.equal(chMetric.noiseRatePct, 0);
   assert.equal(radMetric.noiseRatePct, 100);
   assert.ok(chMetric.avgCoherence > radMetric.avgCoherence);
-});
-
-void test('humanizer avoids false-positive tragic laughter on "dead system" and recognizes Markdown TOP/BOTTOM layout', () => {
-  const sample = [
-    'Textbooks called Uranus a dead system. It looked like a frozen wall.',
-    '',
-    "[laughter] Honestly, that's terrible travel luck. Voyager showed up during a freak storm.",
-  ].join('\n');
-  const report = auditEnglishScriptForHumanAndTts(sample);
-  assert.equal(
-    report.findings.some((f) => f.id === 'laughter-in-serious-context'),
-    false,
-  );
-
-  const cosy = [
-    '# COSYVOICE 3 PRODUCTION SCRIPT',
-    '## TOP: PACKAGING WINNER',
-    '- **Winning Title (45 chars):** We Judged Uranus Off One Bad Weather Day',
-    '- **Thumbnail Concept (2D):** Sideways blue Uranus vs solar blast — "WRONG DAY?"',
-    '## BODY',
-    '[00:00–00:25] | Section: Hook | Code: [COSYVOICE C] | Speaker: Mohsen | Speed: 1.00x',
-    `Instruction: ${getCosyVoiceInstruction('C').enInstruction}`,
-    'Text to synthesize: Uranus spins nearly flat on its side.',
-    '## BOTTOM: YOUTUBE SEO',
-    '- **Description (200–250 words):**',
-    'We judged Uranus off one five-hour Voyager 2 flyby.',
-    '00:00 Hook',
-    '- **Tags (5):** Uranus, Voyager 2, JWST, space, astronomy',
-    '- **Hashtags (4):** #Uranus #Space #Voyager2 #JWST',
-  ].join('\n');
-  const consistency = validateTwoFileNarrationConsistency(
-    cosy,
-    'Uranus spins nearly flat on its side.',
-  );
-  assert.equal(consistency.ok, true);
-  assert.equal(
-    consistency.issues.some((i) => i.id === 'missing-top-or-bottom-layout'),
-    false,
-  );
 });
 
 void test('V2.1 and CosyVoice v4 subtle consistency fixes hold across storage, prompts, Stage D audit, and voice presets', () => {

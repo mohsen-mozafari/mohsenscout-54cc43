@@ -14,12 +14,10 @@ import {
   scoreCandidateCoherence,
 } from './research-brain';
 import {
-  assessExternalWebSourceQuality,
   buildRecoveryQueryVariants,
   countUniqueWebDomains,
   extractChannelTargetFromPythonRow,
   extractVideoIdFromPythonRow,
-  isLikelyShortsFarmOrOffTopicCandidate,
   stripPersianForEnglishQuery,
   validateAndDisambiguateQuery,
 } from './research-quality-helpers';
@@ -188,16 +186,6 @@ export function discoverTopChannelsFromLocalData(params: {
   ) => {
     const target = (targetRaw ?? '').trim();
     if (!target) return;
-    if (
-      isLikelyShortsFarmOrOffTopicCandidate({
-        channelTitle: candidate.channelTitle,
-        videoTitle: candidate.videoTitle,
-        durationSec: candidate.durationSec,
-        allowShorts: params.allowShorts,
-      })
-    ) {
-      return;
-    }
     const key = target.toLowerCase();
     if (seen.has(key)) return;
     const coherence = profile
@@ -211,7 +199,6 @@ export function discoverTopChannelsFromLocalData(params: {
           allowShorts: params.allowShorts,
         })
       : null;
-    if (coherence && coherence.isNoise) return;
     const baseScore = (coherence?.score ?? 40) + sourcePriorityBonus;
     const cur = pool.get(key) ?? {
       target,
@@ -1515,7 +1502,6 @@ export async function runFourLocalEnginesFromPlan(params: {
         viewsPerSub: meta.viewsPerSub,
         momentumScore: meta.momentumScore,
       });
-      if (sc.isNoise) return;
       const shortsPenalty =
         typeof meta.durationSec === 'number' && meta.durationSec > 0 && meta.durationSec <= 182
           ? -25
@@ -1894,8 +1880,7 @@ export function evaluateLocalCompletenessGate(params: {
       .some((msg) => isLikelyQuotaErrorMessage(String(msg)));
 
   const webSources = session?.externalSources ?? [];
-  const webQuality = assessExternalWebSourceQuality(webSources);
-  const uniqueDomains = Math.max(countUniqueWebDomains(webSources), webQuality.uniqueDomains);
+  const uniqueDomains = countUniqueWebDomains(webSources);
 
   // Stage B coverage audit validation (when curation audit or coverage data is present)
   const curationAttempted = Boolean(
@@ -2091,9 +2076,9 @@ export function evaluateLocalCompletenessGate(params: {
     {
       id: 'external_sources',
       labelFa: 'منابع وب هوش مصنوعی خارجی',
-      passed: uniqueDomains >= 2 && webQuality.hasPrimaryOrPeerEvidence,
+      passed: uniqueDomains >= 2,
       severity: 'warning',
-      detailFa: `${uniqueDomains} دامنه یکتا (${webQuality.authoritativeCount} مرجع رسمی/داوری‌شده، برچسب: ai_reported_unverified).`,
+      detailFa: `${uniqueDomains} دامنه یکتا (ارزیابی اعتبار علمی بر عهده هوش مصنوعی خارجی است؛ برچسب: ai_reported_unverified).`,
     },
     ...(curationAttempted
       ? [
@@ -2224,17 +2209,15 @@ export function evaluateLocalCompletenessGate(params: {
       detailFa: `نمونه تحلیل کانال فقط ${maxChannelSample} آپلود است (کمتر از ۱۰ آپلود برای پایه قوی کافی نیست).`,
     });
   }
-  if (uniqueDomains < 2 || !webQuality.hasPrimaryOrPeerEvidence) {
+  if (uniqueDomains < 2) {
     structuredGaps.push({
       gapId: 'gap_primary_web_sources',
       severity: 'warning',
       category: 'web',
       targetEngine: 'externalWeb',
       detail:
-        uniqueDomains < 2
-          ? 'Need at least 2 distinct external web domains with at least 1 primary institutional (NASA/ESA/JPL/STScI) or peer-reviewed source.'
-          : 'External sources lack at least 1 primary institutional or peer-reviewed science reference (only news/preprints present).',
-      detailFa: 'به حداقل ۲ دامنه وب یکتا شامل دست‌کم ۱ منبع رسمی یا مقاله داوری‌شده نیاز است.',
+        'Need at least 2 distinct external web domains (External AI evaluates primary/peer-reviewed source credibility).',
+      detailFa: 'به حداقل ۲ دامنه وب یکتا نیاز است (اعتبار علمی منابع را هوش مصنوعی خارجی می‌سنجد).',
     });
   }
   if (curationAttempted && !coverageValid) {
@@ -2360,7 +2343,6 @@ export function evaluateLocalCompletenessGate(params: {
     chCount >= 1 &&
     (!isAndroid || pyCount >= 1) &&
     uniqueDomains >= 2 &&
-    webQuality.hasPrimaryOrPeerEvidence &&
     coverageValid &&
     unresolvedClaims === 0
   ) {

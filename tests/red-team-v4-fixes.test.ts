@@ -4,7 +4,6 @@ import path from 'node:path';
 import test from 'node:test';
 
 import { buildFollowupRequestPackage } from '../lib/scout/external-research-package';
-import { validateTwoFileNarrationConsistency } from '../lib/scout/humanizer-audit';
 import { verifyStage1Authorization } from '../lib/scout/pipeline-guard';
 import { usePipelineRuntime } from '../lib/scout/pipeline-runtime-store';
 import {
@@ -186,72 +185,6 @@ void test('V4 P0-3: spoofed blog claiming sourceType institutional is downgraded
 
   assert.equal(matrix.rows.length, 1);
   assert.equal(matrix.rows[0].institutionalCount, 0);
-});
-
-void test('V4 P0-4 & P0-5: CosyVoice dual-file validation catches speaker/speed/timestamp/WPM/chapter mismatches, leaked experimental tags, and keeps spoken UTC clock lines intact', () => {
-  const spokenGood =
-    'At 10:30 UTC on April 14, astronomers pointed Webb toward a faint red star roughly one hundred twenty light years away and waited for one thin slice of starlight to pass through the sky of K2-18b.';
-  const validCosy = [
-    '[00:00–00:18] | Section: Hook | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x',
-    'Instruction: Calm investigative documentary opener.',
-    'Text to synthesize:',
-    '',
-    '10:30 UTC on April 14, astronomers pointed Webb toward a faint red star roughly one hundred twenty light years away and waited for one thin slice of starlight to pass through the sky of K2-18b.',
-    '',
-    'Chapters:',
-    '00:00 Hook',
-  ].join('\n');
-
-  const utcCheck = validateTwoFileNarrationConsistency(
-    validCosy,
-    '10:30 UTC on April 14, astronomers pointed Webb toward a faint red star roughly one hundred twenty light years away and waited for one thin slice of starlight to pass through the sky of K2-18b.',
-  );
-  assert.equal(
-    utcCheck.issues.some((i) => i.id.startsWith('text-mismatch')),
-    false,
-    'UTC clock line inside Text to synthesize must not truncate narration',
-  );
-
-  // Bad speaker, bad speed, reversed timestamps, extreme WPM, chapter mismatch, leaked [quick_breath]
-  const badClean = `${spokenGood} [quick_breath] [sigh]`;
-  const badCosy = [
-    '[00:00–00:02] | Section: Hook | Code: [COSYVOICE A] | Speaker: Alex | Speed: 1.50x',
-    'Instruction: Fast narrator.',
-    `Text to synthesize: ${spokenGood}`,
-    '',
-    '[00:01–00:00] | Section: Twist | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
-    'Instruction: Next beat.',
-    'Text to synthesize: One brief follow-up line here.',
-    '',
-    'Chapters:',
-    '00:00 Hook',
-    '05:00 Ghost Chapter',
-  ].join('\n');
-
-  const badRes = validateTwoFileNarrationConsistency(badCosy, badClean);
-  assert.equal(badRes.ok, false);
-  const ids = badRes.issues.map((i) => i.id);
-  assert.ok(
-    ids.includes('cosy-speaker-mismatch'),
-    `Expected speaker mismatch, got ${ids.join(',')}`,
-  );
-  assert.ok(ids.includes('cosy-speed-mismatch'), `Expected speed mismatch, got ${ids.join(',')}`);
-  assert.ok(
-    ids.includes('cosy-timestamp-order-invalid'),
-    `Expected timestamp order error, got ${ids.join(',')}`,
-  );
-  assert.ok(
-    ids.includes('cosy-wpm-drift-critical'),
-    `Expected critical WPM drift, got ${ids.join(',')}`,
-  );
-  assert.ok(
-    ids.includes('chapter-body-mismatch'),
-    `Expected chapter mismatch, got ${ids.join(',')}`,
-  );
-  assert.ok(
-    badRes.cleanMetadataLeaks.some((m) => /Experimental|CosyVoice|breath|sigh/i.test(m)),
-    'Expected leaked [quick_breath]/[sigh] in clean script',
-  );
 });
 
 void test('V4 P1-1: single_long_8_10 and phase2_long prompts stay comfortably under LARGE_PROMPT_CHAR_LIMIT with K2-18b research session data', () => {

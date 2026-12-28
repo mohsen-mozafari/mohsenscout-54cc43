@@ -13,7 +13,6 @@ import {
 } from '../lib/scout/external-research-import';
 import { computeScriptContentHash } from '../lib/scout/external-research-package';
 import { buildFourEngineSnapshot } from '../lib/scout/four-engine-research';
-import { auditEnglishScriptForHumanAndTts } from '../lib/scout/humanizer-audit';
 import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
 import { buildProjectPrompt, parsePhase1PackagingResponse } from '../lib/scout/project-prompt';
 import { buildTopicSemanticProfile, scoreCandidateCoherence } from '../lib/scout/research-brain';
@@ -542,32 +541,7 @@ void test('Stage D rejects humanAuthenticityScore between 40 and 49 when overall
   assert.ok(res.errors.some((e) => e.includes('humanAuthenticityScore')));
 });
 
-void test('Humanizer false positives reduced, CosyVoice Fast Split/Text Normalization documented, narrative mode refined, and collectSnapshotIds scans runs[]', () => {
-  const astroAudit = auditEnglishScriptForHumanAndTts(
-    'The giant star died in a blast wave driven by nuclear fusion. [laughter] NASA, ESA, and JAXA tested hydrogen, helium, and lithium spectra. Simple solar data can show clear spectral bands in the lab.',
-    { mode: 'short' },
-  );
-  assert.equal(
-    astroAudit.findings.some((f) => f.id === 'laughter-in-serious-context'),
-    false,
-  );
-  assert.equal(
-    astroAudit.findings.some((f) => f.id === 'tricolon-stacking'),
-    false,
-  );
-  assert.equal(
-    astroAudit.findings.some((f) => f.id === 'harsh-sibilance-cluster'),
-    false,
-  );
-  const tongueTwisterAudit = auditEnglishScriptForHumanAndTts(
-    'Some simple science shows solar spectra clearly across the lab.',
-    { mode: 'short' },
-  );
-  assert.equal(
-    tongueTwisterAudit.findings.some((f) => f.id === 'harsh-sibilance-cluster'),
-    true,
-  );
-
+void test('CosyVoice Fast Split/Text Normalization documented, narrative mode refined, and collectSnapshotIds scans runs[]', () => {
   assert.match(COSYVOICE_META.settingsNote, /Fast Split/i);
   assert.match(COSYVOICE_META.settingsNote, /Text Normalization/i);
   assert.match(buildSharedExactConstraintsText(), /documentary estimate/i);

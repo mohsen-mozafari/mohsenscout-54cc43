@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import test from 'node:test';
-import { getCosyVoiceInstruction } from '../lib/scout/channel-blueprint';
 import {
   extractJsonPayloadFromImportText,
   validateAndImportCurationResponse,
@@ -23,11 +22,7 @@ import {
   computeResearchIdentityFingerprintFromPrefs,
 } from '../lib/scout/external-research-package';
 import type { Story } from '../lib/scout/feed';
-import {
-  auditEnglishScriptForHumanAndTts,
-  isLikelyCosyVoiceProductionScript,
-  validateTwoFileNarrationConsistency,
-} from '../lib/scout/humanizer-audit';
+import { isLikelyCosyVoiceProductionScript } from '../lib/scout/script-extraction';
 import {
   derivePipelineStepperState,
   verifyFollowupRerunAuthorization,
@@ -642,13 +637,11 @@ void test('8. Discovery and Stage D packages preserve creatorSeedReferences, res
   assert.match(disc.content, /NASA Webb Observation Notes/);
   assert.equal(disc.metadata.projectFingerprint, disc.metadata.researchFingerprint);
 
-  const localAudit = auditEnglishScriptForHumanAndTts('This is a clean short sample sentence.');
   const stageD = buildScriptAuditRequestPackage({
     projectId: 'proj_1',
     topic: 'JWST K2-18b',
     brief: 'Exoplanet spectrum deep dive',
     scriptText: 'Clean draft narration.',
-    localAudit,
     useResearchIdentityFingerprint: true,
     episodeBrief: {
       unfairAdvantageAngle: 'Lead with calibration noise before alien claims',
@@ -729,10 +722,8 @@ void test('9. Prompt compiler keeps attached project items, locks Shorts product
     mode: 'long',
     tone: 'scientific',
     audienceDepth: 'broad',
-    includeOfflineNewsIntel: false,
     includeRadarIntel: false,
     includeChannelIntel: false,
-    offlineIntel: null,
   });
   assert.match(p1.prompt, /Webb Releases New Spectrum/);
   assert.match(p1.prompt, /Python Outlier Row/);
@@ -751,10 +742,8 @@ void test('9. Prompt compiler keeps attached project items, locks Shorts product
     targetLength: '30-45s',
     tone: 'scientific',
     audienceDepth: 'broad',
-    includeOfflineNewsIntel: false,
     includeRadarIntel: false,
     includeChannelIntel: false,
-    offlineIntel: null,
   });
   assert.match(shortLocked.prompt, /Channel Identity/i);
   assert.match(shortLocked.prompt, /CosyVoice 3/i);
@@ -786,8 +775,7 @@ void test('10. parsePhase1PackagingResponse extracts all 5 Phase 2 handoff field
   assert.equal(options[1].openingCode, '[COSYVOICE D]');
 });
 
-void test('11. Humanizer & two-file checker detect CosyVoice structure, preserve mid-paragraph Title:, enforce word budget and SEO caps', () => {
-  const instrA = getCosyVoiceInstruction('A').enInstruction;
+void test('11. Script extractor detects CosyVoice structure vs clean spoken text', () => {
   const spoken =
     'Wait for the spectrum to settle. Title: that phrase sounds dramatic, yet astronomers actually check the error bars first. They never trust a single blip.';
   const cosyFile = [
@@ -796,29 +784,12 @@ void test('11. Humanizer & two-file checker detect CosyVoice structure, preserve
     'Thumbnail Visual: Clean 2D spectrum curve',
     '',
     '[00:00–00:25] | Section: Hook | Code: [COSYVOICE A] | Speaker: Mohsen | Speed: 1.00x',
-    `Instruction: ${instrA}`,
+    'Instruction: Read with calm documentary pacing.',
     `Text to synthesize: ${spoken}`,
-    '',
-    'Description: A clear scientific walkthrough of infrared exoplanet spectra.',
-    'Chapters:',
-    '00:00 Hook',
-    'Tags: jwst, exoplanet, spectrum, nasa, astronomy, extra6',
-    'Hashtags: #jwst #space #astronomy #science #exoplanet #extra6',
   ].join('\n');
 
   assert.equal(isLikelyCosyVoiceProductionScript(cosyFile), true);
   assert.equal(isLikelyCosyVoiceProductionScript(spoken), false);
-
-  const report = validateTwoFileNarrationConsistency(cosyFile, spoken);
-  assert.equal(report.exactOrderedMatch, true);
-  assert.ok(report.issues.some((i) => i.id === 'seo-tags-cap-exceeded'));
-  assert.ok(report.issues.some((i) => i.id === 'seo-hashtags-cap-exceeded'));
-
-  const budgetCheck = auditEnglishScriptForHumanAndTts(spoken, {
-    targetLength: '8-10m',
-    mode: 'long',
-  });
-  assert.ok(budgetCheck.findings.some((f) => f.id === 'target-word-count-out-of-range'));
 });
 
 void test('12. extractJsonPayloadFromImportText recovers Markdown-escaped JSON and bidi/BOM marks while blocking prototype pollution and truncation', () => {
@@ -981,15 +952,10 @@ void test('14. Stage A, Stage B, Follow-up, and Stage D packages all require ONE
   assert.ok(fup.content.includes('followup_r2_response.json'));
   assert.ok(fup.content.includes('EXACTLY ONE downloadable UTF-8 JSON file'));
 
-  const audit = auditEnglishScriptForHumanAndTts('Short test script sentence.', {
-    mode: 'short',
-    targetLength: '45-60s',
-  });
   const audPkg = buildScriptAuditRequestPackage({
     projectId: 'proj_dl',
     topic: 'Magnetar Flares',
     scriptText: 'Short test script sentence.',
-    localAudit: audit,
     useResearchIdentityFingerprint: true,
   });
   assert.ok(audPkg.content.includes('stage_d_script_audit_response.json'));
@@ -1195,13 +1161,8 @@ void test('17. Phase 1 parser extracts Opening CosyVoice code variants and two-f
     'Scientists spotted faint water plumes. New flybys will sample them.',
   ].join('\n\n');
 
-  const consistency = validateTwoFileNarrationConsistency(cosyNoBlankBeforeFooter, cleanMatching, {
-    allowBriefInstructions: true,
-  });
-  assert.equal(consistency.ok, true);
-  assert.equal(consistency.exactOrderedMatch, true);
-  assert.equal(consistency.matchedSentenceCount, 4);
-  assert.equal(consistency.cosySentenceCount, 4);
+  assert.equal(isLikelyCosyVoiceProductionScript(cosyNoBlankBeforeFooter), true);
+  assert.equal(isLikelyCosyVoiceProductionScript(cleanMatching), false);
 });
 
 void test('18. Stage 4 and Studio prompt gate fail closed across Stages 1->2->3->4 until all prerequisites pass', () => {
@@ -1492,10 +1453,11 @@ void test('19. Deterministic Internal Brain performs Persian concept expansion, 
 
   const formattedForAi = formatFourEngineSnapshotForExternalAi(synSnap);
   const parsedFormatted: unknown = JSON.parse(formattedForAi);
-  assert.ok(
+  assert.equal(
     typeof parsedFormatted === 'object' &&
       parsedFormatted !== null &&
       'localBrainPreAnalysis' in parsedFormatted,
+    false,
   );
 });
 

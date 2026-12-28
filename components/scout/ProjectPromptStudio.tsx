@@ -83,7 +83,7 @@ import {
 import {
   extractCleanScriptFromAiOutput,
   extractCosyVoiceTimedScriptFromAiOutput,
-} from '@/lib/scout/humanizer-audit';
+} from '@/lib/scout/script-extraction';
 import { translateToEnglishOnline } from '@/lib/scout/online-translate';
 import {
   AUDIENCE_DEPTH_OPTIONS,
@@ -858,8 +858,6 @@ export function ProjectPromptStudio({
       videoTranscripts,
       liveResearchSummary: null,
       researchSession: deferredPromptSourceMode === 'manual' ? null : researchSession,
-      offlineIntel: null,
-      includeOfflineNewsIntel: false,
       includeRadarIntel: false,
       includeChannelIntel: false,
       pillar: deferredPillar,
@@ -1010,8 +1008,6 @@ export function ProjectPromptStudio({
           videoTranscripts,
           liveResearchSummary: null,
           researchSession: promptSourceMode === 'manual' ? null : researchSession,
-          offlineIntel: null,
-          includeOfflineNewsIntel: false,
           includeRadarIntel: false,
           includeChannelIntel: false,
           pillar: resolvedPillarChoice,
