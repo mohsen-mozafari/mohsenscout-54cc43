@@ -1213,7 +1213,7 @@ export function buildOptimizedChannelIdentityMasterText(params: {
   const includeTopicGate = params.includeTopicGate !== false;
   return [
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — FULL OPTIMIZED)',
-    '**HOW TO USE THIS REFERENCE:** Write **Investigative Space-Science Entertainment** (`Show How We Know`) — **never** a dry lecture or museum plaque. Follow the **70 / 20 / 10 Balance**: **70%** vivid story, sensory experience, stakes & open loops · **20%** simple `Show How We Know` science (everyday analogies; **max 1 heavy stat/sigma/catalog number per ~60s**) · **10%** epistemic honesty, dry earned wit (never in tragedy), and a real binge ending.',
+    '**HOW TO USE THIS REFERENCE:** Write **Investigative Space-Science Entertainment** (`Show How We Know`) — **never** a dry lecture or museum plaque. Follow the V2.1 narrative arc **Wonder → Question → Evidence → Discovery/Explanation → Understanding** as a flexible guide (not a rigid template): open with wonder, state the real question, show the evidence and how we know it, explain what it means, and name what is still uncertain. Earned dry wit is welcome when appropriate (never in tragedy) and has **no fixed quota**.',
     '',
     `- **Identity & Promise:** ${CHANNEL_IDENTITY.workingName} *(working label)* | **Niche:** ${CHANNEL_IDENTITY.niche} | **Positioning:** ${CHANNEL_IDENTITY.positioning} | **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | ${CHANNEL_IDENTITY.viewerExperience}.`,
     `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}** = Trust standard, NOT 4th value) | ${CHANNEL_IDENTITY.personality}`,
@@ -1276,7 +1276,7 @@ export function buildCompactChannelIdentityMasterText(params: {
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — COMPACT CORE)',
     '**HOW TO USE THIS REFERENCE:** Create **Investigative Space-Science Entertainment** (`Show How We Know`) — scientific at its core, cinematic in experience, playful when appropriate. Never copy internal labels into narration or write a dry textbook.',
     `- **Identity & Boundaries:** ${CHANNEL_IDENTITY.workingName} | **Niche:** ${CHANNEL_IDENTITY.niche} (global English curious youth & adults; family-appropriate, NOT childish, NO fixed host/mascot, NO clickbait/conspiracy/UFO-belief/routine news). **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | ${CHANNEL_IDENTITY.viewerExperience}.`,
-    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}**) | ${CHANNEL_IDENTITY.personality} **70 / 20 / 10 Balance:** 70% vivid story & sensory stakes · 20% simple \`Show How We Know\` (max 1 heavy stat/sigma per ~60s) · 10% honesty, dry earned wit & binge ending.`,
+    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}**) | ${CHANNEL_IDENTITY.personality} **Narrative Arc (V2.1):** Wonder → Question → Evidence → Discovery/Explanation → Understanding — a guide, not a rigid template. Show the science through \`Show How We Know\`; earned dry wit is occasional and has NO quota (never in tragedy).`,
     `- **Life/UAP Boundary & Non-Imitation:** ${CHANNEL_IDENTITY.uapBoundary} Never clone Kurzgesagt, Astrum, SEA, PBS Space Time, Melodysheep, Cool Worlds, or Anton Petrov — win via case-led curiosity + visible evidence + independent 2D clarity.`,
     `- **Channel-Wide Portfolio Context (Catalog Only):** 3 pillars (!= playlists) — Defies Expectations (~40%), Worlds Beyond Earth (~35%), Cosmic Mysteries & New Evidence (~25%) | ~75% evergreen / ~25% fresh across catalog (flexible).`,
     `- **This Single Video's Active Brief:** Pillar **${pillarMeta.enLabel}** (${pillarMeta.enDirective}) | Mode **${modeMeta.enLabel}** (${modeMeta.enDirective}) | Scope **${levelMeta.enLabel}**.`,
@@ -1309,6 +1309,14 @@ export function buildCompactCosyVoiceMasterText(
     `- **Quick Fix (append ONE only for real audio flaw):** ${COSYVOICE_FIX_SNIPPETS.slice(0, 3)
       .map((f) => `\`${f.id}\`: ${f.enSnippet}`)
       .join(' | ')}`,
+  ].join('\n');
+}
+
+export function buildCosyVoiceOpeningCodeMenuText(): string {
+  return [
+    '### COSYVOICE OPENING-CODE MENU (A–Q — CHOOSE ONE CODE ONLY)',
+    'Pick the single best opening code from this list and write it exactly as shown (for example `[COSYVOICE B]`). Phase 2 locks the full verbatim instruction for the chosen code; never invent a code outside A–Q and never concatenate two codes.',
+    ...COSYVOICE_INSTRUCTIONS.map((e) => `- **[COSYVOICE ${e.code}]** ${e.useForEn}`),
   ].join('\n');
 }
 

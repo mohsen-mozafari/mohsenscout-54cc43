@@ -9,6 +9,7 @@ import type { ExternalResearchSession } from './research-types';
 import type { LiveResearchSummary } from './live-research-types';
 import {
   buildChannelAndCosyVoiceBlock,
+  buildCosyVoiceOpeningCodeMenuText,
   buildSharedExactConstraintsText,
   getChannelPillarMeta,
   getNarrativeModeMeta,
@@ -426,40 +427,61 @@ export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1Packa
   if (!normalized) return [];
 
   const optionHeaderRe =
-    /(?:^|\n)\s*(?:#{1,4}\s*|\*\*\s*)?(?:Option|Triangle|Pick|Concept|Idea|Package)\s+([A-C1-3])(?:\s*[:.)\-–—]|\s+\(|\s*\*\*|\s*$)/gim;
-  const matches: Array<{ label: string; index: number }> = [];
+    /(?:^|\n)\s*(?:#{1,4}\s*|\*\*\s*)?(?:Option|Triangle|Pick|Concept|Idea|Package|Packaging\s+Option|گزینه|انتخاب)\s*#?\s*([A-Ca-c1-3])(?:\s*[:.)\-–—]|\s+\(|\s*\*\*|\s*$)/gim;
+  const matches: Array<{ label: string; index: number; headerRemainder: string }> = [];
   let match: RegExpExecArray | null;
   while ((match = optionHeaderRe.exec(normalized)) !== null) {
     const key = (match[1] ?? '').toUpperCase();
-    matches.push({ label: `Option ${key}`, index: match.index });
+    const lineEnd = normalized.indexOf('\n', match.index + match[0].length);
+    const remainderRaw = normalized.slice(
+      match.index + match[0].length,
+      lineEnd === -1 ? normalized.length : lineEnd,
+    );
+    const headerRemainder = cleanPhase1FieldValue(
+      remainderRaw.replace(/^[\s:.)\-–—]+/, '').replace(/\*\*\s*$/, ''),
+    );
+    matches.push({ label: `Option ${key}`, index: match.index, headerRemainder });
   }
 
-  const chunks: Array<{ label: string; body: string }> =
+  const chunks: Array<{ label: string; body: string; headerRemainder: string }> =
     matches.length > 0
       ? matches.map((m, idx) => ({
           label: m.label,
           body: normalized.slice(m.index, matches[idx + 1]?.index ?? normalized.length),
+          headerRemainder: m.headerRemainder,
         }))
-      : [{ label: 'Option A', body: normalized }];
+      : [{ label: 'Option A', body: normalized, headerRemainder: '' }];
 
   const parsed: ParsedPhase1PackagingOption[] = [];
   for (const chunk of chunks) {
-    const title = extractPhase1Field(chunk.body, [
+    const labelledTitle = extractPhase1Field(chunk.body, [
       'Winning Title',
       'Title',
       'Title / Angle',
       'Angle',
+      'عنوان برنده',
+      'عنوان',
+      'تیتر برنده',
+      'تیتر',
+      'زاویه',
     ]);
+    const title = labelledTitle || chunk.headerRemainder;
     const thumbnailText = extractPhase1Field(chunk.body, [
       'Thumbnail Text',
       'Thumb Text',
       'Overlay Text',
+      'متن تامبنیل',
+      'متن تامنیل',
+      'متن روی تصویر',
     ]);
     const thumbnailVisual = extractPhase1Field(chunk.body, [
       'Thumbnail Visual',
       'Thumbnail Concept',
       'Visual Concept',
       'Thumbnail',
+      'تصویر تامبنیل',
+      'طرح تامبنیل',
+      'تامبنیل',
     ]);
     const openingHook = extractPhase1Field(chunk.body, [
       '0–5s Spoken Hook',
@@ -469,16 +491,30 @@ export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1Packa
       'Spoken Hook',
       'Opening Hook',
       'Hook',
+      'قلاب شروع',
+      'قلاب ۰ تا ۵ ثانیه',
+      'هوک ۰ تا ۵ ثانیه',
+      'قلاب',
+      'هوک',
     ]);
     const rawOpeningCode = extractPhase1Field(chunk.body, [
       'Recommended CosyVoice Opening Code',
       'Recommended Opening CosyVoice Code',
       'CosyVoice Opening Code',
       'Opening CosyVoice Code',
+      'CosyVoice Opening',
+      'Opening Voice Code',
+      'Opening Voice',
       'Recommended Opening Code',
       'Opening Code',
       'CosyVoice Code',
       'Voice Code',
+      'کد بازکن CosyVoice',
+      'کد شروع CosyVoice',
+      'کد صدا',
+      'کد بازکن',
+      'کد شروع',
+      'کد CosyVoice',
     ]);
     const outOfRangeCosyMatch = rawOpeningCode.match(/\[?\s*COSYVOICE\s+([R-Z])\s*\]?/i);
     const explicitCosyMatch = outOfRangeCosyMatch
@@ -917,13 +953,13 @@ function buildDataAudit(params: {
       promptNoteEn: `0 directly linked stories, BUT ${autoMatchedSpaceCount} auto-matched Space/Science signal(s) (${autoMatchedFullTextCount} with full text) are included in Section 6 — do NOT claim the packet has zero sources.`,
     });
   } else if (sessionSourceTotal > 0) {
-    score += Math.min(22, 14 + sessionSourceTotal * 2);
+    score += Math.min(10, 4 + sessionSourceTotal);
     gaps.push({
       id: 'no-stories',
-      severity: 'info',
-      resolved: true,
-      labelFa: `${sessionSourceTotal} منبع یکتای وب (گزارش‌شده توسط AI خارجی — نیازمند بررسی مستقل؛ از ${sessionWebFindings.length} یافته و ${sessionExternalSources.length} رکورد خارجی) ثبت شد.`,
-      promptNoteEn: `${sessionSourceTotal} unique external AI-reported source(s) are included in Section 6 (deduplicated across ${sessionWebFindings.length} web finding(s) and ${sessionExternalSources.length} external source record(s); not independently verified by app).`,
+      severity: 'warning',
+      resolved: false,
+      labelFa: `${sessionSourceTotal} منبع یکتای وب فقط توسط AI خارجی گزارش شده (تأییدنشده توسط برنامه؛ از ${sessionWebFindings.length} یافته و ${sessionExternalSources.length} رکورد خارجی). قبل از اتکا، هر لینک را مستقیم باز و راستی‌آزمایی کن.`,
+      promptNoteEn: `${sessionSourceTotal} unique external AI-reported source(s) are included in Section 6 (deduplicated across ${sessionWebFindings.length} web finding(s) and ${sessionExternalSources.length} external source record(s)); NOT independently verified by app — human verification is mandatory.`,
     });
   } else {
     gaps.push({
@@ -949,13 +985,13 @@ function buildDataAudit(params: {
       promptNoteEn: `0 directly linked official stories, BUT ${autoMatchedOfficialCount} official auto-matched source(s) are included in Section 6. Verify key claims against primary papers.`,
     });
   } else if (sessionOfficialCount > 0) {
-    score += 18;
+    score += Math.min(6, sessionOfficialCount * 2);
     gaps.push({
       id: 'no-official-source',
-      severity: 'info',
-      resolved: true,
-      labelFa: `${sessionOfficialCount} منبع رسمی/داوری‌شده (NASA/ESA/ژورنال علمی؛ بدون احتساب پری‌پرینت) در پاسخ AI خارجی گزارش شده (قبل از ضبط لینک را باز و بررسی کن).`,
-      promptNoteEn: `${sessionOfficialCount} institutional or peer-reviewed URL(s) (excluding unpublished preprints) were reported by the external AI in Section 6 (AI-reported; verify independently).`,
+      severity: 'warning',
+      resolved: false,
+      labelFa: `${sessionOfficialCount} منبع رسمی/داوری‌شده فقط در پاسخ AI خارجی گزارش شده (بدون تأیید مستقل برنامه؛ قبل از ضبط لینک را باز و متن منبع را بررسی کن).`,
+      promptNoteEn: `${sessionOfficialCount} institutional or peer-reviewed URL(s) (excluding unpublished preprints) were reported by the external AI in Section 6 (AI-reported; NOT independently verified — verify before relying on them).`,
     });
   } else {
     gaps.push({
@@ -998,13 +1034,13 @@ function buildDataAudit(params: {
       promptNoteEn: `Full article/abstract text was extracted and fact-distilled for ${autoMatchedFullTextCount} matched source(s).`,
     });
   } else if (sessionWebFindings.length > 0 || sessionMechanismsCount > 0) {
-    score += 15;
+    score += 6;
     gaps.push({
       id: 'auto-full-text',
-      severity: 'info',
-      resolved: true,
-      labelFa: `خلاصه علمی و مکانیزم‌های فیزیکی (${sessionMechanismsCount}) از پاسخ واردشده AI خارجی استخراج شد.`,
-      promptNoteEn: `Core physical mechanisms (${sessionMechanismsCount}) and curated findings were imported from external AI research in Section 6.`,
+      severity: 'warning',
+      resolved: false,
+      labelFa: `خلاصه علمی و مکانیزم‌های فیزیکی (${sessionMechanismsCount}) فقط از پاسخ AI خارجی استخراج شده و توسط برنامه تأیید نشده است.`,
+      promptNoteEn: `Core physical mechanisms (${sessionMechanismsCount}) and curated findings were imported from external AI research in Section 6 (ai_reported_unverified; not independently verified by app).`,
     });
   }
 
@@ -1126,27 +1162,33 @@ function buildDataAudit(params: {
 
   if (quoteCount > 0) {
     score += 10;
-  } else if (autoMatchedFullTextCount === 0 && sessionWebFindings.length === 0) {
+  } else if (autoMatchedFullTextCount > 0) {
+    score += 6;
+  } else {
     gaps.push({
       id: 'no-quotes',
       severity: 'warning',
       resolved: false,
-      labelFa: 'هیچ نقل‌قول مستقیم تأییدشده یا استناد مشخصی ذخیره نشده است.',
-      promptNoteEn: 'No saved direct quotes or verified paper excerpts are attached.',
+      labelFa:
+        sessionWebFindings.length > 0
+          ? 'هیچ نقل‌قول مستقیم تأییدشده‌ای ذخیره نشده؛ یافته‌های AI خارجی جای نقل‌قول تأییدشده را نمی‌گیرند.'
+          : 'هیچ نقل‌قول مستقیم تأییدشده یا استناد مشخصی ذخیره نشده است.',
+      promptNoteEn:
+        sessionWebFindings.length > 0
+          ? 'No saved direct quotes or verified paper excerpts are attached; AI-reported web findings are unverified and do NOT count as verified quotes.'
+          : 'No saved direct quotes or verified paper excerpts are attached.',
     });
-  } else {
-    score += 6;
   }
 
   if (researchSession) {
     if (sessionExternalSources.length > 0) {
-      score += 8;
+      score += 2;
       gaps.push({
         id: 'external-web-sources',
-        severity: 'info',
-        resolved: true,
-        labelFa: `${sessionExternalSources.length} منبع وب گزارش‌شده توسط AI خارجی در جلسه تحقیق ذخیره شده (اپ مستقلاً آن را تأیید نکرده است).`,
-        promptNoteEn: `${sessionExternalSources.length} external web source(s) reported by external AI (ai_reported_unverified).`,
+        severity: 'warning',
+        resolved: false,
+        labelFa: `${sessionExternalSources.length} منبع وب گزارش‌شده توسط AI خارجی در جلسه تحقیق ذخیره شده (اپ مستقلاً آن را تأیید نکرده است؛ قبل از اتکا بررسی کن).`,
+        promptNoteEn: `${sessionExternalSources.length} external web source(s) reported by external AI (ai_reported_unverified — not independently verified by app).`,
       });
     }
     if (researchSession.audit.episodeBrief?.unfairAdvantageAngle) {
@@ -1169,7 +1211,7 @@ function buildDataAudit(params: {
     sessionAcceptedVideos.length;
   if (
     verifiedUrlsPreviewCount >= 8 &&
-    autoMatchedOfficialCount + officialStoryCount + sessionOfficialCount >= 2
+    autoMatchedOfficialCount + officialStoryCount >= 2
   ) {
     score += 6;
   }
@@ -1192,15 +1234,37 @@ function buildDataAudit(params: {
     promptNoteEn: `Stats snapshot date is explicitly stamped as ${capturedAtIso}. Note that live YouTube counts change over time.`,
   });
 
-  const readinessScore = Math.max(0, Math.min(100, Math.round(score)));
+  const hasLocallyVerifiedSource =
+    stories.length > 0 ||
+    videos.length > 0 ||
+    autoMatchedSpaceCount > 0 ||
+    autoMatchedOfficialCount > 0 ||
+    officialStoryCount > 0 ||
+    autoMatchedBenchmarkVideoCount > 0 ||
+    Boolean(offlineIntel);
+  const hasAiReportedEvidence = sessionSourceTotal > 0 || sessionOfficialCount > 0;
+  let readinessScore = Math.max(0, Math.min(100, Math.round(score)));
+  if (!hasLocallyVerifiedSource) {
+    readinessScore = Math.min(readinessScore, 60);
+  }
   const readinessLevel: ProjectDataAudit['readinessLevel'] =
-    readinessScore >= 65 ? 'strong' : readinessScore >= 35 ? 'moderate' : 'weak';
+    readinessScore >= 65 && hasLocallyVerifiedSource
+      ? 'strong'
+      : readinessScore >= 35
+        ? 'moderate'
+        : 'weak';
   const readinessLabelFa =
     readinessLevel === 'strong'
-      ? 'آماده تولید — داده‌های تحقیق کافی است (فکت‌چک نهایی قبل از ضبط)'
+      ? hasAiReportedEvidence
+        ? 'آماده تولید با راستی‌آزمایی انسانی اجباری منابع AI (فکت‌چک نهایی قبل از ضبط)'
+        : 'آماده تولید — داده‌های تحقیق کافی است (فکت‌چک نهایی قبل از ضبط)'
       : readinessLevel === 'moderate'
-        ? 'آمادگی متوسط — برای بالاتر رفتن، منبع یا «تحقیق خودکار» اضافه کن'
-        : 'داده ناقص — روی «تحقیق خودکار» بزن تا منبع و ویدئو پیدا شود';
+        ? hasAiReportedEvidence
+          ? 'آمادگی متوسط — بخشی از منابع فقط گزارش AI خارجی و تأییدنشده است؛ راستی‌آزمایی انسانی اجباری است: لینک‌ها را مستقل بررسی کن یا «تحقیق خودکار» را اجرا کن'
+          : 'آمادگی متوسط — برای بالاتر رفتن، منبع یا «تحقیق خودکار» اضافه کن'
+        : hasAiReportedEvidence
+          ? 'داده ناقص و منابع فقط گزارش AI خارجی و تأییدنشده است؛ راستی‌آزمایی انسانی اجباری است — «تحقیق خودکار» را اجرا کن و لینک‌ها را مستقل بررسی کن'
+          : 'داده ناقص — روی «تحقیق خودکار» بزن تا منبع و ویدئو پیدا شود';
 
   const verifiedUrls = new Set<string>();
   const uniqueStorySources = new Set<string>();
@@ -1402,6 +1466,7 @@ function formatEnrichedDataPacket(params: {
   includeChannelIntel: boolean;
   isManualMode?: boolean;
   workflow?: PromptWorkflow;
+  promptMode?: ProjectPromptMode;
   capturedAtMs: number;
   capturedAtIso: string;
   compactBudgetLevel?: 0 | 1 | 2;
@@ -1423,33 +1488,53 @@ function formatEnrichedDataPacket(params: {
     includeChannelIntel,
     isManualMode = false,
     workflow = 'single',
+    promptMode = 'long',
     capturedAtMs,
     capturedAtIso,
     compactBudgetLevel = 0,
   } = params;
+  // Short and Titles are packaging-first prompts: keep the data packet lean
+  // (3 benchmark rows, 4 AI sources, 4 fact claims) so the prompt stays focused.
+  const slimPackagingMode = promptMode === 'short' || promptMode === 'titles';
+  const budgetLevel: 0 | 1 | 2 = slimPackagingMode ? 2 : compactBudgetLevel;
   const maxStoryBodyCharsBudget =
-    compactBudgetLevel >= 2 ? 280 : compactBudgetLevel === 1 ? 650 : MAX_STORY_BODY_CHARS;
+    budgetLevel >= 2 ? 280 : budgetLevel === 1 ? 650 : MAX_STORY_BODY_CHARS;
   const maxVideoDescCharsBudget =
-    compactBudgetLevel >= 2 ? 140 : compactBudgetLevel === 1 ? 450 : MAX_VIDEO_DESCRIPTION_CHARS;
+    budgetLevel >= 2 ? 140 : budgetLevel === 1 ? 450 : MAX_VIDEO_DESCRIPTION_CHARS;
   const maxTranscriptCharsBudget =
-    compactBudgetLevel >= 2 ? 200 : compactBudgetLevel === 1 ? 450 : 900;
-  const maxAllowlistCount = compactBudgetLevel >= 2 ? 10 : compactBudgetLevel === 1 ? 24 : 60;
-  const maxRejectedCount =
-    compactBudgetLevel >= 2 ? 6 : compactBudgetLevel === 1 ? 15 : Number.POSITIVE_INFINITY;
-  const maxStageASignals = compactBudgetLevel >= 2 ? 4 : 8;
-  const maxExternalSourcesCount =
-    compactBudgetLevel >= 2 ? 10 : compactBudgetLevel === 1 ? 24 : Number.POSITIVE_INFINITY;
+    budgetLevel >= 2 ? 200 : budgetLevel === 1 ? 450 : 900;
+  const maxAllowlistCount = budgetLevel >= 2 ? 10 : budgetLevel === 1 ? 24 : 60;
+  const maxRejectedCount = slimPackagingMode
+    ? 0
+    : budgetLevel >= 2
+      ? 2
+      : budgetLevel === 1
+        ? 10
+        : Number.POSITIVE_INFINITY;
+  const maxStageASignals = slimPackagingMode ? 1 : budgetLevel >= 2 ? 2 : 8;
+  const maxExternalSourcesCount = slimPackagingMode
+    ? 1
+    : budgetLevel >= 2
+      ? 3
+      : budgetLevel === 1
+        ? 10
+        : Number.POSITIVE_INFINITY;
   const maxOfflineMatchedStories =
-    compactBudgetLevel >= 2 ? 3 : compactBudgetLevel === 1 ? 5 : Number.POSITIVE_INFINITY;
+    budgetLevel >= 2 ? 3 : budgetLevel === 1 ? 5 : Number.POSITIVE_INFINITY;
   const maxOfflineCandidates =
-    compactBudgetLevel >= 2 ? 4 : compactBudgetLevel === 1 ? 8 : Number.POSITIVE_INFINITY;
+    budgetLevel >= 2 ? 4 : budgetLevel === 1 ? 8 : Number.POSITIVE_INFINITY;
   const maxAttachedStoriesCount =
-    compactBudgetLevel >= 2 ? 2 : compactBudgetLevel === 1 ? 5 : Number.POSITIVE_INFINITY;
-  const maxAttachedVideosCount =
-    compactBudgetLevel >= 2 ? 2 : compactBudgetLevel === 1 ? 8 : Number.POSITIVE_INFINITY;
+    budgetLevel >= 2 ? 2 : budgetLevel === 1 ? 5 : Number.POSITIVE_INFINITY;
+  const maxAttachedVideosCount = slimPackagingMode
+    ? 2
+    : budgetLevel >= 2
+      ? 2
+      : budgetLevel === 1
+        ? 8
+        : Number.POSITIVE_INFINITY;
   const maxStorySummaryCharsBudget =
-    compactBudgetLevel >= 2 ? 140 : compactBudgetLevel === 1 ? 340 : Number.POSITIVE_INFINITY;
-  const maxGlossaryEntries = compactBudgetLevel >= 2 ? 6 : compactBudgetLevel === 1 ? 12 : 25;
+    budgetLevel >= 2 ? 140 : budgetLevel === 1 ? 340 : Number.POSITIVE_INFINITY;
+  const maxGlossaryEntries = budgetLevel >= 2 ? 6 : budgetLevel === 1 ? 12 : 25;
 
   const uniqueOutlets = [...new Set(stories.map((s) => s.source.trim()).filter(Boolean))];
   const uniqueChannels = [...new Set(videos.map((v) => v.channel.trim()).filter(Boolean))];
@@ -1598,7 +1683,7 @@ function formatEnrichedDataPacket(params: {
       `- **Live In-App Research Sweep:** Topic query "${liveResearchSummary.topicQuery}" · ${liveResearchSummary.liveNewsCount} live science feed hit(s) · ${liveResearchSummary.fullArticlesCount} full article(s) downloaded · ${liveResearchSummary.transcriptCount} video transcript(s) · ${liveResearchSummary.chapterVideoCount} chapter map(s) · ${liveResearchSummary.commentVideoCount} audience comment thread(s).`,
     );
   }
-  if (!isManualPacket && compactBudgetLevel < 2) {
+  if (!isManualPacket && budgetLevel < 2) {
     lines.push(
       '',
       '### In-App Data Packet Glossary & Reliability Limits (Read Before Citing)',
@@ -1774,37 +1859,44 @@ function formatEnrichedDataPacket(params: {
       const snap = researchSession.researchSnapshot;
       const plan = researchSession.plan;
 
-      lines.push(
-        '',
-        '### External-AI Research Plan Summary & Workflow Status',
-        `- **Workflow State:** \`${researchSession.workflowState}\` | **Plan Source:** \`${plan?.executionSource ?? 'unspecified'}\` | **Rounds Completed:** ${researchSession.roundsCompleted} | **Sufficiency:** \`${researchSession.sufficiencyStatus}\`${researchSession.sufficiencyReason && !/[\u0600-\u06FF]/.test(researchSession.sufficiencyReason) ? ` (${researchSession.sufficiencyReason})` : ''}`,
-        ...(researchSession.completenessOverride?.enabled
-          ? [
-              `- **User Completeness Override ACTIVE:** Overridden at ${researchSession.completenessOverride.overriddenAt}${!/[\u0600-\u06FF]/.test(researchSession.completenessOverride.reason) ? ` — Reason: "${researchSession.completenessOverride.reason}"` : ''}${researchSession.completenessOverride.overriddenGaps.filter((g) => !/[\u0600-\u06FF]/.test(g)).length > 0 ? ` | Unresolved gaps: ${researchSession.completenessOverride.overriddenGaps.filter((g) => !/[\u0600-\u06FF]/.test(g)).join('; ')}` : ''}. Flag any unresolved evidence explicitly as \`[NEEDS VERIFICATION]\`.`,
-            ]
-          : []),
-        ...(plan?.liveYouTubeSearchAvailable !== undefined ||
-        plan?.liveWebSearchAvailable !== undefined
-          ? [
-              `- **Stage A Live Search Capability:** YouTube=${String(plan?.liveYouTubeSearchAvailable ?? 'unspecified')} | Web=${String(plan?.liveWebSearchAvailable ?? 'unspecified')}`,
-            ]
-          : []),
-        ...(plan?.topicInterpretation
-          ? [`- **Topic Interpretation:** ${plan.topicInterpretation}`]
-          : []),
-        ...(plan?.disambiguationNotes
-          ? [`- **Disambiguation Notes:** ${plan.disambiguationNotes}`]
-          : []),
-        ...(plan?.opportunityHypothesis
-          ? [`- **Opportunity Hypothesis:** ${plan.opportunityHypothesis}`]
-          : []),
-        ...(researchSession.channelExtractionNote &&
-        !/[\u0600-\u06FF]/.test(researchSession.channelExtractionNote)
-          ? [`- **Channel Extraction Note:** ${researchSession.channelExtractionNote}`]
-          : []),
-      );
+      if (!slimPackagingMode) {
+        lines.push(
+          '',
+          '### External-AI Research Plan Summary & Workflow Status',
+          `- **Workflow State:** \`${researchSession.workflowState}\` | **Plan Source:** \`${plan?.executionSource ?? 'unspecified'}\` | **Rounds Completed:** ${researchSession.roundsCompleted} | **Sufficiency:** \`${researchSession.sufficiencyStatus}\`${researchSession.sufficiencyReason && !/[\u0600-\u06FF]/.test(researchSession.sufficiencyReason) ? ` (${researchSession.sufficiencyReason})` : ''}`,
+          ...(researchSession.completenessOverride?.enabled
+            ? [
+                `- **User Completeness Override ACTIVE:** Overridden at ${researchSession.completenessOverride.overriddenAt}${!/[\u0600-\u06FF]/.test(researchSession.completenessOverride.reason) ? ` — Reason: "${researchSession.completenessOverride.reason}"` : ''}${researchSession.completenessOverride.overriddenGaps.filter((g) => !/[\u0600-\u06FF]/.test(g)).length > 0 ? ` | Unresolved gaps: ${researchSession.completenessOverride.overriddenGaps.filter((g) => !/[\u0600-\u06FF]/.test(g)).join('; ')}` : ''}. Flag any unresolved evidence explicitly as \`[NEEDS VERIFICATION]\`.`,
+              ]
+            : []),
+          ...(plan?.liveYouTubeSearchAvailable !== undefined ||
+          plan?.liveWebSearchAvailable !== undefined
+            ? [
+                `- **Stage A Live Search Capability:** YouTube=${String(plan?.liveYouTubeSearchAvailable ?? 'unspecified')} | Web=${String(plan?.liveWebSearchAvailable ?? 'unspecified')}`,
+              ]
+            : []),
+          ...(plan?.topicInterpretation && budgetLevel < 2
+            ? [`- **Topic Interpretation:** ${plan.topicInterpretation}`]
+            : []),
+          ...(plan?.disambiguationNotes && budgetLevel < 2
+            ? [`- **Disambiguation Notes:** ${plan.disambiguationNotes}`]
+            : []),
+          ...(plan?.opportunityHypothesis && budgetLevel < 2
+            ? [`- **Opportunity Hypothesis:** ${plan.opportunityHypothesis}`]
+            : []),
+          ...(researchSession.channelExtractionNote &&
+          budgetLevel < 2 &&
+          !/[\u0600-\u06FF]/.test(researchSession.channelExtractionNote)
+            ? [`- **Channel Extraction Note:** ${researchSession.channelExtractionNote}`]
+            : []),
+        );
+      }
 
-      if (plan?.youtubeDiscoveryEvidence && plan.youtubeDiscoveryEvidence.length > 0) {
+      if (
+        !slimPackagingMode &&
+        plan?.youtubeDiscoveryEvidence &&
+        plan.youtubeDiscoveryEvidence.length > 0
+      ) {
         lines.push('- **Stage A External YouTube Discovery Signals (ai_reported_unverified):**');
         for (const ev of plan.youtubeDiscoveryEvidence.slice(0, maxStageASignals)) {
           lines.push(
@@ -1812,13 +1904,13 @@ function formatEnrichedDataPacket(params: {
           );
         }
       }
-      if (plan?.trendSignals && plan.trendSignals.length > 0) {
+      if (!slimPackagingMode && plan?.trendSignals && plan.trendSignals.length > 0) {
         lines.push('- **Stage A Trend Signals (ai_reported_unverified):**');
         for (const sig of plan.trendSignals.slice(0, maxStageASignals)) {
           lines.push(`  * ${sig} [ai_reported_unverified]`);
         }
       }
-      if (plan?.channelCandidates && plan.channelCandidates.length > 0) {
+      if (!slimPackagingMode && plan?.channelCandidates && plan.channelCandidates.length > 0) {
         lines.push('- **Stage A Channel Candidates (ai_reported_unverified):**');
         for (const ch of plan.channelCandidates.slice(0, maxStageASignals)) {
           lines.push(
@@ -1826,7 +1918,7 @@ function formatEnrichedDataPacket(params: {
           );
         }
       }
-      if (plan?.webDiscoverySignals && plan.webDiscoverySignals.length > 0) {
+      if (!slimPackagingMode && plan?.webDiscoverySignals && plan.webDiscoverySignals.length > 0) {
         lines.push('- **Stage A External Web Discovery Signals (ai_reported_unverified):**');
         for (const ws of plan.webDiscoverySignals.slice(0, maxStageASignals)) {
           lines.push(
@@ -1836,6 +1928,7 @@ function formatEnrichedDataPacket(params: {
       }
 
       // Compact Data Manifest documenting origin, counts, retrieval time, omissions, and provenance
+      if (!slimPackagingMode && budgetLevel < 2) {
       const omittedTotal =
         (snap.youtubeSearch.omittedCount ?? 0) +
         (snap.opportunityRadar.omittedCount ?? 0) +
@@ -1857,6 +1950,7 @@ function formatEnrichedDataPacket(params: {
         `- \`stageB_externalSources\`: count=${researchSession.externalSources.length}, webFindings=${researchSession.audit.webFindings.length}, provenance=\`ai_reported_unverified\``,
         `- \`snapshotOmissionsTotal\`: ${omittedTotal}`,
       );
+      }
 
       if (workflow === 'phase1') {
         const ytTop = snap.youtubeSearch.records
@@ -1955,10 +2049,16 @@ function formatEnrichedDataPacket(params: {
         lines.push(
           '',
           '### Four-Engine Internal Research Snapshot (Engines 1–4 Only — Zero App News Tabs)',
-          '- **Metric Semantics Rule:** Keep `viewsPerDay`, `momentumScore`, `viewsPerSub`, `relativeToMedian`, and `channelMedianViews` strictly distinct; treat `n/a` as missing data (NEVER zero or guessed).',
+          ...(slimPackagingMode
+            ? []
+            : [
+                '- **Metric Semantics Rule:** Keep `viewsPerDay`, `momentumScore`, `viewsPerSub`, `relativeToMedian`, and `channelMedianViews` strictly distinct; treat `n/a` as missing data (NEVER zero or guessed).',
+              ]),
           ...formatFourEngineSnapshotForPrompt(snap, {
             compactForScriptPrompt: true,
-            tightCompact: compactBudgetLevel >= 2,
+            tightCompact: budgetLevel >= 2,
+            ultraTightCompact: slimPackagingMode,
+            packagingSlim: slimPackagingMode,
             acceptedVideoIds: researchFilters.acceptedVideoIds,
             acceptedChannelIds: researchFilters.acceptedChannelIds,
             rejectedVideoIds: researchFilters.rejectedVideoIds,
@@ -1996,7 +2096,7 @@ function formatEnrichedDataPacket(params: {
         `- [${label}${peerNote} | ai_reported_unverified] **${wf.title}** (${wf.sourceName}${dateParts.length ? `, ${dateParts.join(', ')}` : ''}): ${wf.keyFact}${wf.caveats ? ` (Caveat: ${wf.caveats})` : ''} | ${wf.url}`,
       );
     }
-    if (researchSession.externalSources.length > 0) {
+    if (!slimPackagingMode && budgetLevel < 2 && researchSession.externalSources.length > 0) {
       const visibleExternal = researchSession.externalSources.slice(0, maxExternalSourcesCount);
       lines.push(
         '',
@@ -2038,21 +2138,38 @@ function formatEnrichedDataPacket(params: {
     // F. Curated Insights, Fact Claims, Candidate Angles & Episode Brief
     lines.push('', '#### F. Curated Insights, Fact Claims & Candidate Episode Angles');
     if (
+      !slimPackagingMode &&
       researchSession.audit.crossEngineInsights &&
       researchSession.audit.crossEngineInsights.length > 0
     ) {
       lines.push('- **Cross-Engine Insights:**');
-      for (const insight of researchSession.audit.crossEngineInsights) {
+      for (const insight of researchSession.audit.crossEngineInsights.slice(
+        0,
+        budgetLevel >= 2 ? 1 : undefined,
+      )) {
         lines.push(`  * ${insight}`);
       }
     }
-    if (researchSession.audit.channelInsights && researchSession.audit.channelInsights.length > 0) {
+    if (
+      !slimPackagingMode &&
+      budgetLevel < 2 &&
+      researchSession.audit.channelInsights &&
+      researchSession.audit.channelInsights.length > 0
+    ) {
       lines.push('- **Channel Insights:**');
-      for (const insight of researchSession.audit.channelInsights) {
+      for (const insight of researchSession.audit.channelInsights.slice(
+        0,
+        budgetLevel >= 2 ? 1 : undefined,
+      )) {
         lines.push(`  * ${insight}`);
       }
     }
-    if (researchSession.audit.engineCoverage && researchSession.audit.engineCoverage.length > 0) {
+    if (
+      !slimPackagingMode &&
+      budgetLevel < 2 &&
+      researchSession.audit.engineCoverage &&
+      researchSession.audit.engineCoverage.length > 0
+    ) {
       lines.push(
         `- **Stage B Engine Audit Coverage:** ${researchSession.audit.engineCoverage
           .map(
@@ -2069,7 +2186,15 @@ function formatEnrichedDataPacket(params: {
     }
     if (researchSession.audit.factClaims && researchSession.audit.factClaims.length > 0) {
       lines.push('- **Epistemic Fact Claims (Preserve Exact Qualification & Caveats):**');
-      for (const fc of researchSession.audit.factClaims) {
+      if (!slimPackagingMode) {
+        lines.push(
+          '  * (Allowlist check only: Ref IDs/URLs prove only that the linked item exists in this packet — confirm the cited source text actually supports each claim before trusting it.)',
+        );
+      }
+      for (const fc of researchSession.audit.factClaims.slice(
+        0,
+        slimPackagingMode ? 1 : budgetLevel >= 2 ? 2 : undefined,
+      )) {
         const hasUnresolved = Boolean(
           fc.unresolvedEvidenceRefs && fc.unresolvedEvidenceRefs.length > 0,
         );
@@ -2078,9 +2203,16 @@ function formatEnrichedDataPacket(params: {
         );
       }
     }
-    if (researchSession.audit.candidateAngles && researchSession.audit.candidateAngles.length > 0) {
+    if (
+      !slimPackagingMode &&
+      researchSession.audit.candidateAngles &&
+      researchSession.audit.candidateAngles.length > 0
+    ) {
       lines.push('- **Candidate Episode Angles:**');
-      for (const ang of researchSession.audit.candidateAngles) {
+      for (const ang of researchSession.audit.candidateAngles.slice(
+        0,
+        budgetLevel >= 2 ? 1 : undefined,
+      )) {
         lines.push(
           `  * **${ang.title}** — Hook: ${ang.audienceHook} | Promise: ${ang.promise} | Unfair Advantage: ${ang.unfairAdvantage}${ang.pillarFit ? ` | Pillar: ${ang.pillarFit}` : ''}`,
         );
@@ -2099,31 +2231,49 @@ function formatEnrichedDataPacket(params: {
       if (brief.unfairAdvantageAngle) {
         lines.push(`- **Episode Brief Unfair Advantage Angle:** ${brief.unfairAdvantageAngle}`);
       }
-      if (brief.keyPhysicalMechanisms.length > 0) {
+      const listCap = slimPackagingMode ? 0 : budgetLevel >= 2 ? 1 : undefined;
+      if (listCap !== 0 && brief.keyPhysicalMechanisms.length > 0) {
         lines.push(
-          `- **Core Physical Mechanisms:**\n${brief.keyPhysicalMechanisms.map((m) => `  * ${m}`).join('\n')}`,
+          `- **Core Physical Mechanisms:**\n${brief.keyPhysicalMechanisms
+            .slice(0, listCap)
+            .map((m) => `  * ${m}`)
+            .join('\n')}`,
         );
       }
-      if (brief.commonMisconceptions.length > 0) {
+      if (listCap !== 0 && brief.commonMisconceptions.length > 0) {
         lines.push(
-          `- **Misconceptions to Clarify Calmly:**\n${brief.commonMisconceptions.map((m) => `  * ${m}`).join('\n')}`,
+          `- **Misconceptions to Clarify Calmly:**\n${brief.commonMisconceptions
+            .slice(0, listCap)
+            .map((m) => `  * ${m}`)
+            .join('\n')}`,
         );
       }
-      if (brief.openQuestions.length > 0) {
+      if (listCap !== 0 && brief.openQuestions.length > 0) {
         lines.push(
-          `- **Honest Open Questions:**\n${brief.openQuestions.map((q) => `  * ${q}`).join('\n')}`,
+          `- **Honest Open Questions:**\n${brief.openQuestions
+            .slice(0, listCap)
+            .map((q) => `  * ${q}`)
+            .join('\n')}`,
         );
       }
       if (brief.recommendedTitles.length > 0) {
         lines.push(
-          `- **Seed Title Directions (<60 chars):** ${brief.recommendedTitles.join(' | ')}`,
+          `- **Seed Title Directions (<60 chars):** ${brief.recommendedTitles
+            .slice(0, slimPackagingMode ? 3 : budgetLevel >= 2 ? 3 : undefined)
+            .join(' | ')}`,
         );
       }
       if (brief.recommendedHooks.length > 0) {
-        lines.push(`- **Seed 0–5s Hooks:** ${brief.recommendedHooks.join(' | ')}`);
+        lines.push(
+          `- **Seed 0–5s Hooks:** ${brief.recommendedHooks
+            .slice(0, slimPackagingMode ? 2 : budgetLevel >= 2 ? 2 : undefined)
+            .join(' | ')}`,
+        );
       }
       if (brief.seoPrimaryKeywords.length > 0) {
-        lines.push(`- **SEO Primary Keywords:** ${brief.seoPrimaryKeywords.join(', ')}`);
+        lines.push(
+          `- **SEO Primary Keywords:** ${brief.seoPrimaryKeywords.slice(0, slimPackagingMode ? 4 : budgetLevel >= 2 ? 3 : undefined).join(', ')}`,
+        );
       }
     }
     if (researchSession.audit.acceptedVideos.length > 0) {
@@ -2131,15 +2281,21 @@ function formatEnrichedDataPacket(params: {
         '',
         `- **Featured Strategic Shortlist (${researchSession.audit.acceptedVideos.length} selected — complete relevant engine dataset preserved above):**`,
       );
-      for (const v of researchSession.audit.acceptedVideos) {
+      for (const v of researchSession.audit.acceptedVideos.slice(
+        0,
+        slimPackagingMode ? 1 : budgetLevel >= 2 ? 2 : undefined,
+      )) {
         lines.push(
           `  * [${v.tab}] **${v.title}** — ${v.channel} (${v.views ?? 'n/a'} views${v.viewsPerSub ? `, ${v.viewsPerSub}` : ''}) | ${v.url} — ${v.reason}`,
         );
       }
     }
-    if (researchSession.audit.acceptedChannels.length > 0) {
+    if (!slimPackagingMode && researchSession.audit.acceptedChannels.length > 0) {
       lines.push('', '- **Curated Authority Channels:**');
-      for (const c of researchSession.audit.acceptedChannels) {
+      for (const c of researchSession.audit.acceptedChannels.slice(
+        0,
+        budgetLevel >= 2 ? 1 : undefined,
+      )) {
         const subsLabel =
           c.subscribers != null ? `${c.subscribers.toLocaleString()} subs` : 'subs n/a';
         const medLabel =
@@ -2149,7 +2305,7 @@ function formatEnrichedDataPacket(params: {
         );
       }
     }
-    if (researchSession.audit.rejectedItems.length > 0) {
+    if (!slimPackagingMode && researchSession.audit.rejectedItems.length > 0) {
       const visibleRejected = researchSession.audit.rejectedItems.slice(0, maxRejectedCount);
       lines.push('', '- **Filtered Noise & Rejected Items to Avoid:**');
       for (const r of visibleRejected) {
@@ -2184,10 +2340,23 @@ function formatEnrichedDataPacket(params: {
     for (const wf of researchSession.audit.webFindings) {
       if (/^https?:\/\//i.test(wf.url) && !isRejectedUrl(wf.url)) aiReportedUrls.add(wf.url);
     }
+    // Avoid repeating AI-reported URLs that Section E already lists with full context.
+    const detailedExternalUrls = new Set<string>();
+    for (const wf of researchSession.audit.webFindings.slice(0, maxExternalSourcesCount)) {
+      detailedExternalUrls.add(wf.url);
+    }
+    for (const src of researchSession.externalSources.slice(0, maxExternalSourcesCount)) {
+      detailedExternalUrls.add(src.url);
+    }
+    const extraAiUrls = Array.from(aiReportedUrls).filter((u) => !detailedExternalUrls.has(u));
     lines.push('', '#### G. Reference URL Registry');
-    if (localVerifiedUrls.size > 0 || aiReportedUrls.size > 0) {
-      const localCap = compactBudgetLevel >= 2 ? 4 : maxAllowlistCount;
-      const aiCap = compactBudgetLevel >= 2 ? 6 : maxAllowlistCount;
+    if (slimPackagingMode) {
+      lines.push(
+        '- Local verified URLs are listed in Sections A–D above; AI-reported URLs are in Section E (`ai_reported_unverified`).',
+      );
+    } else if (localVerifiedUrls.size > 0 || aiReportedUrls.size > 0) {
+      const localCap = slimPackagingMode ? 2 : budgetLevel >= 2 ? 3 : maxAllowlistCount;
+      const aiCap = slimPackagingMode ? 0 : budgetLevel >= 2 ? 2 : maxAllowlistCount;
       if (localVerifiedUrls.size > 0) {
         const localUrlList = Array.from(localVerifiedUrls);
         lines.push('- **Local Verified Snapshot URLs (`local_verified`):**');
@@ -2199,15 +2368,21 @@ function formatEnrichedDataPacket(params: {
         }
       }
       if (aiReportedUrls.size > 0) {
-        const aiUrlList = Array.from(aiReportedUrls);
-        lines.push(
-          '- **AI-Reported External URLs (`ai_reported_unverified` — Verify Independently):**',
-        );
-        for (const u of aiUrlList.slice(0, aiCap)) {
-          lines.push(`  * ${u}`);
-        }
-        if (aiUrlList.length > aiCap) {
-          lines.push(`  * _(+${aiUrlList.length - aiCap} external URLs omitted for budget)_`);
+        const aiUrlList = extraAiUrls;
+        if (aiUrlList.length === 0) {
+          lines.push(
+            '- **AI-Reported External URLs:** already listed with full context in Section E above (`ai_reported_unverified` — verify independently).',
+          );
+        } else {
+          lines.push(
+            '- **Additional AI-Reported External URLs (`ai_reported_unverified` — Verify Independently):**',
+          );
+          for (const u of aiUrlList.slice(0, aiCap)) {
+            lines.push(`  * ${u}`);
+          }
+          if (aiUrlList.length > aiCap) {
+            lines.push(`  * _(+${aiUrlList.length - aiCap} external URLs omitted for budget)_`);
+          }
         }
       }
     } else {
@@ -2223,24 +2398,28 @@ function formatEnrichedDataPacket(params: {
       const clean = normalizeDiagnosticForEnglishPrompt(lim);
       if (clean) lines.push(`- Limitation: ${clean}`);
     }
-    for (const g of researchSession.audit.scienceGaps ?? []) {
+    for (const g of (researchSession.audit.scienceGaps ?? []).slice(0, slimPackagingMode ? 1 : undefined)) {
       const clean = normalizeDiagnosticForEnglishPrompt(g);
       if (clean) lines.push(`- Science Gap: ${clean}`);
     }
-    for (const n of researchSession.audit.productionResearchNeeds ?? []) {
-      const clean = normalizeDiagnosticForEnglishPrompt(n);
-      if (clean) lines.push(`- Production Research Need: ${clean}`);
+    if (!slimPackagingMode) {
+      for (const n of (researchSession.audit.productionResearchNeeds ?? []).slice(0, budgetLevel >= 2 ? 1 : 2)) {
+        const clean = normalizeDiagnosticForEnglishPrompt(n);
+        if (clean) lines.push(`- Production Research Need: ${clean}`);
+      }
     }
-    for (const mr of researchSession.audit.missingRequirements ?? []) {
+    for (const mr of (researchSession.audit.missingRequirements ?? []).slice(0, slimPackagingMode ? 1 : undefined)) {
       const clean = normalizeDiagnosticForEnglishPrompt(mr);
       if (clean) lines.push(`- Missing Requirement [NEEDS VERIFICATION]: ${clean}`);
     }
-    for (const gp of researchSession.audit.gapProgress ?? []) {
-      const clean = normalizeDiagnosticForEnglishPrompt(gp.summary);
-      lines.push(`- Follow-up Gap Progress [${gp.status}]: ${gp.gapId} — ${clean}`);
+    if (!slimPackagingMode) {
+      for (const gp of researchSession.audit.gapProgress ?? []) {
+        const clean = normalizeDiagnosticForEnglishPrompt(gp.summary);
+        lines.push(`- Follow-up Gap Progress [${gp.status}]: ${gp.gapId} — ${clean}`);
+      }
     }
     const sessionWarnings = researchSession.warnings ?? [];
-    for (const w of sessionWarnings) {
+    for (const w of sessionWarnings.slice(0, slimPackagingMode ? 0 : undefined)) {
       const clean = normalizeDiagnosticForEnglishPrompt(w);
       if (clean) lines.push(`- Warning: ${clean}`);
     }
@@ -2254,7 +2433,10 @@ function formatEnrichedDataPacket(params: {
     ) {
       lines.push('- No additional engine skips or missing-metric limitations flagged.');
     }
-    const extQueries = researchSession.plan?.externalWebResearchQueries ?? [];
+    const extQueries = (researchSession.plan?.externalWebResearchQueries ?? []).slice(
+      0,
+      slimPackagingMode ? 2 : undefined,
+    );
     if (extQueries.length > 0) {
       lines.push(
         `- **External Verification Queries:** ${extQueries.map((q) => `\`${q}\``).join(' | ')}`,
@@ -2423,7 +2605,7 @@ function formatEnrichedDataPacket(params: {
       }
       if (transcript && transcript.chapters.length > 0) {
         lines.push(`- **Extracted Video Chapters (${transcript.chapters.length}):**`);
-        for (const ch of transcript.chapters.slice(0, compactBudgetLevel >= 2 ? 6 : 14)) {
+        for (const ch of transcript.chapters.slice(0, budgetLevel >= 2 ? 6 : 14)) {
           lines.push(`  - \`${ch.timestamp}\` ${ch.title}`);
         }
       }
@@ -2431,7 +2613,7 @@ function formatEnrichedDataPacket(params: {
         lines.push('- **Top Viewer Comments (Audience Questions & Objections):**');
         for (const cm of transcript.topComments.slice(
           0,
-          compactBudgetLevel >= 2 ? 2 : transcript.topComments.length,
+          budgetLevel >= 2 ? 2 : transcript.topComments.length,
         )) {
           lines.push(`  - "${cm}"`);
         }
@@ -2841,14 +3023,14 @@ function buildRoleSection(
     workflow === 'phase1'
       ? `MISSION (PART 1 OF 2 — CONNECTED PACKAGING PICKER ONLY): For project "${projectName}", turn this topic into the 3 highest-CTR, evidence-backed viral **Title + Thumbnail + 0–5s Hook + SEO Keyword** triangles using Section 6's breakout metrics. Hold your research and SEO choices in mind for **Part 2 (Phase 2)**. Do NOT write the full script yet.`
       : workflow === 'phase2'
-        ? `MISSION (PART 2 OF 2 — CONTINUE FROM PHASE 1 & WRITE PURE SCRIPT): Continue seamlessly from Phase 1 in this same chat (everything needed is also embedded below). Write the complete, viral, unmistakably human ENGLISH spoken script (${targetMeta.targetWords}) for "${projectName}" with the **70/20/10 entertainment balance**. Spend 90%+ of your response on the two finished files — zero meta-fluff.`
+        ? `MISSION (PART 2 OF 2 — CONTINUE FROM PHASE 1 & WRITE PURE SCRIPT): Continue seamlessly from Phase 1 in this same chat (everything needed is also embedded below). Write the complete, viral, unmistakably human ENGLISH spoken script (${targetMeta.targetWords}) for "${projectName}" following the V2.1 arc (Wonder → Question → Evidence → Discovery/Explanation → Understanding) with full epistemic honesty. Spend 90%+ of your response on the two finished files — zero meta-fluff.`
         : mode === 'short'
           ? `MISSION: Turn "${projectName}" into a viral, shareable, factually safe ENGLISH YouTube Short (${targetMeta.targetWords}). Pick the sharpest paradox or anomaly from Section 6 metrics, maximize 0–2s scroll-stop hold, and close with a seamless loop.`
           : mode === 'titles'
             ? `MISSION: Extract the highest-ceiling viral sub-topics and ENGLISH YouTube packaging for "${projectName}" from Section 6's breakout/outlier metrics — honest high-CTR titles, hooks, 2D thumbnails, and SEO keywords.`
             : mode === 'audit'
               ? `MISSION: Audit every data gap in "${projectName}", verify core science against primary sources (NASA, ESA, STScI, EHT, arXiv, Nature, ApJ, NASA ADS), separate settled facts from estimates/mysteries, and deliver a pre-recording blueprint.`
-              : `MISSION: Turn "${projectName}" into a viral-caliber, factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) in one run. *(1) Viral Winner Lock:* mine Section 6 to compare 3 distinct angles and lock the strongest Title+Thumbnail+Hook+SEO winner. *(2) Full Production Script:* deliver the vivid, human, **70/20/10** 2-file script, SEO, and brief Red Team report.`;
+              : `MISSION: Turn "${projectName}" into a viral-caliber, factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) in one run. *(1) Viral Winner Lock:* mine Section 6 to compare 3 distinct angles and lock the strongest Title+Thumbnail+Hook+SEO winner. *(2) Full Production Script:* deliver the vivid, human, evidence-led V2.1-arc 2-file script, SEO, and brief Red Team report.`;
 
   const formatLabelEn =
     workflow === 'phase1'
@@ -2862,10 +3044,18 @@ function buildRoleSection(
             : mode === 'titles'
               ? 'Viral Packaging & Titles'
               : 'Research & Fact-Check Audit';
+  const formatTargetLine =
+    workflow === 'phase1'
+      ? `${formatLabelEn} — packaging picker only (no full spoken script)`
+      : mode === 'titles'
+        ? `${formatLabelEn} — packaging only (no full spoken script)`
+        : mode === 'audit'
+          ? `${formatLabelEn} — audit & pre-recording blueprint (no full spoken script)`
+          : `${formatLabelEn} (${targetMeta.targetWords})`;
   const anchorLines: string[] = [
     `**EPISODE ANCHOR (READ FIRST — ALL RULES BELOW SERVE THIS STORY):**`,
     `- **Topic:** ${projectName}`,
-    `- **Format & Target:** ${formatLabelEn} (${targetMeta.targetWords})`,
+    `- **Format & Target:** ${formatTargetLine}`,
   ];
   const anchorBrief = cleanEnLine(episodeAnchor?.brief, 340);
   if (anchorBrief) anchorLines.push(`- **Creator Brief:** ${anchorBrief}`);
@@ -3059,7 +3249,7 @@ function buildHumanEnglishAndViralRules(
   const sharedThresholds = buildSharedExactConstraintsText();
   const lines = [
     '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
-    "- **70 / 20 / 10 BALANCE:** **70%** vivid story, sensory contrast, stakes, open loops, `BUT / THEREFORE` · **20%** visual **`Show How We Know`** (max **1** heavy stat/sigma/ID per ~60s) · **10%** epistemic honesty (`What We Know / What It Means / What We Still Don't Know`), earned wit (never forced), 1 binge bridge.",
+    "- **V2.1 NARRATIVE ARC & EPISTEMIC HONESTY (NO FIXED NUMERIC QUOTAS):** Use **Wonder → Question → Evidence → Discovery/Explanation → Understanding** as a flexible guide — vivid scene/evidence contrast, stakes, and open loops (`BUT / THEREFORE`); visual **`Show How We Know`** science; separate `What We Know / What It Means / What We Still Don't Know`; earned dry wit only when natural (never in tragedy); and 1 binge bridge.",
     '- **Truth-Backed Drama, Native English, ZERO Images:** Put the viewer in a scene/number contrast before physics. Natural contractions, concrete verbs, zero Persian, zero `![...](...)`.',
     '- **Calibration:** *WEAK:* "Scientists have studied Venus and we delve into why missions struggle." → *GOOD:* "A titanium hull dropped through sulfuric acid in 1982, snapped color photos, then had two hours before the sky crushed it. What failed first surprised everyone."',
     '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "here\'s the kicker", "think about that for a second", "in a world where", "what if I told you", "brace yourself", "Let that sink in", "And that changes everything"* (*swap* → *"that number needs one important footnote"* / *"that is where the next mystery begins."*), negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, puffery (*"pivotal role"*).',
@@ -3204,8 +3394,10 @@ function buildEnglishOutputContract(
         '1. **V2.1 Fit + Breakout Data Note (3 lines)** — cite Section 6 metrics + live trend/policy note (or `[WEB SEARCH UNAVAILABLE]`).',
         '2. **3 Competing Packaging Triangles** (Option A, B, C — different curiosity paradoxes):',
         '   - **Title** (`<60` chars, keyword first 3–5w) · **Thumbnail Text** (2–4w, zero overlap) · **Thumbnail Visual** (2D-friendly plain line)',
-        '   - **0–5s Spoken Hook** · **Recommended CosyVoice Opening Code** (exactly one code `A–Q`, e.g. `[COSYVOICE B]`)',
+        '   - **0–5s Spoken Hook** · **Recommended CosyVoice Opening Code** (exactly one code `A–Q` from the menu below, e.g. `[COSYVOICE B]`)',
         '   - **Primary SEO Keyword + 3 Seed Tags** · **Evidence Backing (1 line)** · **Scores (1–10):** Demand/Curiosity/Clarity/Trend/SEO/Fact',
+        '',
+        buildCosyVoiceOpeningCodeMenuText(),
         '3. **#1 Pick + Reason** + `[SEARCH QUERY: ...]` list if offline.',
         '4. **Closing Line:** *"Reply with A, B, or C and paste Phase 2 next — I will carry forward the locked winning angle, verified evidence, SEO keywords, and research directly into your finished 2-file production script."*',
         OUTPUT_DELIMITERS.packagingEnd,
@@ -3342,7 +3534,7 @@ export function buildPersianAuditFollowUpPrompt(params: {
     params.audit && params.audit.gaps.length > 0
       ? [
           '',
-          `وضعیت واقعی داده‌های این پروژه در برنامه (امتیاز آمادگی: ${params.audit.readinessScore}/100):`,
+          `وضعیت واقعی داده‌های این پروژه در برنامه (امتیاز آمادگی: ${params.audit.readinessScore}/100 — ${params.audit.readinessLabelFa}):`,
           ...params.audit.gaps.map((g) => `- ${g.resolved ? '[x]' : '[ ]'} ${g.labelFa}`),
         ].join('\n')
       : '';
@@ -3436,6 +3628,7 @@ export function buildPersianAuditFollowUpPrompt(params: {
     '۱. **وضعیت جست‌وجوی وب + هشدار قرمز لینک‌ها و منابع (ابتدای پاسخ):**',
     '   - اول صادقانه بگو آیا در پاسخ انگلیسی قبلی **جست‌وجوی زنده وب انجام شده است یا نه**.',
     '   - **هشدار قرمز لینک‌ها و منابع:** فقط ادعاها، اعداد، تاریخ‌ها و لینک‌های مهم را در یک جدول کوتاه بررسی کن: `ادعا/عدد | وضعیت ([قطعی] / [تخمینی] / [نیاز به بررسی]) | منبع در Allowlist یا [SEARCH QUERY] | اصلاح پیشنهادی`. لینک ساختگی را معتبر ننویس.',
+    '   - **توجه به ارجاع‌های Fact Claim:** برنامه فقط وجود شناسه/لینک را در Allowlist چک کرده است؛ تطابق معنایی متن منبع با خودِ ادعا را خودت تأیید کن و ادعای بدون تأیید را [نیاز به بررسی] علامت بزن.',
     '',
     '۲. **جراحی ۴ نقطهٔ ماشینی‌شدن متن + چک تخصصی TTS (از ۱۰):**',
     '   - به این ۵ معیار از ۱ تا ۱۰ نمره بده (با یک خط دلیل): **(۱) صراحت و چگالی بدون حاشیه، (۲) ریتم گفتاری طبیعی، (۳) عمق علمی و تازگی، (۴) انسانی بودن لحن، (۵) قدرت تیتر/قلاب/کشش میانه** (جمع امتیاز از ۵۰).',
@@ -3844,6 +4037,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     workflow,
     capturedAtMs,
     capturedAtIso: audit.capturedAtIso,
+    promptMode: mode,
   };
   let dataPacket = formatEnrichedDataPacket({
     ...packetBaseInput,
@@ -4031,20 +4225,27 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     return [...sections.slice(0, -1), hdr].join('\n\n');
   };
 
+  // Mode-aware budget: long/phase2 <= 48k, Short <= 26k, Titles <= 24k.
+  const promptCharBudget =
+    mode === 'short'
+      ? 26_000
+      : mode === 'titles'
+        ? 24_000
+        : LARGE_PROMPT_CHAR_LIMIT;
   let prompt = buildAssembledPrompt(dataPacket);
-  if (prompt.length > LARGE_PROMPT_CHAR_LIMIT) {
+  if (prompt.length > promptCharBudget) {
     dataPacket = formatEnrichedDataPacket({
       ...packetBaseInput,
       compactBudgetLevel: 1,
     });
     prompt = buildAssembledPrompt(dataPacket);
-    if (prompt.length > LARGE_PROMPT_CHAR_LIMIT + 4_000) {
-      dataPacket = formatEnrichedDataPacket({
-        ...packetBaseInput,
-        compactBudgetLevel: 2,
-      });
-      prompt = buildAssembledPrompt(dataPacket);
-    }
+  }
+  if (prompt.length > promptCharBudget) {
+    dataPacket = formatEnrichedDataPacket({
+      ...packetBaseInput,
+      compactBudgetLevel: 2,
+    });
+    prompt = buildAssembledPrompt(dataPacket);
   }
   if (prompt.length > LARGE_PROMPT_CHAR_LIMIT) {
     const tailReminder = [

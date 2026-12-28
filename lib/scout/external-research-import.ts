@@ -1574,11 +1574,39 @@ export function validateAndImportCurationResponse(params: {
   }
 
   const warnings = [...envCheck.warnings];
+  const snapshotPartsMissing: string[] = [];
+  if (!params.snapshot) {
+    snapshotPartsMissing.push('snapshot');
+  } else {
+    if (!Array.isArray(params.snapshot.youtubeSearch?.records)) {
+      snapshotPartsMissing.push('youtubeSearch.records');
+    }
+    if (!Array.isArray(params.snapshot.opportunityRadar?.records)) {
+      snapshotPartsMissing.push('opportunityRadar.records');
+    }
+    if (!Array.isArray(params.snapshot.pythonScout?.records)) {
+      snapshotPartsMissing.push('pythonScout.records');
+    }
+    if (!Array.isArray(params.snapshot.channelAnalyzer?.channels)) {
+      snapshotPartsMissing.push('channelAnalyzer.channels');
+    }
+  }
+  if (snapshotPartsMissing.length > 0) {
+    return {
+      ok: false,
+      externalSources: [],
+      invalidRefsRejected: 0,
+      errors: [
+        `اسنپ‌شات قدیمی/ناقص است (${snapshotPartsMissing.join(', ')} موجود نیست) — تحقیق محلی را دوباره اجرا کنید.`,
+      ],
+      warnings,
+    };
+  }
   const snapshotCounts: Record<EngineId, number> = {
-    youtubeSearch: params.snapshot.youtubeSearch.records.length,
-    opportunityRadar: params.snapshot.opportunityRadar.records.length,
-    pythonScout: params.snapshot.pythonScout.records.length,
-    channelAnalyzer: params.snapshot.channelAnalyzer.channels.length,
+    youtubeSearch: params.snapshot.youtubeSearch?.records?.length ?? 0,
+    opportunityRadar: params.snapshot.opportunityRadar?.records?.length ?? 0,
+    pythonScout: params.snapshot.pythonScout?.records?.length ?? 0,
+    channelAnalyzer: params.snapshot.channelAnalyzer?.channels?.length ?? 0,
   };
   const totalSnapshotRecords =
     snapshotCounts.youtubeSearch +
@@ -1872,31 +1900,35 @@ export function validateAndImportCurationResponse(params: {
     }
   }
 
-  // Cross-engine videoId contradiction check: warn when the same videoId is both selected in one engine and rejected in another
-  const rejectedVideoIds = new Map<string, string>();
-  for (const rej of rejectedItems) {
-    if (
-      rej.tab === 'youtubeSearch' ||
-      rej.tab === 'opportunityRadar' ||
-      rej.tab === 'pythonScout'
-    ) {
-      if (rej.idOrHandle?.trim()) {
-        rejectedVideoIds.set(rej.idOrHandle.trim(), rej.tab);
-      }
-    }
-  }
-  const warnedCrossEngineIds = new Set<string>();
+  // Cross-engine videoId reconciliation: a video accepted in one engine must not also
+  // remain listed as rejected noise from another engine (contradictory packet).
+  const acceptedEngineByVideoId = new Map<string, string>();
   for (const acc of acceptedVideos) {
     const vid = acc.videoId?.trim();
-    if (!vid || warnedCrossEngineIds.has(vid)) continue;
-    const rejEngine = rejectedVideoIds.get(vid);
-    if (rejEngine && rejEngine !== acc.tab) {
-      warnedCrossEngineIds.add(vid);
-      warnings.push(
-        `تعارض بین‌موتوری: ویدیوی ${vid} در ${acc.tab} انتخاب و هم‌زمان در ${rejEngine} رد شده است.`,
-      );
-    }
+    if (vid) acceptedEngineByVideoId.set(vid, acc.tab);
   }
+  const warnedCrossEngineIds = new Set<string>();
+  const keptRejectedItems: RejectedResearchItem[] = [];
+  for (const rej of rejectedItems) {
+    const isVideoEngine =
+      rej.tab === 'youtubeSearch' ||
+      rej.tab === 'opportunityRadar' ||
+      rej.tab === 'pythonScout';
+    const rejId = rej.idOrHandle?.trim();
+    const acceptedEngine = isVideoEngine && rejId ? acceptedEngineByVideoId.get(rejId) : undefined;
+    if (acceptedEngine && acceptedEngine !== rej.tab) {
+      if (!warnedCrossEngineIds.has(rejId ?? '')) {
+        warnedCrossEngineIds.add(rejId ?? '');
+        warnings.push(
+          `تعارض بین‌موتوری: ویدیوی ${rejId} در ${acceptedEngine} انتخاب و هم‌زمان در ${rej.tab} رد شده بود؛ از rejectedItems حذف شد تا بسته متناقض نباشد.`,
+        );
+      }
+      continue;
+    }
+    keptRejectedItems.push(rej);
+  }
+  rejectedItems.length = 0;
+  rejectedItems.push(...keptRejectedItems);
 
   // BUG-11: Reconcile engineCoverage.relevantCount against actual valid selectedRecords after filtering fake/conflicting/duplicate IDs
   if (parsed.data.engineCoverage && parsed.data.engineCoverage.length > 0) {
@@ -2374,6 +2406,10 @@ export function validateAndImportScriptAuditResponse(params: {
   acceptedRequestIds?: readonly string[];
   expectedProjectFingerprint?: string;
   expectedRoundIndex?: number;
+  /** Content hash of the current audit package; when provided, a mismatched AI-declared hash is rejected. */
+  expectedScriptContentHash?: string;
+  /** Optional requestId -> scriptContentHash map for accepted older requestIds. */
+  expectedScriptContentHashes?: Readonly<Record<string, string | undefined>>;
 }): {
   ok: boolean;
   result?: ExternalScriptAuditResult;
@@ -2404,6 +2440,29 @@ export function validateAndImportScriptAuditResponse(params: {
   }
 
   const warnings = [...envCheck.warnings, ...(parsed.data.warnings ?? [])];
+  const declaredHash = parsed.data.auditedContentHash?.trim() ?? '';
+  const expectedHash =
+    (envCheck.matchedRequestId
+      ? params.expectedScriptContentHashes?.[envCheck.matchedRequestId]
+      : undefined) ??
+    params.expectedScriptContentHash?.trim() ??
+    '';
+  if (expectedHash) {
+    if (declaredHash && declaredHash !== expectedHash) {
+      return {
+        ok: false,
+        errors: [
+          `ممیزی برای نسخه دیگری از اسکریپت است: auditedContentHash اعلام‌شده (${declaredHash}) با هش بسته فعلی (${expectedHash}) برابر نیست. بسته ممیزی را برای متن فعلی دوباره بساز و از AI بخواه همان را ممیزی کند.`,
+        ],
+        warnings,
+      };
+    }
+    if (!declaredHash) {
+      warnings.push(
+        'هش auditedContentHash توسط AI اعلام نشده بود؛ هش بسته فعلی به‌عنوان مرجع تشخیص Stale ثبت می‌شود.',
+      );
+    }
+  }
   const consistencyErrors: string[] = [];
   const criticalIssuesCount = parsed.data.issues.filter((i) => i.severity === 'critical').length;
   const warningIssuesCount = parsed.data.issues.filter((i) => i.severity === 'warning').length;

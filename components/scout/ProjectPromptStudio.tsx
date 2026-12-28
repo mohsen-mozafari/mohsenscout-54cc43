@@ -1497,11 +1497,17 @@ export function ProjectPromptStudio({
       kind: 'script_audit_import',
       labelFa: 'اعتبارسنجی پاسخ ممیزی',
       execute: async () => {
+        const currentHash = pkgMeta.scriptContentHash;
         const res = validateAndImportScriptAuditResponse({
           rawText,
           expectedRequestId: pkgMeta.requestId,
           acceptedRequestIds: pkgMeta.acceptedRequestIds,
           expectedProjectFingerprint: expectedFingerprint,
+          expectedScriptContentHash: currentHash,
+          expectedScriptContentHashes: {
+            ...pkgMeta.requestHashes,
+            ...(currentHash ? { [pkgMeta.requestId]: currentHash } : {}),
+          },
         });
         if (!res.ok || !res.result) {
           setProjectExternalAuditState(targetProjectId, (prev) => ({
@@ -1516,17 +1522,22 @@ export function ProjectPromptStudio({
         const stampedHash =
           pkgMeta.requestHashes?.[matchedId] ??
           (matchedId === pkgMeta.requestId ? pkgMeta.scriptContentHash : undefined);
+        const declaredHash = res.result.auditedContentHash?.trim() ?? '';
         const importedResult = {
           ...res.result,
-          ...(stampedHash ? { auditedContentHash: stampedHash } : {}),
+          ...(!declaredHash && stampedHash ? { auditedContentHash: stampedHash } : {}),
         };
+        const unreportedHashNote =
+          !declaredHash && stampedHash
+            ? ' · هش توسط AI اعلام نشده بود؛ هش بسته فعلی برای تشخیص Stale مهر شد'
+            : '';
         const staleImportWarning = isOlderRequest
           ? ' · توجه: این پاسخ مربوط به بسته requestId قدیمی‌تر است و ممکن است منقضی (Stale) باشد'
           : '';
         setProjectExternalAuditState(targetProjectId, () => ({
           result: importedResult,
           error: '',
-          notice: `پاسخ ممیزی Import شد (${importedResult.issues.length} مورد بررسی‌شدنی${res.warnings.length > 0 ? ` · ${res.warnings.length} هشدار` : ''}${staleImportWarning}).`,
+          notice: `پاسخ ممیزی Import شد (${importedResult.issues.length} مورد بررسی‌شدنی${res.warnings.length > 0 ? ` · ${res.warnings.length} هشدار` : ''}${unreportedHashNote}${staleImportWarning}).`,
         }));
         patchStudioRuntime(targetProjectId, {
           scriptAuditImportDraft: '',

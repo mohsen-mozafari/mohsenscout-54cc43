@@ -1504,6 +1504,9 @@ export function synthesizeFourEngineBrain(params: {
       );
     }
   }
+  if (totalCount === 0) {
+    warningsFa.push('هیچ رکوردی در موتورها نیست؛ انسجام قابل محاسبه نیست.');
+  }
 
   return {
     topicProfile: profile,

@@ -80,11 +80,11 @@ const COSY_NON_SPOKEN_TAG_RE =
   /\[(?:breath|quick_breath|laughter|sigh|cough|hissing|vocalized-noise|lipsmack|clucking|noise)\]/gi;
 
 const COSY_STRUCTURAL_STOP_RE =
-  /^(?:===|-{3,}|\*{3,}|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS|COMPACT\s+PRODUCTION\s+CARD|PRODUCTION\s+CARD)\b|(?:TOP|BOTTOM)\s*\([^)]+\)\s*:?|BOTTOM\s*:|Compact\s+Production\s+Card\b|SEO\s+Package\s*:)/i;
+  /^(?:===|-{3,}|\*{3,}|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS|COMPACT\s+PRODUCTION\s+CARD|PRODUCTION\s+CARD)\b|(?:TOP|BOTTOM)\s*\([^)]+\)\s*:?|BOTTOM\s*:|Compact\s+Production\s+Card\b|SEO\s+Package\s*:|(?:FINAL\s+)?AUDIT\s+REPORT\b|HUMAN\s+AUDIT\b|SELF[- ]AUDIT\b|AUDIT\s+SUMMARY\b|RED\s*TEAM\s+(?:SCORES|REPORT)\b)/i;
 const COSY_SOFT_FOOTER_LABEL_RE =
   /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|Alternate\s+Titles?|Winning\s+Title|Title|Thumbnail(?:\s+Text|\s+Visual)?|AI\s+Disclosure|Evidence\s+Labels?|ESA\/Webb(?:\s+CC\s+BY\s+4\.0)?(?:\s+credit\s+check)?|Asset\s+Log)\s*:/i;
 const COSY_UNCONDITIONAL_FOOTER_LABEL_RE =
-  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log)\s*:/i;
+  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log)\s*:|^(?:FINAL\s+)?AUDIT\s+REPORT\b|^HUMAN\s+AUDIT\b|^SELF[- ]AUDIT\b|^AUDIT\s+SUMMARY\b|^RED\s*TEAM\s+(?:SCORES|REPORT)\b/i;
 const COSY_CHAPTER_TIMESTAMP_STOP_RE = /^\d{1,2}:\d{2}(?::\d{2})?\s+\S+/;
 const COSY_SPOKEN_CLOCK_LINE_RE =
   /^\d{1,2}:\d{2}(?::\d{2})?\s+(?:midnight|noon|am|pm|a\.m\.|p\.m\.|utc|gmt|est|edt|cst|cdt|mst|mdt|pst|pdt|cet|cest|ist|jst|o['’]?clock|in\s+the\s+(?:morning|afternoon|evening|night)|on\s+|at\s+|of\s+|the\s+|when\s+|after\s+|before\s+|every\s+|each\s+|is\s+|was\s+|were\s+)\b/i;
@@ -140,12 +140,14 @@ const AI_META_OPENING_LINE_RE =
   /^(?:sure[!,.]|certainly[!,.]|of course[!,.]|great[!,.]|absolutely[!,.]|below is|here(?:'s|’s| is) (?:the|your|a)\b|i(?:'ve|’ve| have) (?:written|revised|rewritten|updated|prepared|polished)\b|\[WEB SEARCH UNAVAILABLE\])/i;
 
 const AI_META_CLOSING_LINE_RE =
-  /^(?:i hope this helps|let me know if|would you like me to|feel free to ask|note:\s*(?:i(?:'ve|’ve| have)|this script|the above|below|for (?:the )?editor|do not read)|disclaimer:|sources?:|references?:|claim\s*\||seo package|pinned comment|chapter timestamps)/i;
+  /^(?:i hope this helps|let me know if|would you like me to|feel free to ask|note:\s*(?:i(?:'ve|’ve| have)|this script|the above|below|for (?:the )?editor|do not read)|disclaimer:|sources?:|references?:|claim\s*\||seo package|pinned comment|chapter timestamps|(?:final\s+)?audit\s+report|human\s+audit|self[- ]audit|audit\s+summary|red\s*team\s+(?:scores|report)|verdict\s*:|scores?\s*[:|])/i;
 
 const MARKDOWN_TABLE_LINE_RE = /^\s*\|.+\|\s*$/;
 const MARKDOWN_DIVIDER_RE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const MARKDOWN_SECTION_STOP_RE =
-  /^#{1,4}\s*(?:\d+\.\s*)?(?:source|fact|verification|seo|chapter|pinned comment|pre-recording|asset|license|packaging|research|angle delta|winning triangle|claim[–-]evidence)/i;
+  /^#{1,4}\s*(?:\d+\.\s*)?(?:source|fact|verification|seo|chapter|pinned comment|pre-recording|asset|license|packaging|research|angle delta|winning triangle|claim[–-]evidence|final audit|audit report|human audit|self[- ]audit|red team)/i;
+const STANDALONE_META_STOP_RE =
+  /^(?:={3,}|(?:final\s+)?audit\s+report\b|human\s+audit\b|self[- ]audit\b|audit\s+summary\b|red\s*team\s+(?:scores|report)\b|===?\s*research_and_sources)/i;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -433,7 +435,7 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
     }
 
     if (
-      MARKDOWN_SECTION_STOP_RE.test(trimmedLine) &&
+      (MARKDOWN_SECTION_STOP_RE.test(trimmedLine) || STANDALONE_META_STOP_RE.test(trimmedLine)) &&
       keptLines.join(' ').split(/\s+/).length >= 35
     ) {
       hitTrailingMetaSection = true;
@@ -455,7 +457,7 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
 
     if (
       keptLines.join(' ').split(/\s+/).length >= 35 &&
-      AI_META_CLOSING_LINE_RE.test(trimmedLine)
+      (AI_META_CLOSING_LINE_RE.test(trimmedLine) || STANDALONE_META_STOP_RE.test(trimmedLine))
     ) {
       hitTrailingMetaSection = true;
       didStrip = true;
@@ -662,22 +664,26 @@ export function auditEnglishScriptForHumanAndTts(
   // 1. AI Cliché & Slop detection (synced directly with channel-blueprint.ts)
   const clicheHits: string[] = [];
   const clicheReplacements: string[] = [];
+  let clicheOccurrences = 0;
   for (const item of SHARED_AI_CLICHE_RULES) {
     const matches = spokenText.match(item.regex);
     if (matches && matches.length > 0) {
+      clicheOccurrences += matches.length;
       const exactForms = Array.from(new Set(matches.map((m) => m.trim()))).slice(0, 3);
       clicheHits.push(`${item.label} (${matches.length}×)`);
       clicheReplacements.push(`"${exactForms.join('" / "')}" → ${item.replacementEn}`);
     }
   }
   if (clicheHits.length > 0) {
-    const penalty = Math.min(44, clicheHits.length * 8 + 4);
+    const penalty = Math.min(64, clicheHits.length * 12 + clicheOccurrences * 3 + 4);
     humanScore -= penalty;
-    structureScore -= Math.min(18, clicheHits.length * 4);
+    rhythmScore -= Math.min(14, clicheHits.length * 3);
+    structureScore -= Math.min(24, clicheHits.length * 5);
+    ttsScore -= Math.min(12, clicheHits.length * 2);
     findings.push({
       id: 'ai-cliches',
       category: 'human',
-      severity: clicheHits.length >= 2 ? 'critical' : 'warning',
+      severity: clicheHits.length >= 2 || clicheOccurrences >= 3 ? 'critical' : 'warning',
       titleFa: `${clicheHits.length} عبارت کلیشه‌ای و ماشینی پیدا شد`,
       detailFa:
         'این عبارت‌ها در راهنمای CosyVoice 3 و استاندارد نگارش طبیعی ممنوع هستند و لحن مستند را ماشینی یا شبیه تریلر تبلیغاتی می‌کنند.',
@@ -1331,12 +1337,13 @@ export function auditEnglishScriptForHumanAndTts(
     /\b(?:will\s+blow\s+your\s+mind|scientists\s+(?:(?:don['’]?t|do\s+not|never)\s+want\s+you\s+to\s+know|are\s+hiding(?:\s+this|\s+the\s+truth)?)|wait\s+until\s+you\s+hear|you\s+won(?:'t|’t)\s+believe\s+what\s+happened)\b/gi;
   const clickbaitHits = spokenText.match(EMPTY_CLICKBAIT_RE) ?? [];
   if (clickbaitHits.length > 0) {
-    humanScore -= 12;
-    structureScore -= 10;
+    humanScore -= Math.min(30, 12 * clickbaitHits.length);
+    structureScore -= Math.min(20, 10 * clickbaitHits.length);
+    rhythmScore -= Math.min(8, 4 * clickbaitHits.length);
     findings.push({
       id: 'empty-clickbait-hype',
       category: 'structure',
-      severity: 'warning',
+      severity: clickbaitHits.length >= 2 ? 'critical' : 'warning',
       titleFa: `هیجان‌سازی توخالی و کلیک‌بیت کلیشه‌ای (${clickbaitHits.length} مورد)`,
       detailFa:
         'عبارت‌هایی مثل «will blow your mind» یا «scientists don’t want you to know» هم مصنوعی هستند و هم اعتماد مخاطب علمی را می‌سوزانند.',
@@ -1638,20 +1645,30 @@ export function auditEnglishScriptForHumanAndTts(
 
   ttsScore = Math.max(0, Math.min(100, Math.round(ttsScore)));
 
-  const overallScore = Math.round(
+  const overallScoreRaw = Math.round(
     humanScore * 0.25 +
       rhythmScore * 0.17 +
       structureScore * 0.16 +
       epistemicScore * 0.14 +
       ttsScore * 0.28,
   );
+  // A script stuffed with banned AI/trailer clichés or empty clickbait cannot
+  // score near-passing even if its other dimensions are clean.
+  const severeClicheAbuse =
+    clicheHits.length >= 2 ||
+    clicheHits.length + clickbaitHits.length >= 3 ||
+    (clicheHits.length >= 1 && clickbaitHits.length >= 2);
+  const overallScore = severeClicheAbuse ? Math.min(overallScoreRaw, 54) : overallScoreRaw;
 
   const actionableFindings = findings.filter((f) => f.severity !== 'info');
   const criticalCount = findings.filter((f) => f.severity === 'critical').length;
   const verdict: ScriptAuditReport['verdict'] =
-    overallScore >= 82 && criticalCount === 0
+    overallScore >= 82 && criticalCount === 0 && !severeClicheAbuse
       ? 'pass'
-      : overallScore < 58 || criticalCount >= 2 || actionableFindings.length >= 6
+      : overallScore < 58 ||
+          criticalCount >= 2 ||
+          actionableFindings.length >= 6 ||
+          severeClicheAbuse
         ? 'rewrite'
         : 'tweak';
 
@@ -1861,7 +1878,11 @@ const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> =
   {
     label: 'Packaging/SEO header',
     regex:
-      /^\s*(?:Title|Winning Title|Thumbnail|Thumbnail Text|Thumbnail Visual|Description|YouTube Description|SEO Description|Chapters|Tags|Hashtags|Pinned Comment|Alternate Titles|SEO Package|Speaker|Speed|Code|Section)\s*:/gim,
+      /^\s*(?:Title|Winning Title|Thumbnail|Thumbnail Text|Thumbnail Visual|Description|YouTube Description|SEO Description|SEO Keywords?|Keywords?|Chapters|Tags|Hashtags|Pinned Comment|Alternate Titles|SEO Package|Speaker|Speed|Code|Section)\s*:/gim,
+  },
+  {
+    label: 'Audit/score block header',
+    regex: /^\s*(?:Final\s+Audit\s+Report|Audit\s+Report|Audit\s+Summary|Human\s+Audit|Self[- ]Audit|Red\s*Team(?:\s+Scores)?)\b.*$/gim,
   },
 ];
 

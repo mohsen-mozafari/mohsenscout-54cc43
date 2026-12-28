@@ -602,7 +602,7 @@ void test('Bug 10 — auditEnglishScriptForHumanAndTts flags 979w script against
   assert.equal(onTargetFinding, undefined);
 });
 
-void test('Prompt rebalancing — 70/20/10 entertainment guidance present and all 17 CosyVoice A–Q match master v4.0 verbatim', () => {
+void test('Prompt rebalancing — V2.1 narrative arc present (no synthetic 70/20/10 quota) and all 17 CosyVoice A–Q match master v4.0 verbatim', () => {
   const built = buildProjectPrompt({
     project: {
       id: 'p-bal',
@@ -621,7 +621,15 @@ void test('Prompt rebalancing — 70/20/10 entertainment guidance present and al
     tone: 'casual',
     capturedAt: NOW,
   });
-  assert.ok(built.prompt.includes('70 / 20 / 10') || built.prompt.includes('70/20/10'));
+  assert.ok(
+    built.prompt.includes('Wonder → Question → Evidence → Discovery/Explanation → Understanding'),
+    'V2.1 narrative arc from the attached roadmap must be injected',
+  );
+  assert.equal(
+    built.prompt.includes('70 / 20 / 10') || built.prompt.includes('70/20/10'),
+    false,
+    'Numeric 70/20/10 quota does not exist in the attached V2.1 roadmap and must not be injected',
+  );
 
   const masterPath = path.join(
     process.cwd(),

@@ -79,6 +79,11 @@ function fmtDec(n: number | null | undefined, digits = 2): string {
   return n.toFixed(digits);
 }
 
+function fmtTimes(n: number | null | undefined, digits = 2): string {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return 'n/a';
+  return `${n.toFixed(digits)}x`;
+}
+
 function computeViewsPerDayOrNull(
   views: number | null,
   dateStr: string | undefined,
@@ -1196,6 +1201,10 @@ export interface FormatFourEngineSnapshotPromptOptions {
    * Even tighter caps when total assembled prompt still exceeds budget at standard compaction.
    */
   tightCompact?: boolean;
+  /** Extra-tight digest for Short/Titles prompts (2 rows per engine, minimal channel block). */
+  ultraTightCompact?: boolean;
+  /** Packaging-only digest (Short/Titles): A/B rows only, no Python/Channel/Video sections. */
+  packagingSlim?: boolean;
   acceptedVideoIds?: ReadonlySet<string>;
   acceptedChannelIds?: ReadonlySet<string>;
   rejectedVideoIds?: ReadonlySet<string>;
@@ -1206,8 +1215,10 @@ export function formatFourEngineSnapshotForPrompt(
   snapshot: FourEngineResearchSnapshot,
   options: FormatFourEngineSnapshotPromptOptions = {},
 ): string[] {
-  const compact = Boolean(options.compactForScriptPrompt || options.tightCompact);
-  const tight = Boolean(options.tightCompact);
+  const ultra = Boolean(options.ultraTightCompact);
+  const packagingSlim = Boolean(options.packagingSlim);
+  const compact = Boolean(options.compactForScriptPrompt || options.tightCompact || ultra);
+  const tight = Boolean(options.tightCompact || ultra);
   const rejectedVidSet = options.rejectedVideoIds;
   const rejectedChSet = options.rejectedChannelIds;
   const acceptedVidSet = options.acceptedVideoIds;
@@ -1270,10 +1281,18 @@ export function formatFourEngineSnapshotForPrompt(
   if (snapshot.youtubeSearch.error) {
     lines.push(`- Note/Error: ${englishDiagnosticText(snapshot.youtubeSearch.error)}`);
   }
-  if (snapshot.youtubeSearch.selectionRule) {
+  if (!packagingSlim && snapshot.youtubeSearch.selectionRule) {
     lines.push(`- Selection rule: ${snapshot.youtubeSearch.selectionRule}`);
   }
-  const ytPerRunCap = tight ? 4 : compact ? 8 : Number.POSITIVE_INFINITY;
+  const ytPerRunCap = packagingSlim
+    ? 1
+    : ultra
+      ? 2
+      : tight
+        ? 4
+        : compact
+          ? 8
+          : Number.POSITIVE_INFINITY;
   if (ytRuns && ytRuns.length > 1) {
     for (const run of ytRuns) {
       lines.push(
@@ -1329,7 +1348,7 @@ export function formatFourEngineSnapshotForPrompt(
       filteredYtRecords,
       (r) => r.videoId,
       options.acceptedVideoIds,
-      tight ? 4 : compact ? 12 : Number.POSITIVE_INFINITY,
+      ultra ? 2 : tight ? 4 : compact ? 12 : Number.POSITIVE_INFINITY,
     );
     for (let idx = 0; idx < shown.length; idx += 1) {
       const r = shown[idx];
@@ -1359,15 +1378,16 @@ export function formatFourEngineSnapshotForPrompt(
     lines.push('- No YouTube Search records collected.');
   }
 
+  if (!packagingSlim) {
   lines.push(
     '',
     `#### B. Opportunity Radar Data (status: ${snapshot.opportunityRadar.status}, ${snapshot.opportunityRadar.includedCount}/${snapshot.opportunityRadar.totalAvailable} records${radarRuns && radarRuns.length > 1 ? ` across ${radarRuns.length} independent runs` : ''}${snapshot.opportunityRadar.fromCache ? ', CACHED' : ', LIVE'})`,
-    `- Methodology: ${snapshot.opportunityRadar.methodology}`,
+    ...(tight ? [] : [`- Methodology: ${snapshot.opportunityRadar.methodology}`]),
   );
   if (snapshot.opportunityRadar.error) {
     lines.push(`- Note/Error: ${englishDiagnosticText(snapshot.opportunityRadar.error)}`);
   }
-  if (snapshot.opportunityRadar.selectionRule) {
+  if (!tight && snapshot.opportunityRadar.selectionRule) {
     lines.push(`- Selection rule: ${snapshot.opportunityRadar.selectionRule}`);
   }
 
@@ -1386,7 +1406,7 @@ export function formatFourEngineSnapshotForPrompt(
         ? `${fmtDec(r.relativeToMedian, 2)}x${r.baselineKind ? ` (${r.baselineKind})` : ''}`
         : 'n/a';
     lines.push(
-      `${prefix}**${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)} | Subs: ${fmtNum(r.subscribers)} | Views/Sub: ${fmtDec(r.viewsPerSub, 2)}x | Views/Day: ${fmtDec(r.viewsPerDay, 1)} | Momentum: ${fmtDec(r.momentumScore, 1)} | Band: ${r.band ?? 'n/a'} | RelToMedian: ${relMedianText}${extras.length > 0 ? ` | ${extras.join(' | ')}` : ''} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
+      `${prefix}**${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)} | Subs: ${fmtNum(r.subscribers)} | Views/Sub: ${fmtTimes(r.viewsPerSub, 2)} | Views/Day: ${fmtDec(r.viewsPerDay, 1)} | Momentum: ${fmtDec(r.momentumScore, 1)} | Band: ${r.band ?? 'n/a'} | RelToMedian: ${relMedianText}${extras.length > 0 ? ` | ${extras.join(' | ')}` : ''} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
     );
   };
 
@@ -1408,7 +1428,7 @@ export function formatFourEngineSnapshotForPrompt(
         filteredRadarRun,
         (r) => r.videoId,
         options.acceptedVideoIds,
-        tight ? 4 : compact ? 8 : Number.POSITIVE_INFINITY,
+        packagingSlim ? 1 : ultra ? 2 : tight ? 4 : compact ? 8 : Number.POSITIVE_INFINITY,
       );
       for (const r of shown) {
         renderRadarRecordLine(r, '  * ');
@@ -1429,7 +1449,7 @@ export function formatFourEngineSnapshotForPrompt(
         filteredRadar,
         (r) => r.videoId,
         options.acceptedVideoIds,
-        tight ? 4 : compact ? 12 : Number.POSITIVE_INFINITY,
+        packagingSlim ? 1 : ultra ? 2 : tight ? 4 : compact ? 12 : Number.POSITIVE_INFINITY,
       );
       for (const r of shown) {
         renderRadarRecordLine(r, '- ');
@@ -1445,6 +1465,9 @@ export function formatFourEngineSnapshotForPrompt(
     }
   }
 
+  }
+
+  if (!packagingSlim) {
   lines.push(
     '',
     `#### C. Python Scout Data (status: ${snapshot.pythonScout.status}, ${snapshot.pythonScout.includedCount}/${snapshot.pythonScout.totalAvailable} rows${pyRuns && pyRuns.length > 1 ? ` across ${pyRuns.length} runs` : ''}${snapshot.pythonScout.fromCache ? ', CACHED' : ', LIVE'})`,
@@ -1503,7 +1526,11 @@ export function formatFourEngineSnapshotForPrompt(
       );
       const filteredPyRun = filterRejected(run.records, isPythonRowRejected);
       if (filteredPyRun.length > 0) {
-        renderPythonRows(filteredPyRun, '  * ', tight ? 4 : compact ? 8 : Number.POSITIVE_INFINITY);
+        renderPythonRows(
+          filteredPyRun,
+          '  * ',
+          ultra ? 2 : tight ? 4 : compact ? 8 : Number.POSITIVE_INFINITY,
+        );
       } else {
         lines.push(
           `  * No non-rejected rows${run.skippedReason ? ` (${englishSkippedReason(run.skippedReason)})` : run.error ? ` (${englishDiagnosticText(run.error)})` : ''}.`,
@@ -1513,14 +1540,20 @@ export function formatFourEngineSnapshotForPrompt(
   } else if (snapshot.pythonScout.records.length > 0) {
     const filteredPy = filterRejected(snapshot.pythonScout.records, isPythonRowRejected);
     if (filteredPy.length > 0) {
-      renderPythonRows(filteredPy, '- ', tight ? 6 : compact ? 12 : Number.POSITIVE_INFINITY);
+      renderPythonRows(
+        filteredPy,
+        '- ',
+        ultra ? 2 : tight ? 6 : compact ? 12 : Number.POSITIVE_INFINITY,
+      );
     } else {
       lines.push('- All Python Scout rows were filtered as rejected noise.');
     }
   } else {
     lines.push('- No Python Scout rows collected.');
   }
+  }
 
+  if (!packagingSlim) {
   lines.push(
     '',
     `#### D. Channel Analyzer Data (status: ${snapshot.channelAnalyzer.status}, ${snapshot.channelAnalyzer.includedCount}/${snapshot.channelAnalyzer.totalAvailable} channels${snapshot.channelAnalyzer.fromCache ? ', CACHED' : ', LIVE'})`,
@@ -1534,7 +1567,7 @@ export function formatFourEngineSnapshotForPrompt(
     const filteredChannels = filterRejected(snapshot.channelAnalyzer.channels, (c) =>
       isChannelRejected(c.channelId),
     );
-    const channelCap = tight ? 3 : compact ? 6 : Number.POSITIVE_INFINITY;
+    const channelCap = ultra ? 1 : tight ? 3 : compact ? 6 : Number.POSITIVE_INFINITY;
     const { shown: shownChannels, omitted: omittedChannels } = capList(
       filteredChannels,
       (c) => c.channelId,
@@ -1585,10 +1618,10 @@ export function formatFourEngineSnapshotForPrompt(
         lines.push('  * Top Outlier Videos:');
         for (const o of safeTopOutliers.slice(
           0,
-          tight ? 3 : compact ? 5 : safeTopOutliers.length,
+          ultra ? 1 : tight ? 3 : compact ? 5 : safeTopOutliers.length,
         )) {
           lines.push(
-            `    - **${o.title}** (\`${o.videoId}\`)${o.contentType || o.duration ? ` [${[o.contentType, o.duration].filter(Boolean).join(' · ')}]` : ''} | Views: ${fmtNum(o.views)} | Likes: ${fmtNum(o.likes)} | Comments: ${fmtNum(o.comments)} | Views/Day: ${fmtDec(o.viewsPerDay, 1)} | Outlier: ${fmtDec(o.outlierScore, 2)}x | PeerOutlier: ${fmtDec(o.peerOutlierScore, 2)}x | Momentum: ${fmtDec(o.momentumScore, 1)} | Band: ${o.band ?? 'n/a'} | Date: ${o.publishedAt ?? 'n/a'} | ${o.url}`,
+            `    - **${o.title}** (\`${o.videoId}\`)${o.contentType || o.duration ? ` [${[o.contentType, o.duration].filter(Boolean).join(' · ')}]` : ''} | Views: ${fmtNum(o.views)} | Likes: ${fmtNum(o.likes)} | Comments: ${fmtNum(o.comments)} | Views/Day: ${fmtDec(o.viewsPerDay, 1)} | Outlier: ${fmtTimes(o.outlierScore, 2)} | PeerOutlier: ${fmtTimes(o.peerOutlierScore, 2)} | Momentum: ${fmtDec(o.momentumScore, 1)} | Band: ${o.band ?? 'n/a'} | Date: ${o.publishedAt ?? 'n/a'} | ${o.url}`,
           );
         }
       }
@@ -1596,13 +1629,13 @@ export function formatFourEngineSnapshotForPrompt(
         const topIds = new Set(safeTopOutliers.map((o) => o.videoId));
         const extraVideos = ch.analyzedVideos.filter((v) => !topIds.has(v.videoId));
         if (extraVideos.length > 0) {
-          const extraCap = tight ? 2 : compact ? 10 : 60;
+          const extraCap = ultra ? 0 : tight ? 2 : compact ? 10 : 60;
           lines.push(
             `  * Additional Analyzed Channel Uploads (${extraVideos.length} compact baseline rows):`,
           );
           for (const v of extraVideos.slice(0, extraCap)) {
             lines.push(
-              `    - \`${v.videoId}\` | ${v.contentType} | Views: ${fmtNum(v.viewCount)} (${fmtDec(v.viewsPerDay, 1)}/day, ${fmtDec(v.outlierRatio, 2)}x) | ${v.publishedAt || 'n/a'} | ${v.title}`,
+              `    - \`${v.videoId}\` | ${v.contentType} | Views: ${fmtNum(v.viewCount)} (${fmtDec(v.viewsPerDay, 1)}/day, ${fmtTimes(v.outlierRatio, 2)}) | ${v.publishedAt || 'n/a'} | ${v.title}`,
             );
           }
           if (extraVideos.length > extraCap) {
@@ -1621,8 +1654,9 @@ export function formatFourEngineSnapshotForPrompt(
   } else {
     lines.push('- No Channel Analyzer records collected.');
   }
+  }
 
-  if (snapshot.videoIntelligence && snapshot.videoIntelligence.records.length > 0) {
+  if (!packagingSlim && snapshot.videoIntelligence && snapshot.videoIntelligence.records.length > 0) {
     const filteredVi = filterRejected(snapshot.videoIntelligence.records, (vi) =>
       isVideoRejected(vi.videoId),
     );

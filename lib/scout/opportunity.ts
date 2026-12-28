@@ -118,7 +118,8 @@ const PEER_BASELINE_MIN_VIDEOS = 4;
 const MIN_SNAPSHOT_DELTA_MS = 15 * 60_000;
 
 function readCount(video: Video, label: string): number | null {
-  const raw = video.stats.find((item) => item.label === label)?.count;
+  const raw = video.stats.find((item) => item.label.trim().toLowerCase() === label.toLowerCase())
+    ?.count;
   if (typeof raw !== 'string' || !/^\d+$/.test(raw)) return null;
   const value = Number(raw);
   return Number.isSafeInteger(value) ? value : null;
