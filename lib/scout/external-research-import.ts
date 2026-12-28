@@ -1574,6 +1574,22 @@ export function validateAndImportCurationResponse(params: {
   }
 
   const warnings = [...envCheck.warnings];
+  if (
+    !Array.isArray(params.snapshot?.youtubeSearch?.records) ||
+    !Array.isArray(params.snapshot?.opportunityRadar?.records) ||
+    !Array.isArray(params.snapshot?.pythonScout?.records) ||
+    !Array.isArray(params.snapshot?.channelAnalyzer?.channels)
+  ) {
+    return {
+      ok: false,
+      externalSources: [],
+      invalidRefsRejected: 0,
+      errors: [
+        'اسنپ‌شات محلی قدیمی یا ناقص است (آرایه رکوردهای یکی از موتورها موجود نیست) — لطفاً تحقیق محلی را دوباره اجرا کنید.',
+      ],
+      warnings,
+    };
+  }
   const snapshotCounts: Record<EngineId, number> = {
     youtubeSearch: params.snapshot.youtubeSearch.records.length,
     opportunityRadar: params.snapshot.opportunityRadar.records.length,
@@ -1893,7 +1909,7 @@ export function validateAndImportCurationResponse(params: {
     if (rejEngine && rejEngine !== acc.tab) {
       warnedCrossEngineIds.add(vid);
       warnings.push(
-        `تعارض بین‌موتوری: ویدیوی ${vid} در ${acc.tab} انتخاب و هم‌زمان در ${rejEngine} رد شده است.`,
+        `تعارض بین‌موتوری: ویدیوی ${vid} در ${acc.tab} انتخاب و هم‌زمان در ${rejEngine} رد شده است — پیش از تولید، دلیل انتخاب/رد را دستی بازبینی کن.`,
       );
     }
   }
@@ -2208,11 +2224,10 @@ export function validateAndImportFollowupResponse(params: {
       (parsed.data.episodeBrief.seoPrimaryKeywords?.length ?? 0) > 0 ||
       (parsed.data.episodeBrief.disambiguatedSearchQueries?.length ?? 0) > 0),
   );
-  const hasStructuredPatch = Boolean(
+  const hasStructuredPatch =
     (parsed.data.factClaims?.length ?? 0) > 0 ||
     (parsed.data.rejectedRecords?.length ?? 0) > 0 ||
-    hasNonEmptyEpisodeBrief,
-  );
+    hasNonEmptyEpisodeBrief;
 
   if (
     !hasYtQuery &&
@@ -2374,6 +2389,7 @@ export function validateAndImportScriptAuditResponse(params: {
   acceptedRequestIds?: readonly string[];
   expectedProjectFingerprint?: string;
   expectedRoundIndex?: number;
+  expectedScriptContentHash?: string;
 }): {
   ok: boolean;
   result?: ExternalScriptAuditResult;
@@ -2404,6 +2420,24 @@ export function validateAndImportScriptAuditResponse(params: {
   }
 
   const warnings = [...envCheck.warnings, ...(parsed.data.warnings ?? [])];
+  const importedHash = parsed.data.auditedContentHash?.trim() ?? '';
+  const expectedHash = params.expectedScriptContentHash?.trim() ?? '';
+  if (expectedHash) {
+    if (importedHash && importedHash !== expectedHash) {
+      return {
+        ok: false,
+        errors: [
+          `هش نسخه اسکریپت اعلام‌شده توسط AI (${importedHash}) با نسخه ممیزی‌شده (${expectedHash}) مطابقت ندارد — احتمالاً پاسخ مربوط به نسخه دیگری از سناریو است.`,
+        ],
+        warnings,
+      };
+    }
+    if (!importedHash) {
+      warnings.push(
+        'هش نسخه اسکریپت (auditedContentHash) توسط AI اعلام نشده است؛ قبل از اعمال اصلاحات، مطمئن شو پاسخ مربوط به آخرین نسخه است.',
+      );
+    }
+  }
   const consistencyErrors: string[] = [];
   const criticalIssuesCount = parsed.data.issues.filter((i) => i.severity === 'critical').length;
   const warningIssuesCount = parsed.data.issues.filter((i) => i.severity === 'warning').length;

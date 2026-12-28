@@ -575,12 +575,8 @@ export function classifyScientificWebSource(src: {
   const isPreprintHost = isPreprintHostPath(host, pathname);
   const hasJournalDoi = hasValidPeerReviewedJournalDoi(src.doi);
   const isInstitutionalPressRelease = isInstitutionalNewsPressPath(host, pathname);
-  const isVerifiedInstitutionalHost = host
-    ? INSTITUTIONAL_PRESS_HOST_RE.test(host) ||
-      AUTHORITATIVE_SCIENCE_DOMAIN_RE.test(host) ||
-      VERIFIED_INSTITUTIONAL_HOST_RE.test(host)
-    : false;
-  const isInstitutional = isVerifiedInstitutionalHost && !isPreprintHost;
+  const hasVerifiedInstitutionalHost = isVerifiedInstitutionalHost(host);
+  const isInstitutional = hasVerifiedInstitutionalHost && !isPreprintHost;
 
   const explicitlyPublishedFromPreprint =
     isPreprintHost && src.isPreprint === false && hasJournalDoi;
@@ -610,7 +606,7 @@ export function classifyScientificWebSource(src: {
     }
   } else if (
     (src.sourceType === 'institutional' || src.sourceType === 'primary') &&
-    !isVerifiedInstitutionalHost &&
+    !hasVerifiedInstitutionalHost &&
     !hasJournalDoi
   ) {
     normalizedSourceType = 'other';

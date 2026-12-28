@@ -384,7 +384,8 @@ void test('V4 P1-1: single_long_8_10 and phase2_long prompts stay comfortably un
     assert.ok(built.prompt.includes('CC BY-SA 3.0 IGO'));
     assert.ok(built.prompt.includes('CC BY 4.0'));
     assert.ok(built.prompt.includes('WP:AISIGNS'));
-    assert.ok(built.prompt.includes('70 / 20 / 10'));
+    assert.ok(built.prompt.includes("What We Know / What It Means / What We Still Don't Know"));
+    assert.equal(built.prompt.includes('70 / 20 / 10'), false);
   }
 });
 

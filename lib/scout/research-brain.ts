@@ -1497,6 +1497,11 @@ export function synthesizeFourEngineBrain(params: {
     insightsFa.push(profile.disambiguation.disambiguationHintFa);
   }
 
+  if (totalCount === 0) {
+    warningsFa.push(
+      'هیچ رکوردی در ۴ موتور تحقیق وجود ندارد؛ انسجام موضوعی و الگوی رقبا قابل محاسبه نیست.',
+    );
+  }
   for (const m of Object.values(engineMetrics)) {
     if (m.total > 0 && m.noiseRatePct >= 45) {
       warningsFa.push(

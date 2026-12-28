@@ -9,6 +9,7 @@ import type { ExternalResearchSession } from './research-types';
 import type { LiveResearchSummary } from './live-research-types';
 import {
   buildChannelAndCosyVoiceBlock,
+  buildCosyVoiceCodeMenuText,
   buildSharedExactConstraintsText,
   getChannelPillarMeta,
   getNarrativeModeMeta,
@@ -422,15 +423,25 @@ export interface ParsedPhase1PackagingOption {
  * Phase 2 handoff fields so the creator can populate Phase 2 in one click.
  */
 export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1PackagingOption[] {
-  const normalized = rawText.replace(/\r\n/g, '\n').trim();
+  const normalized = rawText
+    .replace(/\r\n/g, '\n')
+    .replace(/[۰-۹]/g, (d) => String(d.charCodeAt(0) - 0x06f0))
+    .replace(/[٠-٩]/g, (d) => String(d.charCodeAt(0) - 0x0660))
+    .trim();
   if (!normalized) return [];
 
   const optionHeaderRe =
-    /(?:^|\n)\s*(?:#{1,4}\s*|\*\*\s*)?(?:Option|Triangle|Pick|Concept|Idea|Package)\s+([A-C1-3])(?:\s*[:.)\-–—]|\s+\(|\s*\*\*|\s*$)/gim;
+    /(?:^|\n)\s*(?:#{1,4}\s*|\*\*\s*)?(?:Option|Triangle|Pick|Concept|Idea|Package|گزینه|گزینهٔ|انتخاب|پیشنهاد)\s*#?\s*([A-C1-3]|اول|دوم|سوم)(?:\s*[:.)\-–—]|\s+\(|\s*\*\*|\s*$)/gim;
+  const persianOrdinalMap: Record<string, string> = {
+    اول: '1',
+    دوم: '2',
+    سوم: '3',
+  };
   const matches: Array<{ label: string; index: number }> = [];
   let match: RegExpExecArray | null;
   while ((match = optionHeaderRe.exec(normalized)) !== null) {
-    const key = (match[1] ?? '').toUpperCase();
+    const rawKey = (match[1] ?? '').trim();
+    const key = persianOrdinalMap[rawKey] ?? rawKey.toUpperCase();
     matches.push({ label: `Option ${key}`, index: match.index });
   }
 
@@ -449,17 +460,27 @@ export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1Packa
       'Title',
       'Title / Angle',
       'Angle',
+      'عنوان برنده',
+      'عنوان پیشنهادی',
+      'عنوان',
+      'تیتر',
     ]);
     const thumbnailText = extractPhase1Field(chunk.body, [
       'Thumbnail Text',
       'Thumb Text',
       'Overlay Text',
+      'متن روی تامنیل',
+      'متن تامنیل',
+      'روی تامنیل',
     ]);
     const thumbnailVisual = extractPhase1Field(chunk.body, [
       'Thumbnail Visual',
       'Thumbnail Concept',
       'Visual Concept',
       'Thumbnail',
+      'تصویر تامنیل',
+      'ایده تامنیل',
+      'تامنیل',
     ]);
     const openingHook = extractPhase1Field(chunk.body, [
       '0–5s Spoken Hook',
@@ -469,16 +490,28 @@ export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1Packa
       'Spoken Hook',
       'Opening Hook',
       'Hook',
+      'هوک گفتاری',
+      'هوک شروع',
+      'هوک',
+      'قلاب گفتاری',
+      'قلاب شروع',
+      'قلاب',
     ]);
     const rawOpeningCode = extractPhase1Field(chunk.body, [
       'Recommended CosyVoice Opening Code',
       'Recommended Opening CosyVoice Code',
       'CosyVoice Opening Code',
       'Opening CosyVoice Code',
+      'CosyVoice Opening',
+      'Opening Voice',
       'Recommended Opening Code',
       'Opening Code',
       'CosyVoice Code',
       'Voice Code',
+      'کد CosyVoice',
+      'کد بازکن',
+      'کد شروع',
+      'کد صدا',
     ]);
     const outOfRangeCosyMatch = rawOpeningCode.match(/\[?\s*COSYVOICE\s+([R-Z])\s*\]?/i);
     const explicitCosyMatch = outOfRangeCosyMatch
@@ -1138,15 +1171,31 @@ function buildDataAudit(params: {
     score += 6;
   }
 
+  const hasLocalSnapshotRecords = Boolean(
+    researchSession?.researchSnapshot &&
+    ((researchSession.researchSnapshot.youtubeSearch?.records?.length ?? 0) > 0 ||
+      (researchSession.researchSnapshot.opportunityRadar?.records?.length ?? 0) > 0 ||
+      (researchSession.researchSnapshot.pythonScout?.records?.length ?? 0) > 0 ||
+      (researchSession.researchSnapshot.channelAnalyzer?.channels?.length ?? 0) > 0),
+  );
+  const hasAnyLocalVerification =
+    stories.length > 0 ||
+    videos.length > 0 ||
+    autoMatchedSpaceCount > 0 ||
+    autoMatchedBenchmarkVideoCount > 0 ||
+    hasLocalSnapshotRecords;
+  const hasOnlyAiReportedSources =
+    !hasAnyLocalVerification && (sessionSourceTotal > 0 || sessionExternalSources.length > 0);
+
   if (researchSession) {
     if (sessionExternalSources.length > 0) {
-      score += 8;
+      score += hasAnyLocalVerification ? 8 : 4;
       gaps.push({
         id: 'external-web-sources',
-        severity: 'info',
-        resolved: true,
-        labelFa: `${sessionExternalSources.length} منبع وب گزارش‌شده توسط AI خارجی در جلسه تحقیق ذخیره شده (اپ مستقلاً آن را تأیید نکرده است).`,
-        promptNoteEn: `${sessionExternalSources.length} external web source(s) reported by external AI (ai_reported_unverified).`,
+        severity: hasAnyLocalVerification ? 'info' : 'warning',
+        resolved: hasAnyLocalVerification,
+        labelFa: `${sessionExternalSources.length} منبع وب گزارش‌شده توسط AI خارجی در جلسه تحقیق ذخیره شده (اپ مستقلاً آن را تأیید نکرده است — قبل از ضبط لینک را دستی بررسی کن).`,
+        promptNoteEn: `${sessionExternalSources.length} external web source(s) reported by external AI (ai_reported_unverified — verify independently before recording).`,
       });
     }
     if (researchSession.audit.episodeBrief?.unfairAdvantageAngle) {
@@ -1192,11 +1241,15 @@ function buildDataAudit(params: {
     promptNoteEn: `Stats snapshot date is explicitly stamped as ${capturedAtIso}. Note that live YouTube counts change over time.`,
   });
 
-  const readinessScore = Math.max(0, Math.min(100, Math.round(score)));
+  const rawReadinessScore = Math.max(0, Math.min(100, Math.round(score)));
+  const readinessScore = hasOnlyAiReportedSources
+    ? Math.min(64, rawReadinessScore)
+    : rawReadinessScore;
   const readinessLevel: ProjectDataAudit['readinessLevel'] =
     readinessScore >= 65 ? 'strong' : readinessScore >= 35 ? 'moderate' : 'weak';
-  const readinessLabelFa =
-    readinessLevel === 'strong'
+  const readinessLabelFa = hasOnlyAiReportedSources
+    ? 'آمادگی متوسط (فقط منابع گزارش‌شده توسط AI خارجی) — پیش از ضبط لینک‌ها را دستی بررسی کن'
+    : readinessLevel === 'strong'
       ? 'آماده تولید — داده‌های تحقیق کافی است (فکت‌چک نهایی قبل از ضبط)'
       : readinessLevel === 'moderate'
         ? 'آمادگی متوسط — برای بالاتر رفتن، منبع یا «تحقیق خودکار» اضافه کن'
@@ -1402,6 +1455,7 @@ function formatEnrichedDataPacket(params: {
   includeChannelIntel: boolean;
   isManualMode?: boolean;
   workflow?: PromptWorkflow;
+  mode?: ProjectPromptMode;
   capturedAtMs: number;
   capturedAtIso: string;
   compactBudgetLevel?: 0 | 1 | 2;
@@ -1423,33 +1477,79 @@ function formatEnrichedDataPacket(params: {
     includeChannelIntel,
     isManualMode = false,
     workflow = 'single',
+    mode = 'long',
     capturedAtMs,
     capturedAtIso,
     compactBudgetLevel = 0,
   } = params;
+  const isCompactMode = mode === 'short' || mode === 'titles';
   const maxStoryBodyCharsBudget =
-    compactBudgetLevel >= 2 ? 280 : compactBudgetLevel === 1 ? 650 : MAX_STORY_BODY_CHARS;
+    compactBudgetLevel >= 2
+      ? 280
+      : compactBudgetLevel === 1 || isCompactMode
+        ? 650
+        : MAX_STORY_BODY_CHARS;
   const maxVideoDescCharsBudget =
-    compactBudgetLevel >= 2 ? 140 : compactBudgetLevel === 1 ? 450 : MAX_VIDEO_DESCRIPTION_CHARS;
+    compactBudgetLevel >= 2
+      ? 140
+      : compactBudgetLevel === 1 || isCompactMode
+        ? 450
+        : MAX_VIDEO_DESCRIPTION_CHARS;
   const maxTranscriptCharsBudget =
-    compactBudgetLevel >= 2 ? 200 : compactBudgetLevel === 1 ? 450 : 900;
-  const maxAllowlistCount = compactBudgetLevel >= 2 ? 10 : compactBudgetLevel === 1 ? 24 : 60;
+    compactBudgetLevel >= 2 ? 200 : compactBudgetLevel === 1 || isCompactMode ? 450 : 900;
+  const maxAllowlistCount =
+    compactBudgetLevel >= 2 ? 10 : isCompactMode ? 18 : compactBudgetLevel === 1 ? 24 : 60;
   const maxRejectedCount =
-    compactBudgetLevel >= 2 ? 6 : compactBudgetLevel === 1 ? 15 : Number.POSITIVE_INFINITY;
-  const maxStageASignals = compactBudgetLevel >= 2 ? 4 : 8;
+    compactBudgetLevel >= 2
+      ? 6
+      : isCompactMode
+        ? 8
+        : compactBudgetLevel === 1
+          ? 15
+          : Number.POSITIVE_INFINITY;
+  const maxStageASignals = compactBudgetLevel >= 2 || isCompactMode ? 4 : 8;
   const maxExternalSourcesCount =
-    compactBudgetLevel >= 2 ? 10 : compactBudgetLevel === 1 ? 24 : Number.POSITIVE_INFINITY;
+    compactBudgetLevel >= 2
+      ? 10
+      : mode === 'short'
+        ? 10
+        : mode === 'titles'
+          ? 14
+          : compactBudgetLevel === 1
+            ? 24
+            : Number.POSITIVE_INFINITY;
   const maxOfflineMatchedStories =
-    compactBudgetLevel >= 2 ? 3 : compactBudgetLevel === 1 ? 5 : Number.POSITIVE_INFINITY;
+    compactBudgetLevel >= 2
+      ? 3
+      : compactBudgetLevel === 1 || isCompactMode
+        ? 5
+        : Number.POSITIVE_INFINITY;
   const maxOfflineCandidates =
-    compactBudgetLevel >= 2 ? 4 : compactBudgetLevel === 1 ? 8 : Number.POSITIVE_INFINITY;
+    compactBudgetLevel >= 2
+      ? 4
+      : compactBudgetLevel === 1 || isCompactMode
+        ? 8
+        : Number.POSITIVE_INFINITY;
   const maxAttachedStoriesCount =
-    compactBudgetLevel >= 2 ? 2 : compactBudgetLevel === 1 ? 5 : Number.POSITIVE_INFINITY;
+    compactBudgetLevel >= 2
+      ? 2
+      : compactBudgetLevel === 1 || isCompactMode
+        ? 5
+        : Number.POSITIVE_INFINITY;
   const maxAttachedVideosCount =
-    compactBudgetLevel >= 2 ? 2 : compactBudgetLevel === 1 ? 8 : Number.POSITIVE_INFINITY;
+    compactBudgetLevel >= 2
+      ? 2
+      : compactBudgetLevel === 1 || isCompactMode
+        ? 8
+        : Number.POSITIVE_INFINITY;
   const maxStorySummaryCharsBudget =
-    compactBudgetLevel >= 2 ? 140 : compactBudgetLevel === 1 ? 340 : Number.POSITIVE_INFINITY;
-  const maxGlossaryEntries = compactBudgetLevel >= 2 ? 6 : compactBudgetLevel === 1 ? 12 : 25;
+    compactBudgetLevel >= 2
+      ? 140
+      : compactBudgetLevel === 1 || isCompactMode
+        ? 340
+        : Number.POSITIVE_INFINITY;
+  const maxGlossaryEntries =
+    compactBudgetLevel >= 2 ? 6 : isCompactMode ? 10 : compactBudgetLevel === 1 ? 12 : 25;
 
   const uniqueOutlets = [...new Set(stories.map((s) => s.source.trim()).filter(Boolean))];
   const uniqueChannels = [...new Set(videos.map((v) => v.channel.trim()).filter(Boolean))];
@@ -1973,8 +2073,17 @@ function formatEnrichedDataPacket(params: {
       '',
       '#### E. External Web Sources & Curated Findings (AI-reported — not independently verified by app)',
     );
+    const printedExternalUrlKeys = new Set<string>();
+    const externalByUrlKey = new Map<string, (typeof researchSession.externalSources)[number]>();
+    for (const src of researchSession.externalSources) {
+      const k = normalizeAuditSourceUrl(src.url);
+      if (k && !externalByUrlKey.has(k)) externalByUrlKey.set(k, src);
+    }
     const visibleWebFindings = researchSession.audit.webFindings.slice(0, maxExternalSourcesCount);
     for (const wf of visibleWebFindings) {
+      const normKey = normalizeAuditSourceUrl(wf.url);
+      if (normKey) printedExternalUrlKeys.add(normKey);
+      const matchedExt = normKey ? externalByUrlKey.get(normKey) : undefined;
       const label = wf.epistemicStatus;
       const peerNote =
         wf.isPreprint === true
@@ -1992,37 +2101,54 @@ function formatEnrichedDataPacket(params: {
         wf.doi ? `DOI=${wf.doi}` : '',
         wf.arxivId ? `arXiv=${wf.arxivId}` : '',
       ].filter(Boolean);
+      const supportsNote =
+        matchedExt?.supportsClaim && !wf.keyFact.includes(matchedExt.supportsClaim)
+          ? ` | Supports: ${matchedExt.supportsClaim}`
+          : '';
       lines.push(
-        `- [${label}${peerNote} | ai_reported_unverified] **${wf.title}** (${wf.sourceName}${dateParts.length ? `, ${dateParts.join(', ')}` : ''}): ${wf.keyFact}${wf.caveats ? ` (Caveat: ${wf.caveats})` : ''} | ${wf.url}`,
+        `- [${label}${peerNote} | ai_reported_unverified] **${wf.title}** (${wf.sourceName}${dateParts.length ? `, ${dateParts.join(', ')}` : ''}): ${wf.keyFact}${supportsNote}${wf.caveats ? ` (Caveat: ${wf.caveats})` : ''} | ${wf.url}`,
       );
     }
-    if (researchSession.externalSources.length > 0) {
-      const visibleExternal = researchSession.externalSources.slice(0, maxExternalSourcesCount);
-      lines.push(
-        '',
-        '- **External Source Registry (AI-reported, not independently verified by app):**',
+    const extraExternalSources = researchSession.externalSources.filter((src) => {
+      const k = normalizeAuditSourceUrl(src.url);
+      return !k || !printedExternalUrlKeys.has(k);
+    });
+    if (extraExternalSources.length > 0) {
+      const remainingExternalBudget = Math.max(
+        0,
+        maxExternalSourcesCount - visibleWebFindings.length,
       );
-      for (const src of visibleExternal) {
-        const statusTag = src.isPreprint
-          ? 'PREPRINT'
-          : src.peerReviewed
-            ? 'Peer-reviewed'
-            : (src.sourceType ?? 'web');
-        const metaParts = [
-          statusTag,
-          src.verificationStatus,
-          src.publishedAt ? `published=${src.publishedAt}` : '',
-          src.eventDate ? `eventDate=${src.eventDate}` : '',
-          src.doi ? `DOI=${src.doi}` : '',
-          src.arxivId ? `arXiv=${src.arxivId}` : '',
-        ].filter(Boolean);
+      const visibleExternal =
+        remainingExternalBudget > 0 ? extraExternalSources.slice(0, remainingExternalBudget) : [];
+      if (visibleExternal.length > 0) {
         lines.push(
-          `  * **${src.title}** [${metaParts.join(' · ')}]${src.publisher ? ` — ${src.publisher}` : ''}${src.supportsClaim ? ` | Supports: ${src.supportsClaim}` : ''}${src.caveats ? ` | Caveat: ${src.caveats}` : ''} | ${src.url}`,
+          '',
+          '- **Additional External Sources (AI-reported, not independently verified by app):**',
         );
+        for (const src of visibleExternal) {
+          const normKey = normalizeAuditSourceUrl(src.url);
+          if (normKey) printedExternalUrlKeys.add(normKey);
+          const statusTag = src.isPreprint
+            ? 'PREPRINT'
+            : src.peerReviewed
+              ? 'Peer-reviewed'
+              : (src.sourceType ?? 'web');
+          const metaParts = [
+            statusTag,
+            src.verificationStatus,
+            src.publishedAt ? `published=${src.publishedAt}` : '',
+            src.eventDate ? `eventDate=${src.eventDate}` : '',
+            src.doi ? `DOI=${src.doi}` : '',
+            src.arxivId ? `arXiv=${src.arxivId}` : '',
+          ].filter(Boolean);
+          lines.push(
+            `  * **${src.title}** [${metaParts.join(' · ')}]${src.publisher ? ` — ${src.publisher}` : ''}${src.supportsClaim ? ` | Supports: ${src.supportsClaim}` : ''}${src.caveats ? ` | Caveat: ${src.caveats}` : ''} | ${src.url}`,
+          );
+        }
       }
-      if (researchSession.externalSources.length > visibleExternal.length) {
+      if (extraExternalSources.length > visibleExternal.length) {
         lines.push(
-          `  * _(+${researchSession.externalSources.length - visibleExternal.length} lower-priority external source rows omitted for prompt budget)_`,
+          `  * _(+${extraExternalSources.length - visibleExternal.length} lower-priority external source rows omitted for prompt budget)_`,
         );
       }
     }
@@ -2068,7 +2194,10 @@ function formatEnrichedDataPacket(params: {
       );
     }
     if (researchSession.audit.factClaims && researchSession.audit.factClaims.length > 0) {
-      lines.push('- **Epistemic Fact Claims (Preserve Exact Qualification & Caveats):**');
+      lines.push(
+        '- **Epistemic Fact Claims (Preserve Exact Qualification & Caveats):**',
+        '  * _Allowlist checks URL presence only — verify claim↔source text alignment independently before asserting as settled fact._',
+      );
       for (const fc of researchSession.audit.factClaims) {
         const hasUnresolved = Boolean(
           fc.unresolvedEvidenceRefs && fc.unresolvedEvidenceRefs.length > 0,
@@ -2200,14 +2329,29 @@ function formatEnrichedDataPacket(params: {
       }
       if (aiReportedUrls.size > 0) {
         const aiUrlList = Array.from(aiReportedUrls);
+        const unprintedAiUrls = aiUrlList.filter(
+          (u) => !printedExternalUrlKeys.has(normalizeAuditSourceUrl(u)),
+        );
         lines.push(
           '- **AI-Reported External URLs (`ai_reported_unverified` — Verify Independently):**',
         );
-        for (const u of aiUrlList.slice(0, aiCap)) {
-          lines.push(`  * ${u}`);
-        }
-        if (aiUrlList.length > aiCap) {
-          lines.push(`  * _(+${aiUrlList.length - aiCap} external URLs omitted for budget)_`);
+        if (unprintedAiUrls.length === 0) {
+          lines.push(
+            `  * _(${aiUrlList.length} external URL(s) already listed verbatim in Section E above — do not cite without independent check.)_`,
+          );
+        } else {
+          const alreadyListed = aiUrlList.length - unprintedAiUrls.length;
+          if (alreadyListed > 0) {
+            lines.push(`  * _(${alreadyListed} URL(s) already listed verbatim in Section E)_`);
+          }
+          for (const u of unprintedAiUrls.slice(0, aiCap)) {
+            lines.push(`  * ${u}`);
+          }
+          if (unprintedAiUrls.length > aiCap) {
+            lines.push(
+              `  * _(+${unprintedAiUrls.length - aiCap} external URLs omitted for budget)_`,
+            );
+          }
         }
       }
     } else {
@@ -2841,14 +2985,14 @@ function buildRoleSection(
     workflow === 'phase1'
       ? `MISSION (PART 1 OF 2 — CONNECTED PACKAGING PICKER ONLY): For project "${projectName}", turn this topic into the 3 highest-CTR, evidence-backed viral **Title + Thumbnail + 0–5s Hook + SEO Keyword** triangles using Section 6's breakout metrics. Hold your research and SEO choices in mind for **Part 2 (Phase 2)**. Do NOT write the full script yet.`
       : workflow === 'phase2'
-        ? `MISSION (PART 2 OF 2 — CONTINUE FROM PHASE 1 & WRITE PURE SCRIPT): Continue seamlessly from Phase 1 in this same chat (everything needed is also embedded below). Write the complete, viral, unmistakably human ENGLISH spoken script (${targetMeta.targetWords}) for "${projectName}" with the **70/20/10 entertainment balance**. Spend 90%+ of your response on the two finished files — zero meta-fluff.`
+        ? `MISSION (PART 2 OF 2 — CONTINUE FROM PHASE 1 & WRITE PURE SCRIPT): Continue seamlessly from Phase 1 in this same chat (everything needed is also embedded below). Write the complete, viral, unmistakably human ENGLISH spoken script (${targetMeta.targetWords}) for "${projectName}" following V2.1 \`Show How We Know\` storytelling (wonder, evidence, honest uncertainty, earned wit). Spend 90%+ of your response on the two finished files — zero meta-fluff.`
         : mode === 'short'
           ? `MISSION: Turn "${projectName}" into a viral, shareable, factually safe ENGLISH YouTube Short (${targetMeta.targetWords}). Pick the sharpest paradox or anomaly from Section 6 metrics, maximize 0–2s scroll-stop hold, and close with a seamless loop.`
           : mode === 'titles'
             ? `MISSION: Extract the highest-ceiling viral sub-topics and ENGLISH YouTube packaging for "${projectName}" from Section 6's breakout/outlier metrics — honest high-CTR titles, hooks, 2D thumbnails, and SEO keywords.`
             : mode === 'audit'
               ? `MISSION: Audit every data gap in "${projectName}", verify core science against primary sources (NASA, ESA, STScI, EHT, arXiv, Nature, ApJ, NASA ADS), separate settled facts from estimates/mysteries, and deliver a pre-recording blueprint.`
-              : `MISSION: Turn "${projectName}" into a viral-caliber, factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) in one run. *(1) Viral Winner Lock:* mine Section 6 to compare 3 distinct angles and lock the strongest Title+Thumbnail+Hook+SEO winner. *(2) Full Production Script:* deliver the vivid, human, **70/20/10** 2-file script, SEO, and brief Red Team report.`;
+              : `MISSION: Turn "${projectName}" into a viral-caliber, factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) in one run. *(1) Viral Winner Lock:* mine Section 6 to compare 3 distinct angles and lock the strongest Title+Thumbnail+Hook+SEO winner. *(2) Full Production Script:* deliver the vivid, human, V2.1 \`Show How We Know\` 2-file script, SEO, and brief Red Team report.`;
 
   const formatLabelEn =
     workflow === 'phase1'
@@ -2862,10 +3006,18 @@ function buildRoleSection(
             : mode === 'titles'
               ? 'Viral Packaging & Titles'
               : 'Research & Fact-Check Audit';
+  const formatTargetEn =
+    workflow === 'phase1'
+      ? 'Packaging picker only (no full script yet)'
+      : mode === 'titles'
+        ? 'Packaging only (no full spoken script)'
+        : mode === 'audit'
+          ? 'Audit & pre-recording blueprint'
+          : targetMeta.targetWords;
   const anchorLines: string[] = [
     `**EPISODE ANCHOR (READ FIRST — ALL RULES BELOW SERVE THIS STORY):**`,
     `- **Topic:** ${projectName}`,
-    `- **Format & Target:** ${formatLabelEn} (${targetMeta.targetWords})`,
+    `- **Format & Target:** ${formatLabelEn} (${formatTargetEn})`,
   ];
   const anchorBrief = cleanEnLine(episodeAnchor?.brief, 340);
   if (anchorBrief) anchorLines.push(`- **Creator Brief:** ${anchorBrief}`);
@@ -3059,7 +3211,7 @@ function buildHumanEnglishAndViralRules(
   const sharedThresholds = buildSharedExactConstraintsText();
   const lines = [
     '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
-    "- **70 / 20 / 10 BALANCE:** **70%** vivid story, sensory contrast, stakes, open loops, `BUT / THEREFORE` · **20%** visual **`Show How We Know`** (max **1** heavy stat/sigma/ID per ~60s) · **10%** epistemic honesty (`What We Know / What It Means / What We Still Don't Know`), earned wit (never forced), 1 binge bridge.",
+    "- **V2.1 STORY & `Show How We Know` BALANCE:** Flexible narrative flow (`Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding`) with vivid stakes, open loops, and `BUT / THEREFORE`; everyday analogies instead of dry stat dumps; clear `What We Know / What It Means / What We Still Don't Know` separation, dry earned wit (never in tragedy), and 1 binge bridge.",
     '- **Truth-Backed Drama, Native English, ZERO Images:** Put the viewer in a scene/number contrast before physics. Natural contractions, concrete verbs, zero Persian, zero `![...](...)`.',
     '- **Calibration:** *WEAK:* "Scientists have studied Venus and we delve into why missions struggle." → *GOOD:* "A titanium hull dropped through sulfuric acid in 1982, snapped color photos, then had two hours before the sky crushed it. What failed first surprised everyone."',
     '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "here\'s the kicker", "think about that for a second", "in a world where", "what if I told you", "brace yourself", "Let that sink in", "And that changes everything"* (*swap* → *"that number needs one important footnote"* / *"that is where the next mystery begins."*), negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, puffery (*"pivotal role"*).',
@@ -3209,6 +3361,8 @@ function buildEnglishOutputContract(
         '3. **#1 Pick + Reason** + `[SEARCH QUERY: ...]` list if offline.',
         '4. **Closing Line:** *"Reply with A, B, or C and paste Phase 2 next — I will carry forward the locked winning angle, verified evidence, SEO keywords, and research directly into your finished 2-file production script."*',
         OUTPUT_DELIMITERS.packagingEnd,
+        '',
+        buildCosyVoiceCodeMenuText(),
       ].join('\n');
     }
     if (workflow === 'phase2') {
@@ -3416,7 +3570,7 @@ export function buildPersianAuditFollowUpPrompt(params: {
               : '',
             acceptedVideosPreview ? `مرجع‌های ویدئویی منتخب:\n${acceptedVideosPreview}` : '',
             findingsPreview
-              ? `یافته‌های علمی (گزارش‌شده توسط AI خارجی — نیازمند بررسی مستقل):\n${findingsPreview}`
+              ? `یافته‌های علمی (گزارش‌شده توسط AI خارجی — صرفاً وجود URL بررسی شده، تطابق متن ادعا با منبع را دستی تأیید کن):\n${findingsPreview}`
               : '',
             rejectedPreview ? `نمونه موارد حذف‌شده:\n${rejectedPreview}` : '',
           ]
@@ -3842,6 +3996,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     includeChannelIntel: effectiveIncludeChannel,
     isManualMode,
     workflow,
+    mode,
     capturedAtMs,
     capturedAtIso: audit.capturedAtIso,
   };

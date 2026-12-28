@@ -602,7 +602,7 @@ void test('Bug 10 — auditEnglishScriptForHumanAndTts flags 979w script against
   assert.equal(onTargetFinding, undefined);
 });
 
-void test('Prompt rebalancing — 70/20/10 entertainment guidance present and all 17 CosyVoice A–Q match master v4.0 verbatim', () => {
+void test('Prompt rebalancing — authentic V2.1 narrative guidance present without invented 70/20/10 and all 17 CosyVoice A–Q match master v4.0 verbatim', () => {
   const built = buildProjectPrompt({
     project: {
       id: 'p-bal',
@@ -621,7 +621,14 @@ void test('Prompt rebalancing — 70/20/10 entertainment guidance present and al
     tone: 'casual',
     capturedAt: NOW,
   });
-  assert.ok(built.prompt.includes('70 / 20 / 10') || built.prompt.includes('70/20/10'));
+  assert.ok(built.prompt.includes('Show How We Know'));
+  assert.ok(
+    built.prompt.includes(
+      'Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding',
+    ),
+  );
+  assert.equal(built.prompt.includes('70 / 20 / 10'), false);
+  assert.equal(built.prompt.includes('70/20/10'), false);
 
   const masterPath = path.join(
     process.cwd(),

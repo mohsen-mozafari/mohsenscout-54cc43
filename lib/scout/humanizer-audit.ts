@@ -140,12 +140,12 @@ const AI_META_OPENING_LINE_RE =
   /^(?:sure[!,.]|certainly[!,.]|of course[!,.]|great[!,.]|absolutely[!,.]|below is|here(?:'s|’s| is) (?:the|your|a)\b|i(?:'ve|’ve| have) (?:written|revised|rewritten|updated|prepared|polished)\b|\[WEB SEARCH UNAVAILABLE\])/i;
 
 const AI_META_CLOSING_LINE_RE =
-  /^(?:i hope this helps|let me know if|would you like me to|feel free to ask|note:\s*(?:i(?:'ve|’ve| have)|this script|the above|below|for (?:the )?editor|do not read)|disclaimer:|sources?:|references?:|claim\s*\||seo package|pinned comment|chapter timestamps)/i;
+  /^(?:i hope this helps|let me know if|would you like me to|feel free to ask|note:\s*(?:i(?:'ve|’ve| have)|this script|the above|below|for (?:the )?editor|do not read)|disclaimer:|sources?:|references?:|claim\s*\||seo package|seo keywords?:|primary seo keyword:|keywords?:|pinned comment|chapter timestamps|alternate titles?:|final audit report|audit report|human audit|self-audit|===\s*research_and_sources_start\s*===|research_and_sources_start)/i;
 
 const MARKDOWN_TABLE_LINE_RE = /^\s*\|.+\|\s*$/;
 const MARKDOWN_DIVIDER_RE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
 const MARKDOWN_SECTION_STOP_RE =
-  /^#{1,4}\s*(?:\d+\.\s*)?(?:source|fact|verification|seo|chapter|pinned comment|pre-recording|asset|license|packaging|research|angle delta|winning triangle|claim[–-]evidence)/i;
+  /^(?:#{1,4}\s*(?:\d+\.\s*)?(?:source|fact|verification|seo|chapter|pinned comment|pre-recording|asset|license|packaging|research|angle delta|winning triangle|claim[–-]evidence|final audit report|audit report|human audit|self-audit)|===\s*research_and_sources_start\s*===)/i;
 
 function escapeRegExp(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -433,8 +433,8 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
     }
 
     if (
-      MARKDOWN_SECTION_STOP_RE.test(trimmedLine) &&
-      keptLines.join(' ').split(/\s+/).length >= 35
+      /^\s*===\s*research_and_sources_start\s*===/i.test(trimmedLine) ||
+      (MARKDOWN_SECTION_STOP_RE.test(trimmedLine) && keptLines.join(' ').split(/\s+/).length >= 35)
     ) {
       hitTrailingMetaSection = true;
       didStrip = true;
@@ -671,9 +671,10 @@ export function auditEnglishScriptForHumanAndTts(
     }
   }
   if (clicheHits.length > 0) {
-    const penalty = Math.min(44, clicheHits.length * 8 + 4);
+    const penalty = Math.min(56, clicheHits.length * 10 + 6);
     humanScore -= penalty;
-    structureScore -= Math.min(18, clicheHits.length * 4);
+    structureScore -= Math.min(24, clicheHits.length * 5);
+    rhythmScore -= Math.min(16, clicheHits.length * 3);
     findings.push({
       id: 'ai-cliches',
       category: 'human',
@@ -1648,10 +1649,15 @@ export function auditEnglishScriptForHumanAndTts(
 
   const actionableFindings = findings.filter((f) => f.severity !== 'info');
   const criticalCount = findings.filter((f) => f.severity === 'critical').length;
+  const hasHeavyClichSlop =
+    clicheHits.length >= 4 || (clicheHits.length >= 2 && clickbaitHits.length >= 1);
   const verdict: ScriptAuditReport['verdict'] =
-    overallScore >= 82 && criticalCount === 0
+    overallScore >= 82 && criticalCount === 0 && !hasHeavyClichSlop
       ? 'pass'
-      : overallScore < 58 || criticalCount >= 2 || actionableFindings.length >= 6
+      : overallScore < 58 ||
+          criticalCount >= 2 ||
+          actionableFindings.length >= 6 ||
+          hasHeavyClichSlop
         ? 'rewrite'
         : 'tweak';
 
@@ -1861,7 +1867,7 @@ const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> =
   {
     label: 'Packaging/SEO header',
     regex:
-      /^\s*(?:Title|Winning Title|Thumbnail|Thumbnail Text|Thumbnail Visual|Description|YouTube Description|SEO Description|Chapters|Tags|Hashtags|Pinned Comment|Alternate Titles|SEO Package|Speaker|Speed|Code|Section)\s*:/gim,
+      /^\s*(?:Title|Winning Title|Thumbnail|Thumbnail Text|Thumbnail Visual|Description|YouTube Description|SEO Description|SEO Keywords?|Primary SEO Keyword|Keywords?|Chapters|Tags|Hashtags|Pinned Comment|Alternate Titles?|SEO Package|Speaker|Speed|Code|Section)\s*:/gim,
   },
 ];
 

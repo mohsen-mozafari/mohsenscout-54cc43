@@ -42,8 +42,8 @@ On Android, open **Library → Offline Persian Translation** and download the Pe
 ## Signed Android release
 
 - Android package: `me.bilt.mohsenscout.standalone`
-- Current version: `1.0.8`
-- Current Android `versionCode`: `9`
+- Current version: `1.0.10`
+- Current Android `versionCode`: `11`
 - Release architecture: ARM64 (`arm64-v8a`)
 
 A push to `main` triggers the primary GitHub Actions release workflow. It restores and checks the dedicated release keystore, generates the Android project, runs tests and native autolinking checks, builds the release APK, aligns and signs it, verifies package identity and certificate, and uploads a single `MOHSEN-SCOUT-release.apk` artifact. The APK is available from the workflow run's Artifacts section. Do not commit keystores, passwords, API keys, or signing credentials.

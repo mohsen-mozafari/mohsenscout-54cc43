@@ -838,9 +838,7 @@ void test('V6-17 & V6-18: Methuselah homonym disambiguation filters Genesis/tree
   assert.equal(scienceHit.isNoise, false);
   assert.equal(scienceHit.isRelevant, true);
 
-  const partialSnap = JSON.parse(
-    JSON.stringify(makeMinimalSnapshot()),
-  ) as FourEngineResearchSnapshot;
+  const partialSnap: FourEngineResearchSnapshot = structuredClone(makeMinimalSnapshot());
   delete (partialSnap.pythonScout as { warnings?: string[] }).warnings;
   delete (partialSnap.channelAnalyzer as { errors?: string[] }).errors;
   delete (partialSnap.channelAnalyzer.channels[0] as { topOutliers?: unknown[] }).topOutliers;
@@ -922,8 +920,12 @@ void test('V6-17 & V6-18: Methuselah homonym disambiguation filters Genesis/tree
   assert.deepEqual(curRes.audit?.acceptedChannels[0]?.topOutliers, []);
   assert.deepEqual(curRes.audit?.acceptedChannels[0]?.winningTitleWords, []);
 
-  const pkgJson = JSON.parse(fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')) as {
-    type?: string;
-  };
-  assert.notEqual(pkgJson.type, 'module');
+  const pkgJsonRaw: unknown = JSON.parse(
+    fs.readFileSync(path.join(process.cwd(), 'package.json'), 'utf8'),
+  );
+  const pkgType =
+    pkgJsonRaw && typeof pkgJsonRaw === 'object' && 'type' in pkgJsonRaw
+      ? pkgJsonRaw.type
+      : undefined;
+  assert.notEqual(pkgType, 'module');
 });

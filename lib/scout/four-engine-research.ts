@@ -79,6 +79,11 @@ function fmtDec(n: number | null | undefined, digits = 2): string {
   return n.toFixed(digits);
 }
 
+function fmtMult(n: number | null | undefined, digits = 2): string {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return 'n/a';
+  return `${n.toFixed(digits)}x`;
+}
+
 function computeViewsPerDayOrNull(
   views: number | null,
   dateStr: string | undefined,
@@ -1382,11 +1387,11 @@ export function formatFourEngineSnapshotForPrompt(
       extras.push(`Reasons: ${r.scoreReasons.slice(0, compact ? 2 : 5).join('; ')}`);
     }
     const relMedianText =
-      r.relativeToMedian !== null && r.relativeToMedian !== undefined
-        ? `${fmtDec(r.relativeToMedian, 2)}x${r.baselineKind ? ` (${r.baselineKind})` : ''}`
+      typeof r.relativeToMedian === 'number' && Number.isFinite(r.relativeToMedian)
+        ? `${fmtMult(r.relativeToMedian, 2)}${r.baselineKind ? ` (${r.baselineKind})` : ''}`
         : 'n/a';
     lines.push(
-      `${prefix}**${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)} | Subs: ${fmtNum(r.subscribers)} | Views/Sub: ${fmtDec(r.viewsPerSub, 2)}x | Views/Day: ${fmtDec(r.viewsPerDay, 1)} | Momentum: ${fmtDec(r.momentumScore, 1)} | Band: ${r.band ?? 'n/a'} | RelToMedian: ${relMedianText}${extras.length > 0 ? ` | ${extras.join(' | ')}` : ''} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
+      `${prefix}**${r.title}** | ID: \`${r.videoId}\` | Channel: ${r.channel}${r.channelId ? ` (\`${r.channelId}\`)` : ''} | Views: ${fmtNum(r.views)} | Subs: ${fmtNum(r.subscribers)} | Views/Sub: ${fmtMult(r.viewsPerSub, 2)} | Views/Day: ${fmtDec(r.viewsPerDay, 1)} | Momentum: ${fmtDec(r.momentumScore, 1)} | Band: ${r.band ?? 'n/a'} | RelToMedian: ${relMedianText}${extras.length > 0 ? ` | ${extras.join(' | ')}` : ''} | Date: ${r.publishedAt ?? 'n/a'} | ${r.url}`,
     );
   };
 
@@ -1588,7 +1593,7 @@ export function formatFourEngineSnapshotForPrompt(
           tight ? 3 : compact ? 5 : safeTopOutliers.length,
         )) {
           lines.push(
-            `    - **${o.title}** (\`${o.videoId}\`)${o.contentType || o.duration ? ` [${[o.contentType, o.duration].filter(Boolean).join(' · ')}]` : ''} | Views: ${fmtNum(o.views)} | Likes: ${fmtNum(o.likes)} | Comments: ${fmtNum(o.comments)} | Views/Day: ${fmtDec(o.viewsPerDay, 1)} | Outlier: ${fmtDec(o.outlierScore, 2)}x | PeerOutlier: ${fmtDec(o.peerOutlierScore, 2)}x | Momentum: ${fmtDec(o.momentumScore, 1)} | Band: ${o.band ?? 'n/a'} | Date: ${o.publishedAt ?? 'n/a'} | ${o.url}`,
+            `    - **${o.title}** (\`${o.videoId}\`)${o.contentType || o.duration ? ` [${[o.contentType, o.duration].filter(Boolean).join(' · ')}]` : ''} | Views: ${fmtNum(o.views)} | Likes: ${fmtNum(o.likes)} | Comments: ${fmtNum(o.comments)} | Views/Day: ${fmtDec(o.viewsPerDay, 1)} | Outlier: ${fmtMult(o.outlierScore, 2)} | PeerOutlier: ${fmtMult(o.peerOutlierScore, 2)} | Momentum: ${fmtDec(o.momentumScore, 1)} | Band: ${o.band ?? 'n/a'} | Date: ${o.publishedAt ?? 'n/a'} | ${o.url}`,
           );
         }
       }
@@ -1602,7 +1607,7 @@ export function formatFourEngineSnapshotForPrompt(
           );
           for (const v of extraVideos.slice(0, extraCap)) {
             lines.push(
-              `    - \`${v.videoId}\` | ${v.contentType} | Views: ${fmtNum(v.viewCount)} (${fmtDec(v.viewsPerDay, 1)}/day, ${fmtDec(v.outlierRatio, 2)}x) | ${v.publishedAt || 'n/a'} | ${v.title}`,
+              `    - \`${v.videoId}\` | ${v.contentType} | Views: ${fmtNum(v.viewCount)} (${fmtDec(v.viewsPerDay, 1)}/day, ${fmtMult(v.outlierRatio, 2)}) | ${v.publishedAt || 'n/a'} | ${v.title}`,
             );
           }
           if (extraVideos.length > extraCap) {

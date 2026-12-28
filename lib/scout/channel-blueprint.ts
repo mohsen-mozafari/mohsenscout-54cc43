@@ -1213,7 +1213,7 @@ export function buildOptimizedChannelIdentityMasterText(params: {
   const includeTopicGate = params.includeTopicGate !== false;
   return [
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — FULL OPTIMIZED)',
-    '**HOW TO USE THIS REFERENCE:** Write **Investigative Space-Science Entertainment** (`Show How We Know`) — **never** a dry lecture or museum plaque. Follow the **70 / 20 / 10 Balance**: **70%** vivid story, sensory experience, stakes & open loops · **20%** simple `Show How We Know` science (everyday analogies; **max 1 heavy stat/sigma/catalog number per ~60s**) · **10%** epistemic honesty, dry earned wit (never in tragedy), and a real binge ending.',
+    "**HOW TO USE THIS REFERENCE:** Write **Investigative Space-Science Entertainment** (`Show How We Know`) — scientific at its core, cinematic in experience, playful when appropriate, and **never** a dry lecture or museum plaque. Follow the flexible V2.1 arc (`Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding`), ground claims with everyday analogies instead of dumping dense stats, and separate `What We Know | What It Means | What We Still Don't Know` with dry earned wit (never in tragedy) and a real binge ending.",
     '',
     `- **Identity & Promise:** ${CHANNEL_IDENTITY.workingName} *(working label)* | **Niche:** ${CHANNEL_IDENTITY.niche} | **Positioning:** ${CHANNEL_IDENTITY.positioning} | **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | ${CHANNEL_IDENTITY.viewerExperience}.`,
     `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}** = Trust standard, NOT 4th value) | ${CHANNEL_IDENTITY.personality}`,
@@ -1264,6 +1264,17 @@ export function buildOptimizedCosyVoiceMasterText(): string {
   ].join('\n');
 }
 
+export function buildCosyVoiceCodeMenuText(): string {
+  return [
+    `### CosyVoice 3 Code Menu (${COSYVOICE_META.version} — Pick EXACTLY ONE Code A–Q)`,
+    '- Choose strictly from the 17 codes below (never invent `R–Z` or combine two codes):',
+    ...COSYVOICE_INSTRUCTIONS.map((e) => {
+      const firstSentence = e.enInstruction.split(/\.\s/)[0]?.replace(/\.$/, '') ?? '';
+      return `  - \`[COSYVOICE ${e.code}]\` — **${e.useForEn}:** ${firstSentence}.`;
+    }),
+  ].join('\n');
+}
+
 export function buildCompactChannelIdentityMasterText(params: {
   pillar: ResolvedChannelPillarId;
   narrativeMode: ResolvedNarrativeModeId;
@@ -1276,7 +1287,7 @@ export function buildCompactChannelIdentityMasterText(params: {
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — COMPACT CORE)',
     '**HOW TO USE THIS REFERENCE:** Create **Investigative Space-Science Entertainment** (`Show How We Know`) — scientific at its core, cinematic in experience, playful when appropriate. Never copy internal labels into narration or write a dry textbook.',
     `- **Identity & Boundaries:** ${CHANNEL_IDENTITY.workingName} | **Niche:** ${CHANNEL_IDENTITY.niche} (global English curious youth & adults; family-appropriate, NOT childish, NO fixed host/mascot, NO clickbait/conspiracy/UFO-belief/routine news). **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | ${CHANNEL_IDENTITY.viewerExperience}.`,
-    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}**) | ${CHANNEL_IDENTITY.personality} **70 / 20 / 10 Balance:** 70% vivid story & sensory stakes · 20% simple \`Show How We Know\` (max 1 heavy stat/sigma per ~60s) · 10% honesty, dry earned wit & binge ending.`,
+    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}**) | ${CHANNEL_IDENTITY.personality} Use flexible story-led pacing (\`Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding\`), everyday analogies without dry stat dumps, honest \`What We Know / What It Means / What We Still Don't Know\` separation, and dry earned wit (never in tragedy).`,
     `- **Life/UAP Boundary & Non-Imitation:** ${CHANNEL_IDENTITY.uapBoundary} Never clone Kurzgesagt, Astrum, SEA, PBS Space Time, Melodysheep, Cool Worlds, or Anton Petrov — win via case-led curiosity + visible evidence + independent 2D clarity.`,
     `- **Channel-Wide Portfolio Context (Catalog Only):** 3 pillars (!= playlists) — Defies Expectations (~40%), Worlds Beyond Earth (~35%), Cosmic Mysteries & New Evidence (~25%) | ~75% evergreen / ~25% fresh across catalog (flexible).`,
     `- **This Single Video's Active Brief:** Pillar **${pillarMeta.enLabel}** (${pillarMeta.enDirective}) | Mode **${modeMeta.enLabel}** (${modeMeta.enDirective}) | Scope **${levelMeta.enLabel}**.`,

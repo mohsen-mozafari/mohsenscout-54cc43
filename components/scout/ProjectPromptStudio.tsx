@@ -1497,11 +1497,17 @@ export function ProjectPromptStudio({
       kind: 'script_audit_import',
       labelFa: 'اعتبارسنجی پاسخ ممیزی',
       execute: async () => {
+        const knownExpectedHash =
+          pkgMeta.requestHashes?.[pkgMeta.requestId] ?? pkgMeta.scriptContentHash;
         const res = validateAndImportScriptAuditResponse({
           rawText,
           expectedRequestId: pkgMeta.requestId,
           acceptedRequestIds: pkgMeta.acceptedRequestIds,
           expectedProjectFingerprint: expectedFingerprint,
+          ...(knownExpectedHash &&
+          (!pkgMeta.acceptedRequestIds || pkgMeta.acceptedRequestIds.length <= 1)
+            ? { expectedScriptContentHash: knownExpectedHash }
+            : {}),
         });
         if (!res.ok || !res.result) {
           setProjectExternalAuditState(targetProjectId, (prev) => ({
@@ -1516,9 +1522,20 @@ export function ProjectPromptStudio({
         const stampedHash =
           pkgMeta.requestHashes?.[matchedId] ??
           (matchedId === pkgMeta.requestId ? pkgMeta.scriptContentHash : undefined);
+        const reportedHash = res.result.auditedContentHash?.trim() ?? '';
+        if (stampedHash && reportedHash && reportedHash !== stampedHash) {
+          setProjectExternalAuditState(targetProjectId, (prev) => ({
+            result: prev?.result ?? null,
+            error: `پاسخ ممیزی رد شد: هش نسخه اسکریپت (${reportedHash}) با بسته requestId انتخاب‌شده (${stampedHash}) مطابقت ندارد.`,
+            notice: '',
+          }));
+          return;
+        }
+        const hashFallbackNote =
+          stampedHash && !reportedHash ? ' · هش توسط AI اعلام نشده (به‌صورت مرجع ثبت شد)' : '';
         const importedResult = {
           ...res.result,
-          ...(stampedHash ? { auditedContentHash: stampedHash } : {}),
+          ...(!reportedHash && stampedHash ? { auditedContentHash: stampedHash } : {}),
         };
         const staleImportWarning = isOlderRequest
           ? ' · توجه: این پاسخ مربوط به بسته requestId قدیمی‌تر است و ممکن است منقضی (Stale) باشد'
@@ -1526,7 +1543,7 @@ export function ProjectPromptStudio({
         setProjectExternalAuditState(targetProjectId, () => ({
           result: importedResult,
           error: '',
-          notice: `پاسخ ممیزی Import شد (${importedResult.issues.length} مورد بررسی‌شدنی${res.warnings.length > 0 ? ` · ${res.warnings.length} هشدار` : ''}${staleImportWarning}).`,
+          notice: `پاسخ ممیزی Import شد (${importedResult.issues.length} مورد بررسی‌شدنی${res.warnings.length > 0 ? ` · ${res.warnings.length} هشدار` : ''}${hashFallbackNote}${staleImportWarning}).`,
         }));
         patchStudioRuntime(targetProjectId, {
           scriptAuditImportDraft: '',
