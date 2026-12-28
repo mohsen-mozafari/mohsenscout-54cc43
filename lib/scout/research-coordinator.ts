@@ -1934,6 +1934,17 @@ export function evaluateLocalCompletenessGate(params: {
     } else {
       const mismatches: string[] = [];
       const seen = new Set<EngineId>();
+      const rejectedItemsByEngine = new Map<EngineId, number>();
+      for (const rej of session?.audit?.rejectedItems ?? []) {
+        if (
+          rej.tab === 'youtubeSearch' ||
+          rej.tab === 'opportunityRadar' ||
+          rej.tab === 'pythonScout' ||
+          rej.tab === 'channelAnalyzer'
+        ) {
+          rejectedItemsByEngine.set(rej.tab, (rejectedItemsByEngine.get(rej.tab) ?? 0) + 1);
+        }
+      }
       for (const entry of coverageList) {
         if (seen.has(entry.engineId)) {
           mismatches.push(`${entry.engineId}: duplicate`);
@@ -1956,6 +1967,15 @@ export function evaluateLocalCompletenessGate(params: {
             `${entry.engineId}: unclassified=${entry.receivedCount - entry.relevantCount - entry.rejectedCount}`,
           );
         }
+        const documentedRej = rejectedItemsByEngine.get(entry.engineId) ?? 0;
+        if (documentedRej > 0 && entry.rejectedCount > documentedRej) {
+          mismatches.push(
+            `${entry.engineId}: undocumented_rejections=${entry.rejectedCount - documentedRej}`,
+          );
+        }
+      }
+      if ((session?.audit?.unaccountedRejectedCount ?? 0) > 0) {
+        mismatches.push(`unaccounted_rejections=${session?.audit?.unaccountedRejectedCount}`);
       }
       for (const eid of allEngineIds) {
         if (!seen.has(eid)) mismatches.push(`${eid}: missing`);

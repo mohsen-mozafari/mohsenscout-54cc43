@@ -473,8 +473,16 @@ export function summarizeLocalJsonDraft(raw: string): {
     if (!d.youtubeSearch) issuesFa.push('بخش youtubeSearch خالی است.');
     if (!d.opportunityRadar) issuesFa.push('بخش opportunityRadar خالی است.');
     if (!d.pythonScout) issuesFa.push('بخش pythonScout وجود ندارد.');
-    if (!Array.isArray(d.channelCandidates) || d.channelCandidates.length === 0) {
-      issuesFa.push('فهرست channelCandidates خالی است یا وجود ندارد.');
+    const chAnalyzerObj =
+      d.channelAnalyzer && typeof d.channelAnalyzer === 'object'
+        ? (d.channelAnalyzer as Record<string, unknown>)
+        : null;
+    const hasChannelAnalyzerTargets =
+      Array.isArray(chAnalyzerObj?.targets) && chAnalyzerObj.targets.length > 0;
+    const hasChannelCandidates =
+      Array.isArray(d.channelCandidates) && d.channelCandidates.length > 0;
+    if (!hasChannelCandidates && !hasChannelAnalyzerTargets) {
+      issuesFa.push('فهرست channelCandidates (یا channelAnalyzer.targets) خالی است یا وجود ندارد.');
     }
   }
   if (stage === 'curation') {

@@ -384,6 +384,7 @@ export interface ResearchCurationAudit {
   webFindings: CuratedWebFinding[];
   factClaims?: FactClaimEntry[];
   unresolvedClaimRefsCount?: number;
+  unaccountedRejectedCount?: number;
   engineCoverage?: EngineCoverageEntry[];
   crossEngineInsights?: string[];
   channelInsights?: string[];

@@ -177,6 +177,15 @@ const SERIOUS_TONE_RE =
 const DEAD_INANIMATE_SANITIZER_RE =
   /\bdead\s+(?:system|planet|moon|star|world|zone|core|silence|giveaway|end|weight|battery|signal|space|rock|ice|galaxy|nebula|atmosphere|orbit|surface|ocean|magnetic\s+field|interior|volcano|crater)\b/gi;
 
+const ASTROPHYSICS_NON_TRAGIC_SANITIZER_RE =
+  /\b(?:(?:massive|giant|old|ancient|dying|bright)?\s*stars?\s+(?:died?|dies|dying|death)|blast\s+waves?|shock\s+waves?|nuclear\s+(?:fusion|fission|reactions?|burning|furnace|cores?|physics)|supernova\s+(?:explosion|blast)|gamma[- ]ray\s+burst|solar\s+(?:flare|wind)\s+blast|big\s+bang\s+explosion|cosmic\s+(?:blast|explosion|catastrophe))\b/gi;
+
+function sanitizeSeriousToneText(raw: string): string {
+  return raw
+    .replace(DEAD_INANIMATE_SANITIZER_RE, 'inactive feature')
+    .replace(ASTROPHYSICS_NON_TRAGIC_SANITIZER_RE, 'astrophysical process');
+}
+
 function findSeriousLaughterSnippets(
   text: string,
   extraContext = '',
@@ -185,8 +194,7 @@ function findSeriousLaughterSnippets(
   const laughterRe = /\[laughter\]|<laughter>/gi;
   const snippets: string[] = [];
   const topicHasSeriousTone = Boolean(
-    extraContext.trim() &&
-    SERIOUS_TONE_RE.test(extraContext.replace(DEAD_INANIMATE_SANITIZER_RE, 'inactive feature')),
+    extraContext.trim() && SERIOUS_TONE_RE.test(sanitizeSeriousToneText(extraContext)),
   );
   let match: RegExpExecArray | null;
   while ((match = laughterRe.exec(text)) !== null) {
@@ -197,7 +205,7 @@ function findSeriousLaughterSnippets(
     const start = Math.min(paraStart, Math.max(0, match.index - 180));
     const end = Math.max(paraEnd, Math.min(text.length, match.index + 180));
     const windowText = text.slice(start, end);
-    const sanitizedWindow = windowText.replace(DEAD_INANIMATE_SANITIZER_RE, 'inactive feature');
+    const sanitizedWindow = sanitizeSeriousToneText(windowText);
     if (topicHasSeriousTone || SERIOUS_TONE_RE.test(sanitizedWindow)) {
       const compact = windowText.replace(/\s+/g, ' ').trim();
       const quoted =
@@ -905,7 +913,11 @@ export function auditEnglishScriptForHumanAndTts(
 
   // 7. Consecutive similar-length sentence runs — stay within paragraph boundaries so natural section resets aren't falsely flagged
   if (sentenceLengths.length >= 4) {
-    const uniformRuns: Array<{ startIdx: number; endIdx: number; avgWords: number }> = [];
+    const uniformRuns: Array<{
+      startIdx: number;
+      endIdx: number;
+      avgWords: number;
+    }> = [];
     let globalOffset = 0;
     const paraList = paragraphs.length > 0 ? paragraphs : [spokenText];
     for (const para of paraList) {
@@ -1426,9 +1438,22 @@ export function auditEnglishScriptForHumanAndTts(
   }
 
   // 20. BUG-25: Repeated Tricolon / Rule-of-Three AI stacking & sterile low lexical diversity
+  const FACTUAL_SCI_ACRONYM_RE = /^[A-Z]{2,6}$/;
+  const FACTUAL_SCI_NOUN_RE =
+    /^(?:hydrogen|helium|lithium|carbon|nitrogen|oxygen|neon|sodium|magnesium|silicon|sulfur|iron|nickel|methane|ammonia|water|argon|mercury|venus|earth|mars|jupiter|saturn|uranus|neptune|pluto|europa|titan|enceladus|ganymede|callisto|io)$/i;
+  const isFactualSciListToken = (tok: string): boolean =>
+    FACTUAL_SCI_ACRONYM_RE.test(tok) || FACTUAL_SCI_NOUN_RE.test(tok);
   const TRICOLON_PATTERN_RE =
-    /\b[a-z][a-z'-]{2,20},\s+[a-z][a-z'-]{2,20},\s+and\s+[a-z][a-z'-]{2,20}\b/gi;
-  const tricolonMatches = spokenText.match(TRICOLON_PATTERN_RE) ?? [];
+    /\b([A-Za-z][A-Za-z'-]{2,20}),\s+([A-Za-z][A-Za-z'-]{2,20}),\s+and\s+([A-Za-z][A-Za-z'-]{2,20})\b/g;
+  const tricolonMatches: string[] = [];
+  for (const m of spokenText.matchAll(TRICOLON_PATTERN_RE)) {
+    const a = m[1] ?? '';
+    const b = m[2] ?? '';
+    const c = m[3] ?? '';
+    if (!(isFactualSciListToken(a) && isFactualSciListToken(b) && isFactualSciListToken(c))) {
+      tricolonMatches.push(m[0]);
+    }
+  }
   if (tricolonMatches.length >= 2) {
     humanScore -= Math.min(14, tricolonMatches.length * 4);
     findings.push({
@@ -1531,16 +1556,20 @@ export function auditEnglishScriptForHumanAndTts(
   for (const s of sentences) {
     const sWords = s.split(/\s+/).filter(Boolean);
     let streak = 0;
+    let strongSibilantCount = 0;
     for (let i = 0; i < sWords.length; i += 1) {
       const clean = sWords[i].replace(/[^a-z]/gi, '');
       const hasSibilant = /^(?:s|sh|z|ch|c[ei])|ss|sh|z/i.test(clean);
+      const isStrongSibilant = /^(?:sh|ch|ss|z)|sh|ss|z/i.test(clean);
       if (hasSibilant) {
         streak += 1;
-        if (streak === 4) {
-          sibilantHits.push(sWords.slice(Math.max(0, i - 3), i + 1).join(' '));
+        if (isStrongSibilant) strongSibilantCount += 1;
+        if (streak === 5 || (streak === 4 && strongSibilantCount >= 2)) {
+          sibilantHits.push(sWords.slice(Math.max(0, i - streak + 1), i + 1).join(' '));
         }
       } else {
         streak = 0;
+        strongSibilantCount = 0;
       }
     }
   }
@@ -1936,7 +1965,10 @@ function parseClockToSeconds(raw: string): number | undefined {
   return undefined;
 }
 
-function parseHeaderSpeakerSpeed(line: string): { speaker?: string; speed?: string } {
+function parseHeaderSpeakerSpeed(line: string): {
+  speaker?: string;
+  speed?: string;
+} {
   const speakerMatch = line.match(/\bSpeaker\s*:\s*([^|\n]+)/i);
   const speedMatch = line.match(/\bSpeed\s*:\s*([^|\n]+)/i);
   return {
@@ -2912,18 +2944,18 @@ export function validateTwoFileNarrationConsistency(
     });
   }
   if (totalTimedWords >= 120 && maxEndSec !== undefined && maxEndSec > 0) {
-    const expectedSec = (totalTimedWords / 152) * 60;
+    const defaultWpm = SHARED_SCRIPT_RULES.defaultSpeakerWpm;
+    const expectedSec = (totalTimedWords / defaultWpm) * 60;
     const driftRatio = Math.abs(maxEndSec - expectedSec) / expectedSec;
     if (driftRatio > 0.25) {
       issues.push({
         id: 'cosy-total-duration-drift',
         severity: 'warning',
         titleFa: `انحراف مدت کل ویدیو (${maxEndSec}s در برابر تخمین ${Math.round(expectedSec)}s برای ${totalTimedWords} کلمه)`,
-        detailFa:
-          'جمع تایم‌استمپ‌های بدنه بیش از ۲۵٪ با زمان گفتار واقعی در نرخ ~152 WPM اختلاف دارد.',
+        detailFa: `جمع تایم‌استمپ‌های بدنه بیش از ۲۵٪ با زمان گفتار واقعی در نرخ ~${defaultWpm} WPM اختلاف دارد.`,
         examples: [
           `Actual end=${maxEndSec}s`,
-          `Expected@152WPM=${Math.round(expectedSec)}s`,
+          `Expected@${defaultWpm}WPM=${Math.round(expectedSec)}s`,
           `Drift=${Math.round(driftRatio * 100)}%`,
         ],
       });

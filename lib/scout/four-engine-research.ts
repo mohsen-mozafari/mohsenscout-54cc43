@@ -244,7 +244,11 @@ function mapRadarCandidates(
   query: string,
   retrievedAt: string,
   limit: number,
-): { records: OpportunityRadarEngineRecord[]; totalAvailable: number; omittedCount: number } {
+): {
+  records: OpportunityRadarEngineRecord[];
+  totalAvailable: number;
+  omittedCount: number;
+} {
   const radarCandidates = analysis?.candidates ?? [];
   const sortedRadar = [...radarCandidates].sort(
     (a, b) => (b.momentumScore ?? -1) - (a.momentumScore ?? -1),
@@ -1161,13 +1165,11 @@ export function formatFourEngineSnapshotForExternalAi(
           videoIntelligence: snapshot.videoIntelligence,
         }
       : {}),
-    ...(buildCompactSnapshotBrainSummaryForAi({ snapshot })
-      ? {
-          localBrainPreAnalysis: buildCompactSnapshotBrainSummaryForAi({ snapshot }),
-        }
-      : {}),
   };
-  return JSON.stringify(payload);
+  const brainSummary = buildCompactSnapshotBrainSummaryForAi({ snapshot });
+  return JSON.stringify(
+    brainSummary ? { ...payload, localBrainPreAnalysis: brainSummary } : payload,
+  );
 }
 
 function formatPythonCell(v: unknown): string {
@@ -1261,9 +1263,15 @@ export function formatFourEngineSnapshotForPrompt(
       const accepted = items.filter((it) => acceptedIds.has(getId(it)));
       const rest = items.filter((it) => !acceptedIds.has(getId(it)));
       const merged = [...accepted, ...rest].slice(0, maxCount);
-      return { shown: merged, omitted: Math.max(0, items.length - merged.length) };
+      return {
+        shown: merged,
+        omitted: Math.max(0, items.length - merged.length),
+      };
     }
-    return { shown: items.slice(0, maxCount), omitted: items.length - maxCount };
+    return {
+      shown: items.slice(0, maxCount),
+      omitted: items.length - maxCount,
+    };
   };
 
   const lines: string[] = [

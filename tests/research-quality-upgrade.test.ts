@@ -831,7 +831,9 @@ void test('12. Coordinator retries transient errors with bound, never retries qu
       runYouTubeSearch: async (q) => {
         ytCalls += 1;
         // First pass returns empty, recovery variant returns real video
-        return q === 'JWST Hycean K2-18b DMS' ? [] : [makeVideo(10)];
+        return q === 'JWST Hycean K2-18b DMS'
+          ? []
+          : [makeVideo(10, { title: 'JWST Hycean K2-18b DMS Spectrum Analysis' })];
       },
       runRadarSearch: async () => {
         // Fails with transient error once, then succeeds on retry
@@ -839,7 +841,10 @@ void test('12. Coordinator retries transient errors with bound, never retries qu
           quotaChCalls += 1;
           throw new Error('503 temporary upstream error');
         }
-        return analyzeOpportunityVideos([makeVideo(11)], Date.parse('2026-12-25T10:00:00Z'));
+        return analyzeOpportunityVideos(
+          [makeVideo(11, { title: 'Hycean Planet JWST Deep Dive' })],
+          Date.parse('2026-12-25T10:00:00Z'),
+        );
       },
       runChannelAudit: async () => {
         throw new Error('quotaExceeded 403 daily limit');
@@ -2186,6 +2191,18 @@ void test('18. Golden E2E pipeline preserves Stage-A/B signals, Data Manifest, V
           role: 'channel_reference',
           reason: 'DNA baseline',
         },
+      ],
+      rejectedRecords: [
+        ...ytVids.slice(1).map((v) => ({
+          engineId: 'youtubeSearch',
+          recordId: v.id,
+          reason: 'Lower relevance than primary benchmark',
+        })),
+        ...ytVids.slice(0, 4).map((v) => ({
+          engineId: 'opportunityRadar',
+          recordId: v.id,
+          reason: 'Covered by YouTube Search or secondary priority',
+        })),
       ],
       externalSources: [
         {

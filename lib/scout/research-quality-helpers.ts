@@ -591,10 +591,15 @@ export function classifyScientificWebSource(src: {
   let normalizedSourceType = src.sourceType;
   const label = src.title?.trim() || src.url;
 
-  if (isPreprint && peerReviewed) {
-    peerReviewed = false;
-    adjustedReasonFa = `منبع پری‌پرینت (${label}) به‌صورت peerReviewed: false اصلاح شد.`;
-    adjustedReasonEn = `Preprint source (${label}) was normalized to peerReviewed: false.`;
+  if (isPreprint) {
+    if (peerReviewed) {
+      peerReviewed = false;
+      adjustedReasonFa = `منبع پری‌پرینت (${label}) به‌صورت peerReviewed: false اصلاح شد.`;
+      adjustedReasonEn = `Preprint source (${label}) was normalized to peerReviewed: false.`;
+    }
+    if (!normalizedSourceType || normalizedSourceType === 'peer_reviewed') {
+      normalizedSourceType = 'preprint';
+    }
   } else if (isInstitutionalPressRelease && !hasJournalDoi) {
     if (peerReviewed) {
       peerReviewed = false;
@@ -603,6 +608,12 @@ export function classifyScientificWebSource(src: {
     }
     if (!normalizedSourceType || normalizedSourceType === 'peer_reviewed') {
       normalizedSourceType = 'institutional';
+    }
+  } else if (isInstitutional && src.sourceType === 'institutional' && !hasJournalDoi) {
+    if (peerReviewed) {
+      peerReviewed = false;
+      adjustedReasonFa = `صفحه نهادی (${label}) فاقد DOI ژورنال داوری‌شده است و به‌صورت peerReviewed: false اصلاح شد.`;
+      adjustedReasonEn = `Institutional page (${label}) lacks a peer-reviewed journal DOI and was normalized to peerReviewed: false.`;
     }
   } else if (
     (src.sourceType === 'institutional' || src.sourceType === 'primary') &&
@@ -1063,7 +1074,7 @@ export function mergeSnapshots(
     const existing = viMap.get(v.videoId);
     viMap.set(v.videoId, existing ? mergeVideoIntelRecord(existing, v) : v);
   }
-  const mergedVi = [...viMap.values()].slice(0, 12);
+  const mergedVi = [...viMap.values()].slice(0, 30);
 
   const resolvedPlanRequestId = nextSnap.planRequestId ?? prevSnap.planRequestId;
   const resolvedPlanFingerprint = nextSnap.planFingerprint ?? prevSnap.planFingerprint;

@@ -393,16 +393,38 @@ function cleanPhase1FieldValue(raw: string): string {
     .trim();
 }
 
+const PHASE1_ANY_LABEL_RE =
+  /^\s*(?:\d+[.)]\s*|[-*•]\s*)?(?:\*{1,2})?(?:Winning Title|Title\s*\/\s*Angle|Title|Angle|Thumbnail Text|Thumb Text|Overlay Text|Thumbnail Visual|Thumbnail Concept|Visual Concept|Thumbnail|0[–-]5s Spoken Hook|0[–-]5s Hook|Spoken Hook|Opening Hook|Hook|Recommended CosyVoice Opening Code|Recommended Opening CosyVoice Code|CosyVoice Opening Code|Opening CosyVoice Code|CosyVoice Opening|Opening Code|Why It Wins|Rationale|Core Promise|Promise|عنوان برنده|عنوان پیشنهادی|عنوان|تیتر|متن روی تامنیل|متن تامنیل|روی تامنیل|تصویر تامنیل|ایده تامنیل|تامنیل|هوک گفتاری|هوک شروع|هوک|قلاب گفتاری|قلاب شروع|قلاب|کد صدای شروع|کد شروع|کد CosyVoice|چرا برنده است|دلیل|وعده)(?:\*{1,2})?\s*[:\-–—]/i;
+
+const PHASE1_OPTION_BOUNDARY_RE =
+  /^\s*(?:#{1,4}\s*|\*\*\s*)?(?:Option|Triangle|Pick|Concept|Idea|Package|گزینه|گزینهٔ|انتخاب|پیشنهاد)\s*#?\s*(?:[A-C1-3]|اول|دوم|سوم)(?:\s*[:.)\-–—]|\s+\(|\s*\*\*|\s*$)/i;
+
 function extractPhase1Field(block: string, labels: readonly string[]): string {
+  const lines = block.split('\n');
   for (const label of labels) {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(
-      `(?:^|\\n)\\s*(?:\\d+[.)]\\s*|[-*•]\\s*)?(?:\\*{1,2})?${escaped}(?:\\*{1,2})?\\s*[:\\-–—](?:\\*{1,2})?\\s*(?:\\*{1,2})?([^\\n]+)`,
+      `^\\s*(?:\\d+[.)]\\s*|[-*•]\\s*)?(?:\\*{1,2})?${escaped}(?:\\*{1,2})?\\s*[:\\-–—](?:\\*{1,2})?\\s*(?:\\*{1,2})?(.*)$`,
       'i',
     );
-    const match = block.match(re);
-    if (match?.[1]) {
-      const cleaned = cleanPhase1FieldValue(match[1]);
+    for (let i = 0; i < lines.length; i += 1) {
+      const match = lines[i].match(re);
+      if (!match) continue;
+      const parts: string[] = [];
+      const firstLine = (match[1] ?? '').trim();
+      if (firstLine) parts.push(firstLine);
+      // Capture indented or plain continuation lines until blank line, next field label, or next option header
+      for (let j = i + 1; j < lines.length; j += 1) {
+        const nextLine = lines[j];
+        const trimmedNext = nextLine.trim();
+        if (!trimmedNext) break;
+        if (PHASE1_OPTION_BOUNDARY_RE.test(trimmedNext)) break;
+        if (PHASE1_ANY_LABEL_RE.test(trimmedNext)) break;
+        if (/^#{1,4}\s+/.test(trimmedNext) || /^={3,}/.test(trimmedNext)) break;
+        if (/^\s*(?:\d+[.)]\s+|[-*•]\s+)/.test(nextLine) && parts.length > 0) break;
+        parts.push(trimmedNext);
+      }
+      const cleaned = cleanPhase1FieldValue(parts.join(' '));
       if (cleaned) return cleaned;
     }
   }
@@ -1437,10 +1459,26 @@ function buildResearchFilterSets(session: ExternalResearchSession | null): Resea
   };
 }
 
+const PERSIAN_PROMPT_LEAK_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+function sanitizeEnglishPromptField(raw?: string | null, fallback = ''): string {
+  const s = (raw ?? '').trim();
+  if (!s) return '';
+  if (!PERSIAN_PROMPT_LEAK_RE.test(s)) return s;
+  const cleaned = s
+    .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+    .replace(/[«»]/g, '"')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s:;\-,—–|]+|[\s:;\-,—–|]+$/g, '')
+    .trim();
+  if (/[A-Za-z0-9]{2,}/.test(cleaned)) return cleaned;
+  return fallback;
+}
+
 function normalizeDiagnosticForEnglishPrompt(raw?: string | null): string {
   const s = (raw ?? '').trim();
   if (!s) return '';
-  if (!/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/.test(s)) return s;
+  if (!PERSIAN_PROMPT_LEAK_RE.test(s)) return s;
   return toEnglishPromptDiagnostic(s);
 }
 
@@ -1901,14 +1939,16 @@ function formatEnrichedDataPacket(params: {
               `- **Stage A Live Search Capability:** YouTube=${String(plan?.liveYouTubeSearchAvailable ?? 'unspecified')} | Web=${String(plan?.liveWebSearchAvailable ?? 'unspecified')}`,
             ]
           : []),
-        ...(plan?.topicInterpretation
-          ? [`- **Topic Interpretation:** ${plan.topicInterpretation}`]
+        ...(sanitizeEnglishPromptField(plan?.topicInterpretation)
+          ? [`- **Topic Interpretation:** ${sanitizeEnglishPromptField(plan?.topicInterpretation)}`]
           : []),
-        ...(plan?.disambiguationNotes
-          ? [`- **Disambiguation Notes:** ${plan.disambiguationNotes}`]
+        ...(sanitizeEnglishPromptField(plan?.disambiguationNotes)
+          ? [`- **Disambiguation Notes:** ${sanitizeEnglishPromptField(plan?.disambiguationNotes)}`]
           : []),
-        ...(plan?.opportunityHypothesis
-          ? [`- **Opportunity Hypothesis:** ${plan.opportunityHypothesis}`]
+        ...(sanitizeEnglishPromptField(plan?.opportunityHypothesis)
+          ? [
+              `- **Opportunity Hypothesis:** ${sanitizeEnglishPromptField(plan?.opportunityHypothesis)}`,
+            ]
           : []),
         ...(researchSession.channelExtractionNote &&
         !/[\u0600-\u06FF]/.test(researchSession.channelExtractionNote)
@@ -2113,13 +2153,15 @@ function formatEnrichedDataPacket(params: {
         wf.doi ? `DOI=${wf.doi}` : '',
         wf.arxivId ? `arXiv=${wf.arxivId}` : '',
       ].filter(Boolean);
-      const keyFactText = typeof wf.keyFact === 'string' ? wf.keyFact.trim() : '';
+      const keyFactText = sanitizeEnglishPromptField(wf.keyFact);
+      const safeWfTitle = sanitizeEnglishPromptField(wf.title, 'External source');
+      const safeWfSource = sanitizeEnglishPromptField(wf.sourceName, 'External') || 'External';
+      const safeWfCaveats = sanitizeEnglishPromptField(wf.caveats);
+      const safeSupports = sanitizeEnglishPromptField(matchedExt?.supportsClaim);
       const supportsNote =
-        matchedExt?.supportsClaim && !keyFactText.includes(matchedExt.supportsClaim)
-          ? ` | Supports: ${matchedExt.supportsClaim}`
-          : '';
+        safeSupports && !keyFactText.includes(safeSupports) ? ` | Supports: ${safeSupports}` : '';
       lines.push(
-        `- [${label}${peerNote} | ai_reported_unverified] **${wf.title}** (${wf.sourceName ?? 'External'}${dateParts.length ? `, ${dateParts.join(', ')}` : ''})${keyFactText ? `: ${keyFactText}` : ''}${supportsNote}${wf.caveats ? ` (Caveat: ${wf.caveats})` : ''} | ${wf.url}`,
+        `- [${label}${peerNote} | ai_reported_unverified] **${safeWfTitle}** (${safeWfSource}${dateParts.length ? `, ${dateParts.join(', ')}` : ''})${keyFactText ? `: ${keyFactText}` : ''}${supportsNote}${safeWfCaveats ? ` (Caveat: ${safeWfCaveats})` : ''} | ${wf.url}`,
       );
     }
     const extraExternalSources = researchSession.externalSources.filter((src) => {
@@ -2154,8 +2196,12 @@ function formatEnrichedDataPacket(params: {
             src.doi ? `DOI=${src.doi}` : '',
             src.arxivId ? `arXiv=${src.arxivId}` : '',
           ].filter(Boolean);
+          const safeSrcTitle = sanitizeEnglishPromptField(src.title, 'External source');
+          const safeSrcPublisher = sanitizeEnglishPromptField(src.publisher);
+          const safeSrcSupports = sanitizeEnglishPromptField(src.supportsClaim);
+          const safeSrcCaveats = sanitizeEnglishPromptField(src.caveats);
           lines.push(
-            `  * **${src.title}** [${metaParts.join(' · ')}]${src.publisher ? ` — ${src.publisher}` : ''}${src.supportsClaim ? ` | Supports: ${src.supportsClaim}` : ''}${src.caveats ? ` | Caveat: ${src.caveats}` : ''} | ${src.url}`,
+            `  * **${safeSrcTitle}** [${metaParts.join(' · ')}]${safeSrcPublisher ? ` — ${safeSrcPublisher}` : ''}${safeSrcSupports ? ` | Supports: ${safeSrcSupports}` : ''}${safeSrcCaveats ? ` | Caveat: ${safeSrcCaveats}` : ''} | ${src.url}`,
           );
         }
       }
@@ -2180,15 +2226,25 @@ function formatEnrichedDataPacket(params: {
       researchSession.audit.crossEngineInsights &&
       researchSession.audit.crossEngineInsights.length > 0
     ) {
-      lines.push('- **Cross-Engine Insights:**');
-      for (const insight of researchSession.audit.crossEngineInsights) {
-        lines.push(`  * ${insight}`);
+      const safeInsights = researchSession.audit.crossEngineInsights
+        .map((i) => sanitizeEnglishPromptField(i))
+        .filter(Boolean);
+      if (safeInsights.length > 0) {
+        lines.push('- **Cross-Engine Insights:**');
+        for (const insight of safeInsights) {
+          lines.push(`  * ${insight}`);
+        }
       }
     }
     if (researchSession.audit.channelInsights && researchSession.audit.channelInsights.length > 0) {
-      lines.push('- **Channel Insights:**');
-      for (const insight of researchSession.audit.channelInsights) {
-        lines.push(`  * ${insight}`);
+      const safeChannelInsights = researchSession.audit.channelInsights
+        .map((i) => sanitizeEnglishPromptField(i))
+        .filter(Boolean);
+      if (safeChannelInsights.length > 0) {
+        lines.push('- **Channel Insights:**');
+        for (const insight of safeChannelInsights) {
+          lines.push(`  * ${insight}`);
+        }
       }
     }
     if (researchSession.audit.engineCoverage && researchSession.audit.engineCoverage.length > 0) {
@@ -2207,65 +2263,103 @@ function formatEnrichedDataPacket(params: {
       );
     }
     if (researchSession.audit.factClaims && researchSession.audit.factClaims.length > 0) {
-      lines.push(
-        '- **Epistemic Fact Claims (Preserve Exact Qualification & Caveats):**',
-        '  * _Allowlist checks URL presence only — verify claim↔source text alignment independently before asserting as settled fact._',
-      );
-      for (const fc of researchSession.audit.factClaims) {
-        const hasUnresolved = Boolean(
-          fc.unresolvedEvidenceRefs && fc.unresolvedEvidenceRefs.length > 0,
-        );
+      const safeClaims = researchSession.audit.factClaims
+        .map((fc) => ({
+          ...fc,
+          claim: sanitizeEnglishPromptField(fc.claim),
+          caveats: sanitizeEnglishPromptField(fc.caveats),
+        }))
+        .filter((fc) => Boolean(fc.claim));
+      if (safeClaims.length > 0) {
         lines.push(
-          `  * [${fc.epistemicStatus}] ${fc.claim}${fc.caveats ? ` — Caveat: ${fc.caveats}` : ''}${fc.evidenceRefs?.length ? ` (Refs: ${fc.evidenceRefs.join(', ')})` : ''}${hasUnresolved ? ` [NEEDS VERIFICATION — UNRESOLVED REFS: ${fc.unresolvedEvidenceRefs?.join(', ')}]` : ''}`,
+          '- **Epistemic Fact Claims (Preserve Exact Qualification & Caveats):**',
+          '  * _Allowlist checks URL presence only — verify claim↔source text alignment independently before asserting as settled fact._',
         );
+        for (const fc of safeClaims) {
+          const hasUnresolved = Boolean(
+            fc.unresolvedEvidenceRefs && fc.unresolvedEvidenceRefs.length > 0,
+          );
+          lines.push(
+            `  * [${fc.epistemicStatus}] ${fc.claim}${fc.caveats ? ` — Caveat: ${fc.caveats}` : ''}${fc.evidenceRefs?.length ? ` (Refs: ${fc.evidenceRefs.join(', ')})` : ''}${hasUnresolved ? ` [NEEDS VERIFICATION — UNRESOLVED REFS: ${fc.unresolvedEvidenceRefs?.join(', ')}]` : ''}`,
+          );
+        }
       }
     }
     if (researchSession.audit.candidateAngles && researchSession.audit.candidateAngles.length > 0) {
-      lines.push('- **Candidate Episode Angles:**');
-      for (const ang of researchSession.audit.candidateAngles) {
-        lines.push(
-          `  * **${ang.title}** — Hook: ${ang.audienceHook} | Promise: ${ang.promise} | Unfair Advantage: ${ang.unfairAdvantage}${ang.pillarFit ? ` | Pillar: ${ang.pillarFit}` : ''}`,
-        );
+      const safeAngles = researchSession.audit.candidateAngles
+        .map((ang) => ({
+          ...ang,
+          title: sanitizeEnglishPromptField(ang.title),
+          audienceHook: sanitizeEnglishPromptField(ang.audienceHook),
+          promise: sanitizeEnglishPromptField(ang.promise),
+          unfairAdvantage: sanitizeEnglishPromptField(ang.unfairAdvantage),
+        }))
+        .filter((ang) => Boolean(ang.title));
+      if (safeAngles.length > 0) {
+        lines.push('- **Candidate Episode Angles:**');
+        for (const ang of safeAngles) {
+          lines.push(
+            `  * **${ang.title}** — Hook: ${ang.audienceHook} | Promise: ${ang.promise} | Unfair Advantage: ${ang.unfairAdvantage}${ang.pillarFit ? ` | Pillar: ${ang.pillarFit}` : ''}`,
+          );
+        }
       }
     }
     if (
       researchSession.audit.titleAndHookSignals &&
       researchSession.audit.titleAndHookSignals.length > 0
     ) {
-      lines.push(
-        `- **Title & Hook Signals:** ${researchSession.audit.titleAndHookSignals.join(' · ')}`,
-      );
+      const safeHookSignals = researchSession.audit.titleAndHookSignals
+        .map((s) => sanitizeEnglishPromptField(s))
+        .filter(Boolean);
+      if (safeHookSignals.length > 0) {
+        lines.push(`- **Title & Hook Signals:** ${safeHookSignals.join(' · ')}`);
+      }
     }
     const brief = researchSession.audit.episodeBrief;
     if (brief) {
-      if (brief.unfairAdvantageAngle) {
-        lines.push(`- **Episode Brief Unfair Advantage Angle:** ${brief.unfairAdvantageAngle}`);
+      const safeAngle = sanitizeEnglishPromptField(brief.unfairAdvantageAngle);
+      if (safeAngle) {
+        lines.push(`- **Episode Brief Unfair Advantage Angle:** ${safeAngle}`);
       }
-      if (brief.keyPhysicalMechanisms.length > 0) {
+      const safeMechs = brief.keyPhysicalMechanisms
+        .map((m) => sanitizeEnglishPromptField(m))
+        .filter(Boolean);
+      if (safeMechs.length > 0) {
         lines.push(
-          `- **Core Physical Mechanisms:**\n${brief.keyPhysicalMechanisms.map((m) => `  * ${m}`).join('\n')}`,
+          `- **Core Physical Mechanisms:**\n${safeMechs.map((m) => `  * ${m}`).join('\n')}`,
         );
       }
-      if (brief.commonMisconceptions.length > 0) {
+      const safeMisconceptions = brief.commonMisconceptions
+        .map((m) => sanitizeEnglishPromptField(m))
+        .filter(Boolean);
+      if (safeMisconceptions.length > 0) {
         lines.push(
-          `- **Misconceptions to Clarify Calmly:**\n${brief.commonMisconceptions.map((m) => `  * ${m}`).join('\n')}`,
+          `- **Misconceptions to Clarify Calmly:**\n${safeMisconceptions.map((m) => `  * ${m}`).join('\n')}`,
         );
       }
-      if (brief.openQuestions.length > 0) {
-        lines.push(
-          `- **Honest Open Questions:**\n${brief.openQuestions.map((q) => `  * ${q}`).join('\n')}`,
-        );
+      const safeOpenQ = brief.openQuestions
+        .map((q) => sanitizeEnglishPromptField(q))
+        .filter(Boolean);
+      if (safeOpenQ.length > 0) {
+        lines.push(`- **Honest Open Questions:**\n${safeOpenQ.map((q) => `  * ${q}`).join('\n')}`);
       }
-      if (brief.recommendedTitles.length > 0) {
-        lines.push(
-          `- **Seed Title Directions (<60 chars):** ${brief.recommendedTitles.join(' | ')}`,
-        );
+      const safeTitles = brief.recommendedTitles
+        .map((t) => sanitizeEnglishPromptField(t))
+        .filter(Boolean);
+      if (safeTitles.length > 0) {
+        lines.push(`- **Seed Title Directions (<60 chars):** ${safeTitles.join(' | ')}`);
       }
-      if (brief.recommendedHooks.length > 0) {
-        lines.push(`- **Seed 0–5s Hooks:** ${brief.recommendedHooks.join(' | ')}`);
+      const safeHooks = brief.recommendedHooks
+        .map((h) => sanitizeEnglishPromptField(h))
+        .filter(Boolean);
+      if (safeHooks.length > 0) {
+        lines.push(`- **Seed 0–5s Hooks:** ${safeHooks.join(' | ')}`);
       }
-      if (brief.seoPrimaryKeywords.length > 0) {
-        lines.push(`- **SEO Primary Keywords:** ${brief.seoPrimaryKeywords.join(', ')}`);
+      const safeSeo = brief.seoPrimaryKeywords
+        .map((k) => sanitizeEnglishPromptField(k))
+        .filter(Boolean);
+      if (safeSeo.length > 0) {
+        lines.push(`- **SEO Primary Keywords:** ${safeSeo.join(', ')}`);
       }
     }
     if (researchSession.audit.acceptedVideos.length > 0) {
@@ -2274,8 +2368,9 @@ function formatEnrichedDataPacket(params: {
         `- **Featured Strategic Shortlist (${researchSession.audit.acceptedVideos.length} selected — complete relevant engine dataset preserved above):**`,
       );
       for (const v of researchSession.audit.acceptedVideos) {
+        const safeReason = sanitizeEnglishPromptField(v.reason, 'Relevant benchmark');
         lines.push(
-          `  * [${v.tab}] **${v.title}** — ${v.channel} (${v.views ?? 'n/a'} views${v.viewsPerSub ? `, ${v.viewsPerSub}` : ''}) | ${v.url} — ${v.reason}`,
+          `  * [${v.tab}] **${v.title}** — ${v.channel} (${v.views ?? 'n/a'} views${v.viewsPerSub ? `, ${v.viewsPerSub}` : ''}) | ${v.url} — ${safeReason}`,
         );
       }
     }
@@ -2286,8 +2381,9 @@ function formatEnrichedDataPacket(params: {
           c.subscribers != null ? `${c.subscribers.toLocaleString()} subs` : 'subs n/a';
         const medLabel =
           c.medianViews != null ? `median ${c.medianViews.toLocaleString()} views` : 'median n/a';
+        const safeChReason = sanitizeEnglishPromptField(c.reason, 'Reference authority channel');
         lines.push(
-          `  * **${c.title}** (${subsLabel} · ${medLabel}) — Winning words: ${(c.winningTitleWords ?? []).slice(0, 6).join(', ') || 'n/a'} — ${c.reason}`,
+          `  * **${c.title}** (${subsLabel} · ${medLabel}) — Winning words: ${(c.winningTitleWords ?? []).slice(0, 6).join(', ') || 'n/a'} — ${safeChReason}`,
         );
       }
     }
@@ -2502,12 +2598,14 @@ function formatEnrichedDataPacket(params: {
           `- **Article Excerpt (${cached?.paragraphs.length ? 'cached offline full text' : 'feed body'}${trimmed.truncated ? ', trimmed' : ''}):**\n${trimmed.text}`,
         );
       }
-      if (ann?.note?.trim()) {
-        lines.push(`- **Creator Note:** ${ann.note.trim()}`);
+      const safeStoryNote = sanitizeEnglishPromptField(ann?.note);
+      if (safeStoryNote) {
+        lines.push(`- **Creator Note:** ${safeStoryNote}`);
       }
-      if (cleanQuotes.length > 0) {
+      const safeQuotes = cleanQuotes.map((q) => sanitizeEnglishPromptField(q)).filter(Boolean);
+      if (safeQuotes.length > 0) {
         lines.push('- **Saved Quotes:**');
-        for (const quote of cleanQuotes) lines.push(`  > "${quote}"`);
+        for (const quote of safeQuotes) lines.push(`  > "${quote}"`);
       }
     }
     if (stories.length > visibleStories.length) {

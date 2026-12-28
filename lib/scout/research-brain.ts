@@ -1002,7 +1002,7 @@ export function scoreCandidateCoherence(
     (profile.coreTerms.length >= 2 &&
       matchedTerms.length === 0 &&
       !conceptualAlignment &&
-      !SCIENCE_ANCHOR_RE.test(titleLower));
+      (!SCIENCE_ANCHOR_RE.test(titleLower) || clamped < minThreshold));
 
   return {
     score: clamped,

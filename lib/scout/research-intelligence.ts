@@ -174,26 +174,54 @@ function buildSourceIndex(sources: readonly ExternalWebSource[]): Map<string, Ex
 function collectSnapshotIds(snapshot?: FourEngineResearchSnapshot): Set<string> {
   const ids = new Set<string>();
   if (!snapshot) return ids;
+  const addPyRows = (rows: Array<Record<string, unknown>>, startIndex = 0) => {
+    for (const [idx, row] of rows.entries()) {
+      ids.add(`py_row_${startIndex + idx + 1}`);
+      const vid =
+        typeof row['Video ID'] === 'string'
+          ? row['Video ID'].trim()
+          : typeof row.videoId === 'string'
+            ? row.videoId.trim()
+            : typeof row.video_id === 'string'
+              ? row.video_id.trim()
+              : typeof row.id === 'string'
+                ? row.id.trim()
+                : '';
+      if (vid) ids.add(vid);
+    }
+  };
   for (const r of snapshot.youtubeSearch?.records ?? []) {
     ids.add(r.videoId);
     ids.add(normalizeLookupKey(r.url));
+  }
+  for (const run of snapshot.youtubeSearch?.runs ?? []) {
+    for (const r of run.records ?? []) {
+      ids.add(r.videoId);
+      ids.add(normalizeLookupKey(r.url));
+    }
   }
   for (const r of snapshot.opportunityRadar?.records ?? []) {
     ids.add(r.videoId);
     ids.add(normalizeLookupKey(r.url));
   }
+  for (const run of snapshot.opportunityRadar?.runs ?? []) {
+    for (const r of run.records ?? []) {
+      ids.add(r.videoId);
+      ids.add(normalizeLookupKey(r.url));
+    }
+  }
   for (const ch of snapshot.channelAnalyzer?.channels ?? []) {
     ids.add(ch.channelId);
   }
-  for (const [idx, row] of (snapshot.pythonScout?.records ?? []).entries()) {
-    ids.add(`py_row_${idx + 1}`);
-    const vid =
-      typeof row['Video ID'] === 'string'
-        ? row['Video ID'].trim()
-        : typeof row.videoId === 'string'
-          ? row.videoId.trim()
-          : '';
-    if (vid) ids.add(vid);
+  for (const run of snapshot.channelAnalyzer?.runs ?? []) {
+    for (const ch of run.channels ?? []) {
+      ids.add(ch.channelId);
+    }
+  }
+  const topPy = snapshot.pythonScout?.records ?? [];
+  addPyRows(topPy, 0);
+  for (const run of snapshot.pythonScout?.runs ?? []) {
+    addPyRows(run.records ?? [], topPy.length);
   }
   return ids;
 }

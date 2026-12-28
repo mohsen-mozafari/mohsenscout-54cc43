@@ -290,7 +290,7 @@ class ScoutPythonModule : Module() {
       try {
         ioExecutor.execute {
           try {
-            val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]+"), "-").trim('-').take(120).ifEmpty { "mohsen-scout-export.txt" }
+            val safeName = fileName.replace(Regex("\\.{2,}"), "-").replace(Regex("[^a-zA-Z0-9._-]+"), "-").trim('-', '.').take(120).ifEmpty { "mohsen-scout-export.txt" }
             val cleanMime = mimeType.substringBefore(';').trim().ifEmpty { "text/plain" }
             val bytes = content.toByteArray(StandardCharsets.UTF_8)
             val context = applicationContext()
@@ -342,7 +342,7 @@ class ScoutPythonModule : Module() {
       try {
         ioExecutor.execute {
           try {
-            val safeName = fileName.replace(Regex("[^a-zA-Z0-9._-]+"), "-").trim('-').take(120).ifEmpty { "mohsen-scout-export.txt" }
+            val safeName = fileName.replace(Regex("\\.{2,}"), "-").replace(Regex("[^a-zA-Z0-9._-]+"), "-").trim('-', '.').take(120).ifEmpty { "mohsen-scout-export.txt" }
             val cleanMime = mimeType.substringBefore(';').trim().ifEmpty { "text/plain" }
             val context = applicationContext()
             val exportDir = File(context.filesDir, "scout-exports").canonicalFile
@@ -568,7 +568,8 @@ class ScoutPythonModule : Module() {
         promise.resolve(mapOf("ok" to false, "cancelled" to true))
         return@OnActivityResult
       }
-      Thread {
+      try {
+        ioExecutor.execute {
         try {
           val resolver = applicationContext().contentResolver
           var displayName = "response.json"
@@ -603,7 +604,7 @@ class ScoutPythonModule : Module() {
                 "error" to "حجم فایل انتخاب‌شده بیش از ۴ مگابایت است."
               )
             )
-            return@Thread
+            return@execute
           }
           val bytes = resolver.openInputStream(uri)?.use { input ->
             val out = ByteArrayOutputStream()
@@ -627,7 +628,7 @@ class ScoutPythonModule : Module() {
                 "error" to "امکان باز کردن محتوای فایل انتخاب‌شده وجود ندارد."
               )
             )
-            return@Thread
+            return@execute
           }
           val rawText = String(bytes, StandardCharsets.UTF_8)
           val text = if (rawText.startsWith("\uFEFF")) rawText.substring(1) else rawText
@@ -663,7 +664,15 @@ class ScoutPythonModule : Module() {
             )
           )
         }
-      }.start()
+        }
+      } catch (rejected: RejectedExecutionException) {
+        promise.resolve(
+          mapOf(
+            "ok" to false,
+            "error" to "امکان خواندن فایل در این لحظه وجود ندارد."
+          )
+        )
+      }
     }
 
     OnDestroy {

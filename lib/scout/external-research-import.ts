@@ -148,7 +148,9 @@ function tryParseJsonCandidate(
   | { status: 'forbidden'; error: string }
   | { status: 'invalid' } {
   try {
-    const reviverState: { forbiddenKey: string | null } = { forbiddenKey: null };
+    const reviverState: { forbiddenKey: string | null } = {
+      forbiddenKey: null,
+    };
     const parsed: unknown = JSON.parse(candidate, (key, value: unknown) => {
       if (key && FORBIDDEN_JSON_KEYS.has(key.toLowerCase())) {
         reviverState.forbiddenKey = key;
@@ -165,7 +167,10 @@ function tryParseJsonCandidate(
     if (!obj) return { status: 'invalid' };
     const badKey = containsForbiddenKey(obj);
     if (badKey) {
-      return { status: 'forbidden', error: `کلید ناامن (${badKey}) در پاسخ JSON مسدود شد.` };
+      return {
+        status: 'forbidden',
+        error: `کلید ناامن (${badKey}) در پاسخ JSON مسدود شد.`,
+      };
     }
     return { status: 'ok', data: obj };
   } catch {
@@ -187,7 +192,10 @@ export function extractJsonPayloadFromImportText(rawText: string):
     return { ok: false, error: 'متن ورودی خالی است.' };
   }
   if (utf8ByteSize(cleaned) > 4_000_000) {
-    return { ok: false, error: 'حجم پاسخ بیش از حد مجاز (۴ مگابایت UTF-8) است.' };
+    return {
+      ok: false,
+      error: 'حجم پاسخ بیش از حد مجاز (۴ مگابایت UTF-8) است.',
+    };
   }
 
   const baseCandidates: string[] = [cleaned];
@@ -1918,6 +1926,7 @@ export function validateAndImportCurationResponse(params: {
   }
 
   // BUG-11: Reconcile engineCoverage.relevantCount against actual valid selectedRecords after filtering fake/conflicting/duplicate IDs
+  let unaccountedRejectedCount = 0;
   if (parsed.data.engineCoverage && parsed.data.engineCoverage.length > 0) {
     const actualSelectedByEngine: Record<EngineId, number> = {
       youtubeSearch: acceptedVideos.filter((v) => v.tab === 'youtubeSearch').length,
@@ -1945,6 +1954,7 @@ export function validateAndImportCurationResponse(params: {
         );
       }
       if (cov.rejectedCount > actualRejected) {
+        unaccountedRejectedCount += cov.rejectedCount - actualRejected;
         warnings.push(
           `هشدار پوشش ردشده‌ها برای ${cov.engineId}: rejectedCount (${cov.rejectedCount}) از تعداد rejectedRecords (${actualRejected}) بیشتر است.`,
         );
@@ -2033,6 +2043,9 @@ export function validateAndImportCurationResponse(params: {
     webFindings,
     factClaims: verifiedClaims,
     unresolvedClaimRefsCount,
+    ...(typeof unaccountedRejectedCount === 'number' && unaccountedRejectedCount > 0
+      ? { unaccountedRejectedCount }
+      : {}),
     engineCoverage: parsed.data.engineCoverage,
     crossEngineInsights: parsed.data.crossEngineInsights,
     channelInsights: parsed.data.channelInsights,
@@ -2121,7 +2134,12 @@ export function validateAndImportFollowupResponse(params: {
 } {
   const extracted = extractJsonPayloadFromImportText(params.rawText);
   if (!extracted.ok) {
-    return { ok: false, externalSources: [], errors: [extracted.error], warnings: [] };
+    return {
+      ok: false,
+      externalSources: [],
+      errors: [extracted.error],
+      warnings: [],
+    };
   }
   const envCheck = validateEnvelopeMatch({
     data: extracted.data,
@@ -2132,7 +2150,12 @@ export function validateAndImportFollowupResponse(params: {
     expectedRoundIndex: params.expectedRoundIndex,
   });
   if (envCheck.errors.length > 0) {
-    return { ok: false, externalSources: [], errors: envCheck.errors, warnings: envCheck.warnings };
+    return {
+      ok: false,
+      externalSources: [],
+      errors: envCheck.errors,
+      warnings: envCheck.warnings,
+    };
   }
   let droppedBlankGapTemplates = 0;
   const sanitizedFollowupData: Record<string, unknown> = { ...extracted.data };
@@ -2203,7 +2226,12 @@ export function validateAndImportFollowupResponse(params: {
     }
   }
   if (followupQueryErrors.length > 0) {
-    return { ok: false, externalSources: [], errors: followupQueryErrors, warnings };
+    return {
+      ok: false,
+      externalSources: [],
+      errors: followupQueryErrors,
+      warnings,
+    };
   }
 
   let invalidRefsRejected = 0;
@@ -2519,8 +2547,8 @@ export function validateAndImportScriptAuditResponse(params: {
   }
   if (
     typeof parsed.data.humanAuthenticityScore === 'number' &&
-    parsed.data.overallScore >= 85 &&
-    parsed.data.humanAuthenticityScore < 40
+    parsed.data.overallScore >= 80 &&
+    parsed.data.humanAuthenticityScore < 50
   ) {
     consistencyErrors.push(
       `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با humanAuthenticityScore پایین (${parsed.data.humanAuthenticityScore}) هم‌خوانی ندارد.`,
