@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
 import test from 'node:test';
 import {
   buildSharedExactConstraintsText,
@@ -629,4 +630,71 @@ void test('Humanizer false positives reduced, CosyVoice Fast Split/Text Normaliz
     }),
   );
   assert.equal(matrix.rows[0]?.unresolvedRefs.length, 0);
+});
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === 'object' && v !== null && !Array.isArray(v);
+}
+
+void test('npm ci lockfile includes all cross-platform optionalDependencies, devDependencies, and resolved integrity metadata', async () => {
+  const [pkgRaw, lockRaw] = await Promise.all([
+    readFile(new URL('../package.json', import.meta.url), 'utf8'),
+    readFile(new URL('../package-lock.json', import.meta.url), 'utf8'),
+  ]);
+  const pkgParsed: unknown = JSON.parse(pkgRaw);
+  const lockParsed: unknown = JSON.parse(lockRaw);
+  assert.ok(isRecord(pkgParsed) && isRecord(lockParsed));
+  const deps = isRecord(pkgParsed.dependencies) ? pkgParsed.dependencies : {};
+  const devDeps = isRecord(pkgParsed.devDependencies) ? pkgParsed.devDependencies : {};
+  const packages = isRecord(lockParsed.packages) ? lockParsed.packages : {};
+
+  for (const dep of [...Object.keys(deps), ...Object.keys(devDeps)]) {
+    const entry = packages[`node_modules/${dep}`];
+    assert.ok(
+      isRecord(entry) && typeof entry.version === 'string' && entry.version.length > 0,
+      `Missing top-level package-lock.json entry for ${dep}`,
+    );
+  }
+
+  const missingOptional: string[] = [];
+  const missingResolved: string[] = [];
+
+  for (const [pkgPath, meta] of Object.entries(packages)) {
+    if (!pkgPath || !isRecord(meta)) continue;
+    if (
+      meta.link !== true &&
+      meta.inBundle !== true &&
+      (typeof meta.resolved !== 'string' || typeof meta.integrity !== 'string')
+    ) {
+      missingResolved.push(pkgPath);
+    }
+    const optDeps = isRecord(meta.optionalDependencies) ? meta.optionalDependencies : {};
+    for (const optName of Object.keys(optDeps)) {
+      const parts = pkgPath.split('node_modules/');
+      let resolvedInTree = false;
+      for (let i = parts.length; i >= 1; i -= 1) {
+        const base = parts.slice(0, i).join('node_modules/');
+        const prefix = base && !base.endsWith('/') ? `${base}/` : base;
+        const candidate = `${prefix}node_modules/${optName}`;
+        if (candidate in packages) {
+          resolvedInTree = true;
+          break;
+        }
+      }
+      if (!resolvedInTree) {
+        missingOptional.push(`${pkgPath} -> ${optName}`);
+      }
+    }
+  }
+
+  assert.deepEqual(
+    missingOptional,
+    [],
+    `Cross-platform optionalDependencies missing from package-lock.json (breaks npm ci on Node 24/npm 11): ${missingOptional.slice(0, 10).join(', ')}`,
+  );
+  assert.deepEqual(
+    missingResolved,
+    [],
+    `Non-bundled package-lock.json entries missing resolved/integrity: ${missingResolved.slice(0, 10).join(', ')}`,
+  );
 });
