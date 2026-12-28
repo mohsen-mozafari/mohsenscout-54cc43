@@ -1172,15 +1172,44 @@ export const SHARED_AI_CLICHE_RULES: readonly ClicheRule[] = [
   },
   {
     id: 'triple-negation-trailer',
-    label: 'trailer cadence (Not X. Not Y. Just Z.)',
+    label: 'trailer cadence (Not X. Not Y. Just Z. / Stack of No’s)',
     regex:
-      /\bnot\s+(?:a|an|the)?\s*[a-z]{2,20}\.\s+not\s+(?:a|an|the)?\s*[a-z]{2,20}\.\s+(?:just|only)\b/gi,
+      /\bnot\s+(?:a|an|the)?\s*[a-z]{2,20}\.\s+not\s+(?:a|an|the)?\s*[a-z]{2,20}\.\s+(?:just|only)\b|\bno\s+[a-z][a-z'’ -]{1,28}\.\s+no\s+[a-z][a-z'’ -]{1,28}\.(?:\s+no\s+[a-z][a-z'’ -]{1,28}\.)?\s+(?:just|only)\b/gi,
     replacementEn: 'state directly what the object or signal actually is',
+  },
+  {
+    id: 'sentence-split-negative-parallelism',
+    label: 'sentence-split negative parallelism ("It is not just X. It is Y.")',
+    regex:
+      /\b(?:it(?:'s|’s|\s+is)|this(?:'s|’s|\s+is)|that(?:'s|’s|\s+is))\s+not\s+(?:just|merely|simply|only)\s+[^.!?\n]{2,70}[.!?]\s+(?:it(?:'s|’s|\s+is)|this(?:'s|’s|\s+is)|that(?:'s|’s|\s+is))\s+/gi,
+    replacementEn: 'state the stronger claim once directly without a two-sentence contrast formula',
+  },
+  {
+    id: 'evolving-arc-template',
+    label: 'formulaic transition ("what starts as X quickly evolves/turns into Y")',
+    regex:
+      /\bwhat\s+(?:starts?|began|begins?)\s+as\s+[^.!?\n]{2,60}\s+(?:quickly|soon|ultimately|eventually|rapidly)\s+(?:evolves?|turns?|becomes?|grows?|shifts?)\s+into\b/gi,
+    replacementEn: 'state the physical progression or finding step by step without formula framing',
+  },
+  {
+    id: 'quiet-reshaping-puffery',
+    label: 'WP:AISIGNS puffery ("quietly/silently reshaped" / "stands as a quiet triumph")',
+    regex:
+      /\b(?:quietly|silently)\s+(?:reshap(?:e|es|ed|ing)|rewrot(?:e)|rewriting|redefin(?:e|es|ed|ing)|transform(?:s|ed|ing)?)\b|\bstands?\s+as\s+a\s+(?:[a-z]+\s+)?(?:testament|triumph|milestone|monument|beacon|reminder)\b/gi,
+    replacementEn: 'describe the specific measurable result plainly',
+  },
+  {
+    id: 'here-is-the-thing',
+    label: 'crutch opener / closer ("here is the thing" / "one unavoidable truth")',
+    regex:
+      /\bhere(?:'s|’s|\s+is)\s+the\s+(?:thing|catch|twist)\b|\bleaving\s+us\s+with\s+(?:one|a\s+single)\s+(?:unavoidable|inescapable|clear|simple)\s+(?:truth|question|conclusion|fact)\b/gi,
+    replacementEn: 'move directly into the next clue, limit, or open scientific question',
   },
 ];
 
 export const FALSE_AGENCY_PATTERNS: readonly RegExp[] = [
-  /\bthe\s+(?:data|paper|study|universe|math|equation|evidence|model|spectrum|signal|light|gravity|space)\s+(?:refuses?|wants?|decides?|whispers?|screams?|tells?\s+us\s+a\s+story|demands?|chooses?|knows?|remembers?)\b/gi,
+  /\bthe\s+(?:data|paper|study|universe|math|equation|evidence|model|spectrum|signal|starlight|light|gravity|space|cosmos)\s+(?:refuses?|wants?|decides?|whispers?|screams?|tells?\s+us\s+a\s+story|demands?|chooses?|knows?|remembers?)\b/gi,
+  /\b(?:the\s+)?(?:data|paper|study|universe|math|equation|evidence|model|spectrum|signal|starlight|light|gravity|space|cosmos)\s+(?:[a-z]+\s+){0,2}(?:whispering|screaming|refusing|deciding|demanding|waiting|remembering|telling\s+us)\b/gi,
   /\bhistory\s+remembers\b|\bnature\s+refuses\b|\bphysics\s+demands\b/gi,
 ];
 
@@ -1260,7 +1289,7 @@ export function buildOptimizedCosyVoiceMasterText(): string {
     '### One-Line Audio Fixes (append ONE only for a real synthesis flaw)',
     ...COSYVOICE_FIX_SNIPPETS.map((f) => `- \`${f.id}\`: ${f.enSnippet}`),
     '',
-    '- **Disclosure Note:** Self-voice clone alone + stylized 2D graphics normally need no AI disclosure; realistic synthetic scenes, altered real footage, simulated real-person speech, or prominent AI-generated music DO require YouTube Studio disclosure — verify current Studio policy.',
+    '- **Disclosure Note:** Self-voice clone + stylized 2D graphics normally need no AI disclosure (verify current Studio exceptions on sensitive topics/C2PA live); realistic synthetic scenes, altered real footage, simulated real-person speech, or prominent AI-generated music DO require YouTube Studio disclosure.',
   ].join('\n');
 }
 
@@ -1285,15 +1314,12 @@ export function buildCompactChannelIdentityMasterText(params: {
   const levelMeta = getProductionLevelMeta(params.productionLevel);
   return [
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — COMPACT CORE)',
-    '**HOW TO USE THIS REFERENCE:** Create **Investigative Space-Science Entertainment** (`Show How We Know`) — scientific at its core, cinematic in experience, playful when appropriate. Never copy internal labels into narration or write a dry textbook.',
-    `- **Identity & Boundaries:** ${CHANNEL_IDENTITY.workingName} | **Niche:** ${CHANNEL_IDENTITY.niche} (global English curious youth & adults; family-appropriate, NOT childish, NO fixed host/mascot, NO clickbait/conspiracy/UFO-belief/routine news). **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | ${CHANNEL_IDENTITY.viewerExperience}.`,
-    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}**) | ${CHANNEL_IDENTITY.personality} Use flexible story-led pacing (\`Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding\`), everyday analogies without dry stat dumps, honest \`What We Know / What It Means / What We Still Don't Know\` separation, and dry earned wit (never in tragedy).`,
-    `- **Life/UAP Boundary & Non-Imitation:** ${CHANNEL_IDENTITY.uapBoundary} Never clone Kurzgesagt, Astrum, SEA, PBS Space Time, Melodysheep, Cool Worlds, or Anton Petrov — win via case-led curiosity + visible evidence + independent 2D clarity.`,
-    `- **Channel-Wide Portfolio Context (Catalog Only):** 3 pillars (!= playlists) — Defies Expectations (~40%), Worlds Beyond Earth (~35%), Cosmic Mysteries & New Evidence (~25%) | ~75% evergreen / ~25% fresh across catalog (flexible).`,
-    `- **This Single Video's Active Brief:** Pillar **${pillarMeta.enLabel}** (${pillarMeta.enDirective}) | Mode **${modeMeta.enLabel}** (${modeMeta.enDirective}) | Scope **${levelMeta.enLabel}**.`,
-    `- **Arc & Epistemic Layers:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | Separate **${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}**. Source hierarchy: peer-reviewed/raw data > NASA/ESA/JPL/STScI/ESO/SETI > mission briefings > news context only.`,
-    `- **Visuals & Licensing:** Cinematic Documentary + 2D Scientific Animation (Evidence / Explanation / Reconstruction; **NO fixed color palette/hex before final design**, no mandatory 3D, no competitor cloning). Overlays: ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **ESA general terms exclude commercial/entertainment use without written permission unless explicitly \`CC BY-SA 3.0 IGO\`**; **ESA/Webb \`CC BY 4.0\` (unless item-page exception; excludes logos/music/papers/code/identifiable persons)** requires visible on-screen or end-credit attribution.`,
-    `- **YouTube Policy & SEO (Live-Verify Baseline — Never Freeze Static Rules):** ${CHANNEL_IDENTITY.monetizationPolicy} Honest Title+Thumb+0–5s Hook tuned to current YouTube discovery signals. Subtle earned humor only (NO quota; skip on tragedy).`,
+    `**HOW TO USE THIS REFERENCE:** ${CHANNEL_IDENTITY.niche} — **${CHANNEL_IDENTITY.positioning}** (\`${CHANNEL_IDENTITY.editorialRule}\`) — Scientific at Its Core, Cinematic in Experience, Playful When Appropriate; never a textbook or internal-label dump.`,
+    `- **Identity & Boundaries:** ${CHANNEL_IDENTITY.workingName} | ${CHANNEL_IDENTITY.promise} | Audience: global curious non-specialists (family-safe, NO mascot, NO clickbait/conspiracy/UFO-belief/routine news; UAP physics-only). Never clone Kurzgesagt, Astrum, SEA, PBS Space Time, Melodysheep, Cool Worlds, or Anton Petrov.`,
+    `- **Channel-Wide Portfolio Context (~75% evergreen / ~25% timely across ALL uploads, NOT per video) & This Single Video's Active Brief:** Pillar **${pillarMeta.enLabel}** (${pillarMeta.enDirective}) · Mode **${modeMeta.enLabel}** · Scope **${levelMeta.enLabel}**. Values: ${CHANNEL_IDENTITY.coreValues.join(', ')} + **${CHANNEL_IDENTITY.epistemicStandard}**. Dry earned wit only (zero fixed quota; NEVER in tragedy).`,
+    `- **Arc & Sources:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | Separate **${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}**. Priority: peer-reviewed/raw > NASA/ESA/JPL/STScI/ESO/SETI > mission brief > news context only.`,
+    `- **2D Visuals & Licensing:** Cinematic + 2D animation (DO NOT lock a fixed color palette; overlays: ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}). **ESA general terms exclude commercial/entertainment use without permission unless \`CC BY-SA 3.0 IGO\`**; **ESA/Webb \`CC BY 4.0\`** needs visible on-screen/end-credit attribution (excludes logos/music/code/identifiable persons).`,
+    `- **Live Policy/SEO:** Verify **Inauthentic Content** (noun-swap test), **Altered/Synthetic Content** disclosure, **EDSA**, commercial TTS/music & live YouTube SEO before upload (2025/2026 = baseline only).`,
   ].join('\n');
 }
 

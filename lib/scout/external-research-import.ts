@@ -1103,7 +1103,7 @@ function validateEnvelopeMatch(params: {
   const allowedIds = Array.from(
     new Set(
       [params.expectedRequestId, ...(params.acceptedRequestIds ?? [])]
-        .map((id) => id.trim())
+        .map((id) => (typeof id === 'string' ? id.trim() : ''))
         .filter(Boolean),
     ),
   );
@@ -1190,11 +1190,13 @@ function normalizeChannelTargets(
 function normalizeWebSources(
   rawSources: Array<z.infer<typeof externalSourceSchema>>,
   warnings: string[],
-): ExternalWebSource[] {
+): { sources: ExternalWebSource[]; rejectedUnsafeCount: number } {
   const seen = new Set<string>();
   const out: ExternalWebSource[] = [];
+  let rejectedUnsafeCount = 0;
   for (const src of rawSources) {
     if (!isSafeHttpUrl(src.url)) {
+      rejectedUnsafeCount += 1;
       warnings.push(`لینک ناامن یا نامعتبر رد شد: ${src.url}`);
       continue;
     }
@@ -1244,7 +1246,7 @@ function normalizeWebSources(
       verificationStatus: 'ai_reported_unverified',
     });
   }
-  return out;
+  return { sources: out, rejectedUnsafeCount };
 }
 
 export interface DiscoveryImportValidationResult {
@@ -1521,6 +1523,7 @@ export interface CurationImportValidationResult {
   matchedRequestId?: string;
   externalSources: ExternalWebSource[];
   invalidRefsRejected: number;
+  rejectedExternalUrlsCount?: number;
   errors: string[];
   warnings: string[];
 }
@@ -1958,7 +1961,9 @@ export function validateAndImportCurationResponse(params: {
     }
   }
 
-  const externalSources = normalizeWebSources(parsed.data.externalSources, warnings);
+  const normalizedExt = normalizeWebSources(parsed.data.externalSources, warnings);
+  const externalSources = normalizedExt.sources;
+  const rejectedExternalUrlsCount = normalizedExt.rejectedUnsafeCount;
   for (const src of externalSources) {
     knownEvidenceIds.add(src.url);
     if (src.canonicalUrl) knownEvidenceIds.add(src.canonicalUrl);
@@ -2087,6 +2092,7 @@ export function validateAndImportCurationResponse(params: {
     matchedRequestId: envCheck.matchedRequestId,
     externalSources,
     invalidRefsRejected,
+    rejectedExternalUrlsCount,
     errors: [],
     warnings,
   };
@@ -2109,6 +2115,7 @@ export function validateAndImportFollowupResponse(params: {
   validatedRejectedRecords?: RejectedResearchItem[];
   unresolvedClaimRefsCount?: number;
   invalidRefsRejected?: number;
+  rejectedExternalUrlsCount?: number;
   errors: string[];
   warnings: string[];
 } {
@@ -2199,7 +2206,10 @@ export function validateAndImportFollowupResponse(params: {
     return { ok: false, externalSources: [], errors: followupQueryErrors, warnings };
   }
 
-  const externalSources = normalizeWebSources(parsed.data.externalSources ?? [], warnings);
+  let invalidRefsRejected = 0;
+  const normalizedFollowupExt = normalizeWebSources(parsed.data.externalSources ?? [], warnings);
+  const externalSources = normalizedFollowupExt.sources;
+  const rejectedExternalUrlsCount = normalizedFollowupExt.rejectedUnsafeCount;
   const channels = normalizeChannelTargets(parsed.data.channelAnalyzerTargets ?? [], warnings);
   const hasYtQuery = Boolean(parsed.data.youtubeSearch?.query.trim());
   const hasRadarQuery = Boolean(parsed.data.opportunityRadar?.query.trim());
@@ -2242,6 +2252,8 @@ export function validateAndImportFollowupResponse(params: {
     return {
       ok: false,
       externalSources: [],
+      invalidRefsRejected,
+      rejectedExternalUrlsCount,
       errors: [
         'پاسخ تکمیلی هیچ کوئری جدید، هدف کانال جدید، منبع وب جدید یا گزارش رفع شکاف (gapProgress) ندارد.',
       ],
@@ -2251,7 +2263,6 @@ export function validateAndImportFollowupResponse(params: {
 
   // Red-Team #21: Validate follow-up evidenceRefs and rejectedRecords against snapshot + web sources when provided
   let unresolvedClaimRefsCount = 0;
-  let invalidRefsRejected = 0;
   const knownEvidenceIds = new Set<string>();
   const ytIds = new Set<string>();
   const radarIds = new Set<string>();
@@ -2378,6 +2389,7 @@ export function validateAndImportFollowupResponse(params: {
     validatedRejectedRecords,
     unresolvedClaimRefsCount,
     invalidRefsRejected,
+    rejectedExternalUrlsCount,
     errors: [],
     warnings,
   };
@@ -2485,6 +2497,23 @@ export function validateAndImportScriptAuditResponse(params: {
     } else {
       warnings.push(
         `هشدار مقیاس امتیاز پالیسی: امتیاز کل ${parsed.data.overallScore} است ولی policyRiskScore=${effectivePolicyScore} گزارش شده (اگر AI به اشتباه مقیاس «ریسک کمتر = عدد کمتر» را نوشته، ایمنی پالیسی بالاست؛ طبق قرارداد ۱۰۰ یعنی کاملاً ایمن).`,
+      );
+    }
+  }
+  if (
+    typeof effectiveDetectionScore === 'number' &&
+    parsed.data.overallScore >= 80 &&
+    effectiveDetectionScore < 50
+  ) {
+    const hasExplicitHumanAuthenticityScore =
+      typeof parsed.data.humanAuthenticityScore === 'number';
+    if (criticalIssuesCount > 0) {
+      consistencyErrors.push(
+        `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با امتیاز اصالت انسانی پایین (${effectiveDetectionScore}) و وجود خطای بحرانی هم‌خوانی ندارد.`,
+      );
+    } else if (!hasExplicitHumanAuthenticityScore) {
+      warnings.push(
+        `هشدار مقیاس امتیاز ضدتشخیص: امتیاز کل ${parsed.data.overallScore} است ولی detectionRiskScore=${effectiveDetectionScore} گزارش شده (اگر AI به اشتباه مقیاس «ریسک کمتر = عدد کمتر» را نوشته، اصالت انسانی بالاست؛ طبق قرارداد ۱۰۰ یعنی کاملاً انسانی).`,
       );
     }
   }
@@ -2617,6 +2646,13 @@ export function validateAndImportScriptAuditResponse(params: {
         );
       }
     }
+  }
+  if (!parsed.data.livePolicyChecks || parsed.data.livePolicyChecks.length === 0) {
+    warnings.push(
+      parsed.data.overallScore >= 90 || parsed.data.verdictLabel === 'pass'
+        ? `هشدار ممیزی سیاست زنده: امتیاز ${parsed.data.overallScore} (${parsed.data.verdictLabel ?? 'audit'}) بدون هیچ گزارش livePolicyChecks ثبت شد — بررسی زنده YPP/SEO/Altered Content/ESA پیش از انتشار الزامی است.`
+        : 'گزارش livePolicyChecks در خروجی ممیزی خالی است — انطباق زنده سئو، YPP، افشای محتوای مصنوعی و مجوزهای تصویر را دستی بررسی کن.',
+    );
   }
   if (consistencyErrors.length > 0) {
     return { ok: false, errors: consistencyErrors, warnings };

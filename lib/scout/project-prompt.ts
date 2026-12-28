@@ -1178,22 +1178,25 @@ function buildDataAudit(params: {
       (researchSession.researchSnapshot.pythonScout?.records?.length ?? 0) > 0 ||
       (researchSession.researchSnapshot.channelAnalyzer?.channels?.length ?? 0) > 0),
   );
+  const hasLocalScienceVerification = stories.length > 0 || autoMatchedSpaceCount > 0;
   const hasAnyLocalVerification =
-    stories.length > 0 ||
+    hasLocalScienceVerification ||
     videos.length > 0 ||
-    autoMatchedSpaceCount > 0 ||
     autoMatchedBenchmarkVideoCount > 0 ||
     hasLocalSnapshotRecords;
   const hasOnlyAiReportedSources =
     !hasAnyLocalVerification && (sessionSourceTotal > 0 || sessionExternalSources.length > 0);
+  const hasUnverifiedAiScienceOnly =
+    !hasLocalScienceVerification &&
+    (sessionSourceTotal > 0 || sessionExternalSources.length > 0 || sessionWebFindings.length > 0);
 
   if (researchSession) {
     if (sessionExternalSources.length > 0) {
-      score += hasAnyLocalVerification ? 8 : 4;
+      score += hasLocalScienceVerification ? 8 : 4;
       gaps.push({
         id: 'external-web-sources',
-        severity: hasAnyLocalVerification ? 'info' : 'warning',
-        resolved: hasAnyLocalVerification,
+        severity: hasLocalScienceVerification ? 'info' : 'warning',
+        resolved: hasLocalScienceVerification,
         labelFa: `${sessionExternalSources.length} منبع وب گزارش‌شده توسط AI خارجی در جلسه تحقیق ذخیره شده (اپ مستقلاً آن را تأیید نکرده است — قبل از ضبط لینک را دستی بررسی کن).`,
         promptNoteEn: `${sessionExternalSources.length} external web source(s) reported by external AI (ai_reported_unverified — verify independently before recording).`,
       });
@@ -1242,18 +1245,21 @@ function buildDataAudit(params: {
   });
 
   const rawReadinessScore = Math.max(0, Math.min(100, Math.round(score)));
-  const readinessScore = hasOnlyAiReportedSources
-    ? Math.min(64, rawReadinessScore)
-    : rawReadinessScore;
+  const readinessScore =
+    hasOnlyAiReportedSources || hasUnverifiedAiScienceOnly
+      ? Math.min(64, rawReadinessScore)
+      : rawReadinessScore;
   const readinessLevel: ProjectDataAudit['readinessLevel'] =
     readinessScore >= 65 ? 'strong' : readinessScore >= 35 ? 'moderate' : 'weak';
   const readinessLabelFa = hasOnlyAiReportedSources
     ? 'آمادگی متوسط (فقط منابع گزارش‌شده توسط AI خارجی) — پیش از ضبط لینک‌ها را دستی بررسی کن'
-    : readinessLevel === 'strong'
-      ? 'آماده تولید — داده‌های تحقیق کافی است (فکت‌چک نهایی قبل از ضبط)'
-      : readinessLevel === 'moderate'
-        ? 'آمادگی متوسط — برای بالاتر رفتن، منبع یا «تحقیق خودکار» اضافه کن'
-        : 'داده ناقص — روی «تحقیق خودکار» بزن تا منبع و ویدئو پیدا شود';
+    : hasUnverifiedAiScienceOnly
+      ? 'آمادگی متوسط (بنچمارک ویدئو محلی است اما منابع علمی وب فقط گزارش AI خارجی هستند — پیش از ضبط بررسی کن)'
+      : readinessLevel === 'strong'
+        ? 'آماده تولید — داده‌های تحقیق کافی است (فکت‌چک نهایی قبل از ضبط)'
+        : readinessLevel === 'moderate'
+          ? 'آمادگی متوسط — برای بالاتر رفتن، منبع یا «تحقیق خودکار» اضافه کن'
+          : 'داده ناقص — روی «تحقیق خودکار» بزن تا منبع و ویدئو پیدا شود';
 
   const verifiedUrls = new Set<string>();
   const uniqueStorySources = new Set<string>();
@@ -1661,10 +1667,16 @@ function formatEnrichedDataPacket(params: {
   extractUrlsFromText(project.name, 'Creator topic reference link');
   extractUrlsFromText(project.description ?? '', 'Creator brief reference link');
 
+  const englishPacketName = normalizeTextForEnglishPrompt(
+    project.name,
+    'Space Science Episode (Persian title omitted — infer focus from attached data)',
+  );
+  const englishPacketDesc = normalizeTextForEnglishPrompt(project.description, '');
+
   const isManualPacket = isManualMode;
   const lines: string[] = isManualPacket
     ? [
-        `### Creator Topic: ${project.name}`,
+        `### Creator Topic: ${englishPacketName}`,
         `- **Mode:** Manual Topic-Only (ZERO internal app research engines attached).`,
         `- **Snapshot Date:** ${capturedAtIso}`,
         ...(stories.length > 0 || videos.length > 0 || allowlistedUrls.length > 0
@@ -1674,7 +1686,7 @@ function formatEnrichedDataPacket(params: {
           : []),
       ]
     : [
-        `### Project: ${project.name}`,
+        `### Project: ${englishPacketName}`,
         `- **Packet Snapshot Date:** ${capturedAtIso} (video stats recorded at/before this snapshot; always verify whether newer papers or measurements exist).`,
         `- **Linked Project Contents:** ${stories.length} linked news/research article(s), ${videos.length} linked reference YouTube video(s).`,
         ...(researchSession
@@ -1686,11 +1698,11 @@ function formatEnrichedDataPacket(params: {
           : []),
         `- **Source Diversity:** ${uniqueOutlets.length} linked outlet(s) (${officialOutlets.length} official agency source(s)), ${uniqueChannels.length} linked channel(s), ${allowlistedUrls.length} packet URL(s).`,
       ];
-  if (project.description?.trim()) {
+  if (englishPacketDesc) {
     lines.push(
       isManualPacket
-        ? `- **Creator Brief / Angle / Notes / Pasted Material:** ${project.description.trim()}`
-        : `- **Creator Project Brief:** ${project.description.trim()}`,
+        ? `- **Creator Brief / Angle / Notes / Pasted Material:** ${englishPacketDesc}`
+        : `- **Creator Project Brief:** ${englishPacketDesc}`,
     );
   }
   if (liveResearchSummary) {
@@ -2101,12 +2113,13 @@ function formatEnrichedDataPacket(params: {
         wf.doi ? `DOI=${wf.doi}` : '',
         wf.arxivId ? `arXiv=${wf.arxivId}` : '',
       ].filter(Boolean);
+      const keyFactText = typeof wf.keyFact === 'string' ? wf.keyFact.trim() : '';
       const supportsNote =
-        matchedExt?.supportsClaim && !wf.keyFact.includes(matchedExt.supportsClaim)
+        matchedExt?.supportsClaim && !keyFactText.includes(matchedExt.supportsClaim)
           ? ` | Supports: ${matchedExt.supportsClaim}`
           : '';
       lines.push(
-        `- [${label}${peerNote} | ai_reported_unverified] **${wf.title}** (${wf.sourceName}${dateParts.length ? `, ${dateParts.join(', ')}` : ''}): ${wf.keyFact}${supportsNote}${wf.caveats ? ` (Caveat: ${wf.caveats})` : ''} | ${wf.url}`,
+        `- [${label}${peerNote} | ai_reported_unverified] **${wf.title}** (${wf.sourceName ?? 'External'}${dateParts.length ? `, ${dateParts.join(', ')}` : ''})${keyFactText ? `: ${keyFactText}` : ''}${supportsNote}${wf.caveats ? ` (Caveat: ${wf.caveats})` : ''} | ${wf.url}`,
       );
     }
     const extraExternalSources = researchSession.externalSources.filter((src) => {
@@ -2157,7 +2170,7 @@ function formatEnrichedDataPacket(params: {
       researchSession.externalSources.length === 0
     ) {
       lines.push(
-        `- No external web findings imported yet. Independently verify primary scientific sources (NASA, ESA, JPL, STScI, NSO, EHT, CERN, peer-reviewed journals, and clearly labeled arXiv preprints) for "${project.name}".`,
+        `- No external web findings imported yet. Independently verify primary scientific sources (NASA, ESA, JPL, STScI, NSO, EHT, CERN, peer-reviewed journals, and clearly labeled arXiv preprints) for "${englishPacketName}".`,
       );
     }
 
@@ -2923,6 +2936,20 @@ function formatEnrichedDataPacket(params: {
   return lines.join('\n');
 }
 
+function normalizeTextForEnglishPrompt(raw: string | undefined, fallback = ''): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return fallback;
+  const cleaned = trimmed
+    .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+    .replace(/\s+/g, ' ')
+    .replace(/^[\s\-–—:,;|/()]+|[\s\-–—:,;|/()]+$/g, '')
+    .trim();
+  if (/[A-Za-z0-9]{2,}/.test(cleaned)) {
+    return cleaned;
+  }
+  return fallback;
+}
+
 function cleanEnLine(raw?: string, maxLen = 260): string {
   const cleaned = (raw ?? '')
     .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
@@ -3090,19 +3117,33 @@ function buildRoleSection(
         '- **LOCKED WINNER CONTRACT (ZERO RE-PITCHING):** The creator ALREADY selected this winning packaging in Phase 1. **DO NOT** re-pitch Option A/B/C alternatives or silently swap out the locked Title/Angle, Thumbnail Text/Visual, or 0–5s Opening Hook. Write the entire script to pay off this exact promise. *(Only exception: if live primary-source verification uncovers a direct factual error in the locked wording, flag `[LOCKED HANDOFF FACT WARNING]` in your Audit Report and keep the correction minimal.)*',
       );
     }
-    if (!angleClean && !phase2Handoff?.openingHook?.trim()) {
-      const briefAngle = episodeBriefFallback?.unfairAdvantageAngle?.trim();
+    const missingLockFields: string[] = [];
+    if (!angleClean) missingLockFields.push('Title / Angle');
+    if (!phase2Handoff?.thumbnailText?.trim()) missingLockFields.push('Thumbnail Text');
+    if (!phase2Handoff?.openingHook?.trim()) missingLockFields.push('0–5s Spoken Hook');
+    if (!phase2Handoff?.openingCode?.trim()) missingLockFields.push('CosyVoice Opening Code');
+
+    if (handoffLines.length === 0) {
+      const briefAngle = normalizeTextForEnglishPrompt(
+        episodeBriefFallback?.unfairAdvantageAngle,
+        '',
+      );
       lines.push(
         '',
-        '**PHASE 2 HANDOFF FALLBACK WARNING:**',
+        '**MISSING PHASE 1 LOCK WARNING (ALL PHASE 1 HANDOFF FIELDS ARE EMPTY):**',
         briefAngle
-          ? `- Neither a locked Title/Angle nor a 0–5s Opening Hook was entered from Phase 1. Anchor the opening promise and narrative arc around the Stage B \`episodeBrief.unfairAdvantageAngle\`: "${briefAngle}".`
-          : '- Neither a locked Title/Angle nor a 0–5s Opening Hook was entered from Phase 1. Derive ONE sharp curiosity gap directly from Section 6 verified facts and lock Title, Thumbnail Text, and 0–5s Hook with zero content-word overlap.',
+          ? `- No locked Title/Angle, Thumbnail Text, 0–5s Hook, or CosyVoice Opening Code was passed from Phase 1. Anchor the opening promise and narrative arc around Stage B \`episodeBrief.unfairAdvantageAngle\`: "${briefAngle}", and lock ONE Title (<60 chars), 2–4w Thumbnail Text, 0–5s Hook (zero overlap), and primary CosyVoice code (A–Q) before drafting.`
+          : '- No locked Title/Angle, Thumbnail Text, 0–5s Hook, or CosyVoice Opening Code was passed from Phase 1. Derive ONE sharp curiosity gap directly from Section 6 verified facts and lock ONE Title (<60 chars), 2–4w Thumbnail Text, 0–5s Hook (zero content-word overlap), and primary CosyVoice code (A–Q) before drafting.',
+      );
+    } else if (missingLockFields.length > 0) {
+      lines.push(
+        '',
+        `**PARTIAL PHASE 1 LOCK WARNING (Missing: ${missingLockFields.join(', ')}):** Keep the locked field(s) above intact without re-pitching alternatives, and lock the missing field(s) from earlier Phase 1 history or Section 6 verified evidence with zero Title/Thumbnail/Hook overlap.`,
       );
     }
   }
 
-  const focusClean = customFocus?.trim();
+  const focusClean = normalizeTextForEnglishPrompt(customFocus, '');
   if (focusClean) {
     lines.push('', `**CREATOR PRIORITY / CUSTOM ANGLE:** ${focusClean}`);
   }
@@ -3208,7 +3249,46 @@ function buildHumanEnglishAndViralRules(
       '- **Originality:** Passes noun-swap test; never promise proof on debated claims.',
     ].join('\n');
   }
+  if (mode === 'titles') {
+    return [
+      '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
+      '- **100% Native English, ZERO Image Embeds (`![...](...)`), Zero Persian (Titles & Packaging Focus).**',
+      '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** Ban *"delve / unlock / game-changer / mind-blowing / quiet triumph"*, negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, puffery (*"pivotal role"*), and empty clickbait promises.',
+      '- **Originality & Packaging Synergy:** Every combo passes the noun-swap test; Title (`<60` chars, keyword first 3–5w), Thumbnail Text (2–4w), Thumbnail Visual (2D-ready), and 0–15s Hook attack ONE curiosity gap using *different* words.',
+      '- **Epistemic Restraint:** Never claim settled proof on candidate/debated signals.',
+      '- **Mandatory 2-Pass Internal Rewrite:** Draft broadly in Pass A, then cut generic adjectives and repetitive templates in Pass B before delivery.',
+    ].join('\n');
+  }
+  if (mode === 'audit') {
+    return [
+      '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
+      '- **100% Native English, ZERO Image Embeds (`![...](...)`), Concise Evidence Dossier Style.**',
+      '- **Zero Fluff / BANNED AI vocabulary & clichés (`WP:AISIGNS`):** No hype, puffery, negative parallelisms, or vague attributions (*"scientists say"* — name the instrument, telescope, mission, or paper).',
+      "- **Strict 3-Layer Epistemic Separation:** Keep `What We Know` (measured/observed), `What It Means` (model/inference + caveats), and `What We Still Don’t Know` separated with `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]`.",
+      '- **Live Policy First:** Flag live checks needed for YPP Inauthentic Content, Altered/Synthetic disclosure, EDSA, and ESA `CC BY-SA 3.0 IGO` / ESA-Webb `CC BY 4.0`.',
+      '- **Mandatory 2-Pass Internal Rewrite:** Pass A draft evidence audit -> Pass B cut fluff and verify exact citations before delivery.',
+    ].join('\n');
+  }
   const sharedThresholds = buildSharedExactConstraintsText();
+  if (mode === 'short') {
+    return [
+      '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
+      '- **V2.1 `Show How We Know` in Miniature:** Open in a concrete contradiction/anomaly (`BUT / THEREFORE`), separate `What We Know` vs. what remains debated/uncertain cleanly, keep tone crisp and earned, zero Persian, zero `![...](...)`.',
+      '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** Ban *"delve", "unlock", "game-changer", "mind-boggling", "buckle up", "let\'s dive in", "what if I told you", "let that sink in", "And that changes everything"*, negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, puffery (*"quietly reshaped"*), false agency (*"the data refuses"*), and trailing `-ing` clauses (*", highlighting..."*).',
+      '- **Rhythm & Em-Dash Cap:** Mix punchy 3–6w beats with clear 12–18w explanations (never uniform metronome lines); max **1 em-dash (`—`)** in a Short.',
+      includeCosyVoicePlan
+        ? '- **AI VOICEOVER (TTS) NARRATION READINESS:** Follow Master Ref 2 (CosyVoice 3 `Speaker: Mohsen`); spell out symbols/units/chemical formulas (`carbon dioxide`, `methane`, `z equals ...`); zero `[PAUSE]`, `**`, `#`, bullets, URLs, `(...)`.'
+        : '- **AI VOICEOVER (TTS) NARRATION READINESS:** Plain speakable text; spell out symbols/units/acronyms; zero `[PAUSE]`, `**`, `#`, bullets, URLs, `(...)`.',
+      sharedThresholds,
+      '- **Mandatory 2-Pass Internal Rewrite + 50-Point Rubric:** Pass A momentum -> Pass B strip AI tells; score 1–10 on Directness, Rhythm, Trust, Authenticity, TTS Speakability (rewrite if `<40/50`, target `45+`). Output Pass B only.',
+      '- **Positive Viral Engineering & Retention Blueprint:**',
+      '- **Shorts Retention (`BUT / THEREFORE`):** 0–2s scroll-stop paradox (no greeting, zero title overlap) → micro-rehook at 40–60% → **Seamless Loop Ending** (zero CTA).',
+      targetLength === '30-45s'
+        ? '  - **Active Short Beat Map (`30-45s`):** **75–115 words** (0–3s Hook 12–18w → Escalation 30–48w → Twist 22–32w → Loop 10–16w).'
+        : '  - **Active Short Beat Map (`45-60s`):** **115–155 words** (0–3s Hook 14–20w → Evidence 45–60w → Re-Hook 38–50w → Loop 16–24w).',
+      "  - **Non-Spoken Visual Tagging:** Keep `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` ONLY in the chat Cue Map — NEVER inside spoken files.",
+    ].join('\n');
+  }
   const lines = [
     '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
     "- **V2.1 STORY & `Show How We Know` BALANCE:** Flexible narrative flow (`Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding`) with vivid stakes, open loops, and `BUT / THEREFORE`; everyday analogies instead of dry stat dumps; clear `What We Know / What It Means / What We Still Don't Know` separation, dry earned wit (never in tragedy), and 1 binge bridge.",
@@ -3224,30 +3304,16 @@ function buildHumanEnglishAndViralRules(
     '- **Mandatory 2-Pass Internal Rewrite + 50-Point Rubric:** *Pass A:* momentum. *Pass B:* strip AI fingerprints; score 1–10 on Directness, Rhythm, Trust, Authenticity, TTS Speakability. Rewrite if **below 40/50** (target **45+**). Output Pass B only.',
   ];
 
-  if (mode === 'long' || mode === 'short') {
+  if (mode === 'long') {
     lines.push(
       '- **Positive Viral Engineering & Retention Blueprint:**',
-      mode === 'short'
-        ? '- **Shorts Retention (`BUT / THEREFORE`):** 0–2s scroll-stop paradox (no greeting), micro-rehook every 8–12s, **Seamless Loop Ending** (no CTA).'
-        : "- **0–30s Escalation Rule (`BUT / THEREFORE`):** 0–5s contradiction (zero greeting, no title overlap) → 5–15s visual/evidence hint → 15–30s stakes + central question. Re-hook every 60–90s, earned midpoint reveal, close with `What We Know / What It Means / What We Still Don't Know` + 1 binge bridge.",
-      ...(mode === 'short'
-        ? [
-            targetLength === '30-45s'
-              ? '  - **Active Short Beat Map (`30-45s`):** **75–115 words** (0–3s Hook 12–18w → Escalation 30–48w → Twist 22–32w → Loop 10–16w).'
-              : '  - **Active Short Beat Map (`45-60s`):** **115–155 words** (0–3s Hook 14–20w → Evidence 45–60w → Re-Hook 38–50w → Loop 16–24w).',
-          ]
-        : [
-            targetLength === '8-10m'
-              ? '  - **Active Act Beat Map (`8-10m`):** **1,200–1,550w** (A1 120–160 → A2 320–420 → A3 360–460 → A4 260–340 → A5 140–170).'
-              : targetLength === '18-25m'
-                ? '  - **Active Act Beat Map (`18-25m`):** **2,700–3,800w** (A1 220–300 → A2 680–950 → A3 820–1,150 → A4 660–920 → A5 320–480).'
-                : '  - **Active Act Beat Map (`12-15m`):** **1,800–2,300w** (A1 160–210 → A2 450–580 → A3 540–690 → A4 430–560 → A5 220–260).',
-          ]),
+      "- **0–30s Escalation Rule (`BUT / THEREFORE`):** 0–5s contradiction (zero greeting, no title overlap) → 5–15s visual/evidence hint → 15–30s stakes + central question. Re-hook every 60–90s, earned midpoint reveal, close with `What We Know / What It Means / What We Still Don't Know` + 1 binge bridge.",
+      targetLength === '8-10m'
+        ? '  - **Active Act Beat Map (`8-10m`):** **1,200–1,550w** (A1 120–160 → A2 320–420 → A3 360–460 → A4 260–340 → A5 140–170).'
+        : targetLength === '18-25m'
+          ? '  - **Active Act Beat Map (`18-25m`):** **2,700–3,800w** (A1 220–300 → A2 680–950 → A3 820–1,150 → A4 660–920 → A5 320–480).'
+          : '  - **Active Act Beat Map (`12-15m`):** **1,800–2,300w** (A1 160–210 → A2 450–580 → A3 540–690 → A4 430–560 → A5 220–260).',
       "  - **Non-Spoken Visual Tagging:** Put 2D cues & `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` ONLY in the chat Cue Map — NEVER in spoken narration / `clean_tts_script.txt` / `Text to synthesize:`.",
-    );
-  }
-  if (mode === 'titles' || mode === 'long') {
-    lines.push(
       '- **Packaging Synergy:** Title + Thumb + 0–5s Hook share ONE gap using *different* words.',
     );
   }
@@ -3437,8 +3503,19 @@ function buildEnglishOutputContract(
       ? '\n- Keep exact English terminology from **Preferred English Terminology** in Section 6.'
       : '';
 
+  const section5Heading =
+    workflow === 'phase1'
+      ? '# 5. FINAL DELIVERY CONTRACT (PHASE 1 — PACKAGING PICKER ONLY)'
+      : mode === 'titles'
+        ? '# 5. FINAL DELIVERY CONTRACT (TITLES, THUMBNAILS & HOOKS ONLY)'
+        : mode === 'audit'
+          ? '# 5. FINAL DELIVERY CONTRACT (RESEARCH DOSSIER & PRE-RECORDING AUDIT)'
+          : includeCosyVoicePlan
+            ? '# 5. FINAL DELIVERY CONTRACT (EXACT 2-FILE LAYOUT + CONCISE AUDIT REPORT)'
+            : '# 5. FINAL DELIVERY CONTRACT (CLEAN SCRIPT FILE + CONCISE AUDIT REPORT)';
+
   return [
-    '# 5. FINAL DELIVERY CONTRACT (EXACT 2-FILE LAYOUT + CONCISE AUDIT REPORT)',
+    section5Heading,
     '**Language:** 100% **ENGLISH** (zero Persian; zero `![...](...)` images).',
     deliverables,
     glossaryRule.trim(),
@@ -3488,9 +3565,21 @@ export function buildPersianAuditFollowUpPrompt(params: {
             : 'تمرکز ویژه روی تبدیل کامل و روان تمام فصل‌های سناریو و دستورهای تصویری تدوین به متن آمادهٔ اجرا.';
 
   const translationDirective =
-    persianStyle === 'natural'
-      ? 'تیتر/تامنیل **برنده** + **متن کامل سناریو** را به **فارسی محاوره‌ای، گوش‌پسند و آمادهٔ خواندن جلوی میکروفون** بازنویسی کن (نه ترجمه لفظی و کتابی)، ولی هیچ عدد یا قید احتیاط («حدوداً»، «تخمینی») را حذف نکن. دستورهای تصویری (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`) فقط در نقشهٔ بصری جداگانه می‌مانند و نباید وارد متن گفتاری شوند.'
-      : 'تیتر و متن تامنیل **برنده** + **تک‌تک بندهای سناریو** را وفادار، خط‌به‌خط و بدون حذف عدد یا قید احتیاط («حدوداً»، «تخمینی») به فارسی روان ترجمه کن. دستورهای تصویری (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`) فقط در نقشهٔ بصری جداگانه گزارش شوند و وارد متن گفتاری نشوند.';
+    workflow === 'phase1'
+      ? persianStyle === 'natural'
+        ? 'خلاصهٔ **۳ گزینهٔ تیتر، متن تامنیل، کانسپت تصویر ۲ بعدی و قلاب ۰ تا ۵ ثانیه** را کوتاه، شفاف و به **فارسی محاوره‌ای، گوش‌پسند** برگردان تا سریع گزینهٔ `A`، `B` یا `C` را برای فاز ۲ انتخاب کنم (بدون نیاز به سناریو).'
+        : '۳ گزینهٔ تیتر، متن تامنیل، کانسپت تصویر ۲ بعدی و قلاب ۰ تا ۵ ثانیه را وفادار، خط‌به‌خط و بدون حذف عدد یا قید احتیاط به فارسی روان ترجمه کن تا سریع گزینهٔ `A`، `B` یا `C` را برای فاز ۲ انتخاب کنم (بدون نیاز به سناریو).'
+      : params.mode === 'titles'
+        ? persianStyle === 'natural'
+          ? '۱۵ تیتر امتیازدار، ۵ کانسپت تامنیل ۲ بعدی، ۶ قلاب و ۳ ترکیب برتر را شفاف و به **فارسی محاوره‌ای، گوش‌پسند** مقایسه کن و برندهٔ اول را با دلیل روشن مشخص کن.'
+          : '۱۵ تیتر، ۵ کانسپت تامنیل ۲ بعدی، ۶ قلاب و ۳ ترکیب برتر را وفادار، خط‌به‌خط به فارسی روان ترجمه کن و برندهٔ اول را مشخص کن.'
+        : params.mode === 'audit'
+          ? persianStyle === 'natural'
+            ? 'شکاف‌های داده، یافته‌های کلیدی منابع اولیه، تفاوت فکت قطعی با تخمین/فرضیه و چک‌لیست مجوزها و ریسک دی‌مانیتایز را شفاف و به **فارسی محاوره‌ای، گوش‌پسند** (بدون پرگویی) خلاصه کن.'
+            : 'شکاف‌های داده، یافته‌های منابع اولیه، فکت‌ها و چک‌لیست مجوزها را وفادار، خط‌به‌خط و بدون حذف عدد یا قید احتیاط به فارسی روان ترجمه کن.'
+          : persianStyle === 'natural'
+            ? 'تیتر/تامنیل **برنده** + **متن کامل سناریو** را به **فارسی محاوره‌ای، گوش‌پسند و آمادهٔ خواندن جلوی میکروفون** بازنویسی کن (نه ترجمه لفظی و کتابی)، ولی هیچ عدد یا قید احتیاط («حدوداً»، «تخمینی») را حذف نکن. دستورهای تصویری (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`) فقط در نقشهٔ بصری جداگانه می‌مانند و نباید وارد متن گفتاری شوند.'
+            : 'تیتر و متن تامنیل **برنده** + **تک‌تک بندهای سناریو** را وفادار، خط‌به‌خط و بدون حذف عدد یا قید احتیاط («حدوداً»، «تخمینی») به فارسی روان ترجمه کن. دستورهای تصویری (`[B-ROLL]`، `[ON-SCREEN TEXT]`، `[SFX]`) فقط در نقشهٔ بصری جداگانه گزارش شوند و وارد متن گفتاری نشوند.';
 
   const dynamicGapLines =
     params.audit && params.audit.gaps.length > 0
@@ -4095,12 +4184,17 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       ? `# 6. PROJECT DATA PACKET (MIXED PROVENANCE: LOCAL + AI-REPORTED UNVERIFIED — SNAPSHOT: ${audit.capturedAtIso})${liveGateBanner ? `\n\n${liveGateBanner}` : ''}\n${dataPacket}`
       : `# 6. VERIFIED PROJECT DATA PACKET (SNAPSHOT: ${audit.capturedAtIso})${liveGateBanner ? `\n\n${liveGateBanner}` : ''}\n${dataPacket}`;
 
+  const englishProjectName = normalizeTextForEnglishPrompt(
+    effectiveProjectName,
+    'Space Science Episode (Persian title omitted — infer focus from attached data)',
+  );
+
   const sections = [
     buildRoleSection(
       mode,
       tone,
       audienceDepth,
-      effectiveProjectName,
+      englishProjectName,
       targetMeta,
       customFocus,
       workflow,

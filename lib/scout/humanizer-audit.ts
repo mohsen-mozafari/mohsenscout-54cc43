@@ -84,7 +84,7 @@ const COSY_STRUCTURAL_STOP_RE =
 const COSY_SOFT_FOOTER_LABEL_RE =
   /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|Alternate\s+Titles?|Winning\s+Title|Title|Thumbnail(?:\s+Text|\s+Visual)?|AI\s+Disclosure|Evidence\s+Labels?|ESA\/Webb(?:\s+CC\s+BY\s+4\.0)?(?:\s+credit\s+check)?|Asset\s+Log)\s*:/i;
 const COSY_UNCONDITIONAL_FOOTER_LABEL_RE =
-  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log)\s*:/i;
+  /^(?:YouTube\s+Description|SEO\s+Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log)\s*:/i;
 const COSY_CHAPTER_TIMESTAMP_STOP_RE = /^\d{1,2}:\d{2}(?::\d{2})?\s+\S+/;
 const COSY_SPOKEN_CLOCK_LINE_RE =
   /^\d{1,2}:\d{2}(?::\d{2})?\s+(?:midnight|noon|am|pm|a\.m\.|p\.m\.|utc|gmt|est|edt|cst|cdt|mst|mdt|pst|pdt|cet|cest|ist|jst|o['’]?clock|in\s+the\s+(?:morning|afternoon|evening|night)|on\s+|at\s+|of\s+|the\s+|when\s+|after\s+|before\s+|every\s+|each\s+|is\s+|was\s+|were\s+)\b/i;
@@ -93,6 +93,7 @@ function isCosyStopFooterLine(
   trimmed: string,
   prevLineBlank: boolean,
   insideTextMode = false,
+  nextNonEmptyLine = '',
 ): boolean {
   if (!trimmed) return false;
   if (COSY_STRUCTURAL_STOP_RE.test(trimmed)) return true;
@@ -109,7 +110,24 @@ function isCosyStopFooterLine(
     }
     return true;
   }
-  return prevLineBlank && COSY_SOFT_FOOTER_LABEL_RE.test(trimmed);
+  if (/^Description\s*:/i.test(trimmed)) {
+    if (!insideTextMode) return true;
+    const nextIsChapter =
+      Boolean(nextNonEmptyLine) &&
+      COSY_CHAPTER_TIMESTAMP_STOP_RE.test(nextNonEmptyLine) &&
+      !COSY_SPOKEN_CLOCK_LINE_RE.test(nextNonEmptyLine);
+    const nextLooksLikeFooter =
+      !nextNonEmptyLine ||
+      COSY_STRUCTURAL_STOP_RE.test(nextNonEmptyLine) ||
+      COSY_UNCONDITIONAL_FOOTER_LABEL_RE.test(nextNonEmptyLine) ||
+      COSY_SOFT_FOOTER_LABEL_RE.test(nextNonEmptyLine) ||
+      nextIsChapter;
+    return nextLooksLikeFooter;
+  }
+  if (prevLineBlank && COSY_SOFT_FOOTER_LABEL_RE.test(trimmed)) {
+    return true;
+  }
+  return false;
 }
 
 /**
@@ -140,7 +158,9 @@ const AI_META_OPENING_LINE_RE =
   /^(?:sure[!,.]|certainly[!,.]|of course[!,.]|great[!,.]|absolutely[!,.]|below is|here(?:'s|’s| is) (?:the|your|a)\b|i(?:'ve|’ve| have) (?:written|revised|rewritten|updated|prepared|polished)\b|\[WEB SEARCH UNAVAILABLE\])/i;
 
 const AI_META_CLOSING_LINE_RE =
-  /^(?:i hope this helps|let me know if|would you like me to|feel free to ask|note:\s*(?:i(?:'ve|’ve| have)|this script|the above|below|for (?:the )?editor|do not read)|disclaimer:|sources?:|references?:|claim\s*\||seo package|seo keywords?:|primary seo keyword:|keywords?:|pinned comment|chapter timestamps|alternate titles?:|final audit report|audit report|human audit|self-audit|===\s*research_and_sources_start\s*===|research_and_sources_start)/i;
+  /^(?:i hope this helps|let me know if|would you like me to|feel free to ask|(?:[*_]{0,2}|#{1,4}\s*)(?:notes?(?:\s+for\s+(?:mohsen|the\s+editor|editor|narrator|producer|production|speaker|voiceover|[a-z][a-z0-9_-]*))?|producer\s+notes?|production\s+notes?|editor(?:'s|’s)?\s+notes?)(?:[*_]{0,2})\s*:|disclaimer:|sources?:|references?:|claim\s*\||seo package|seo keywords?:|primary seo keyword:|keywords?:|pinned comment|chapter timestamps|alternate titles?:|final audit report|audit report|human audit|self-audit|===\s*research_and_sources_start\s*===|research_and_sources_start)/i;
+const STRONG_PRODUCER_NOTE_LINE_RE =
+  /^\s*(?:[*_]{1,2}|#{1,4}\s*)?(?:notes?\s+for\s+[a-z][a-z0-9 _-]{1,32}|producer\s+notes?|production\s+notes?|editor(?:'s|’s)?\s+notes?|notes?)\s*(?:[*_]{0,2})\s*:/i;
 
 const MARKDOWN_TABLE_LINE_RE = /^\s*\|.+\|\s*$/;
 const MARKDOWN_DIVIDER_RE = /^\s*(?:-{3,}|\*{3,}|_{3,})\s*$/;
@@ -285,7 +305,10 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
       tsLooksLikeHeader ||
       /^Instruction\s*:/i.test(trimmed) ||
       ((prevLineBlank || !inTextBlock) && /^(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed));
-    if (isHardHeader || isCosyStopFooterLine(trimmed, prevLineBlank, inTextBlock)) {
+    if (
+      isHardHeader ||
+      isCosyStopFooterLine(trimmed, prevLineBlank, inTextBlock, nextNonEmptyLine)
+    ) {
       flushPara();
       inTextBlock = false;
       prevLineBlank = false;
@@ -453,9 +476,10 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
       continue;
     }
 
+    const collectedWordCount = keptLines.join(' ').split(/\s+/).filter(Boolean).length;
     if (
-      keptLines.join(' ').split(/\s+/).length >= 35 &&
-      AI_META_CLOSING_LINE_RE.test(trimmedLine)
+      (collectedWordCount >= 8 && STRONG_PRODUCER_NOTE_LINE_RE.test(trimmedLine)) ||
+      (collectedWordCount >= 35 && AI_META_CLOSING_LINE_RE.test(trimmedLine))
     ) {
       hitTrailingMetaSection = true;
       didStrip = true;
@@ -671,10 +695,19 @@ export function auditEnglishScriptForHumanAndTts(
     }
   }
   if (clicheHits.length > 0) {
-    const penalty = Math.min(56, clicheHits.length * 10 + 6);
+    const penalty =
+      clicheHits.length >= 4
+        ? Math.min(72, clicheHits.length * 12 + 12)
+        : Math.min(56, clicheHits.length * 10 + 6);
     humanScore -= penalty;
-    structureScore -= Math.min(24, clicheHits.length * 5);
-    rhythmScore -= Math.min(16, clicheHits.length * 3);
+    structureScore -=
+      clicheHits.length >= 4
+        ? Math.min(34, clicheHits.length * 6)
+        : Math.min(24, clicheHits.length * 5);
+    rhythmScore -=
+      clicheHits.length >= 4
+        ? Math.min(24, clicheHits.length * 4)
+        : Math.min(16, clicheHits.length * 3);
     findings.push({
       id: 'ai-cliches',
       category: 'human',
@@ -784,7 +817,12 @@ export function auditEnglishScriptForHumanAndTts(
       /\b\d+(?:\.\d+)?\s*(?:Gyr|Myr|kyr|gyr|myr|kyr|Mpc|kpc|pc|AU|MHz|GHz|kHz|Hz|mas|μas|µas|dex|arcsec|arcmin|deg|km|ppm|ppb|TeV|GeV|MeV|keV|eV|nm|μm|µm|M☉|L☉|R☉|R⊕|M⊕)\b|\b\d+(?:\.\d+)?\s*(?:M☉|L☉|R☉|R⊕|M⊕)/g,
     ) ?? [];
   const unicodeSuperscripts =
-    spokenText.match(/(?:[A-Za-z0-9)][²³¹⁰⁴⁵⁶⁷⁸⁹⁻⁺]+|[²³¹⁰⁴⁵⁶⁷⁸⁹⁻⁺]{2,})/g) ?? [];
+    spokenText.match(/(?:[A-Za-z0-9)]+[²³¹⁰⁴⁵⁶⁷⁸⁹⁻⁺]+|[²³¹⁰⁴⁵⁶⁷⁸⁹⁻⁺]{2,})/g) ?? [];
+  const unicodeSubscripts =
+    spokenText.match(/(?:[A-Za-z0-9)]+[₀₁₂₃₄₅₆₇₈₉₊₋₌₍₎]+|[₀₁₂₃₄₅₆₇₈₉]{2,})/g) ?? [];
+  const greekAndMathSymbols = spokenText.match(/(?:[ΔαβγλμσΩ][A-Za-z0-9]*|[≈≃∝∞])/g) ?? [];
+  const shortEquations =
+    spokenText.match(/\b[A-Za-z][A-Za-z0-9]{0,5}\s*=\s*-?\d+(?:\.\d+)?\b/g) ?? [];
   const toleranceAndCompare = spokenText.match(/(?:±|[≤≥<>])\s*\d[\d,.]*/g) ?? [];
   const pctSymbols = spokenText.match(/\b\d+(?:\.\d+)?%/g) ?? [];
   const vsAbbr = spokenText.match(/\b(?:vs|e\.g|i\.e)\./gi) ?? [];
@@ -801,6 +839,9 @@ export function auditEnglishScriptForHumanAndTts(
   if (slashUnits.length > 0) symbolExamples.push(...slashUnits.slice(0, 2));
   if (attachedScienceUnits.length > 0) symbolExamples.push(...attachedScienceUnits.slice(0, 2));
   if (unicodeSuperscripts.length > 0) symbolExamples.push(...unicodeSuperscripts.slice(0, 2));
+  if (unicodeSubscripts.length > 0) symbolExamples.push(...unicodeSubscripts.slice(0, 2));
+  if (greekAndMathSymbols.length > 0) symbolExamples.push(...greekAndMathSymbols.slice(0, 2));
+  if (shortEquations.length > 0) symbolExamples.push(...shortEquations.slice(0, 2));
   if (toleranceAndCompare.length > 0) symbolExamples.push(...toleranceAndCompare.slice(0, 2));
   if (pctSymbols.length >= 1) symbolExamples.push(...pctSymbols.slice(0, 2));
   if (vsAbbr.length > 0) symbolExamples.push(...vsAbbr.slice(0, 2));
@@ -817,6 +858,9 @@ export function auditEnglishScriptForHumanAndTts(
     slashUnits.length +
     attachedScienceUnits.length +
     unicodeSuperscripts.length +
+    unicodeSubscripts.length +
+    greekAndMathSymbols.length +
+    shortEquations.length +
     toleranceAndCompare.length +
     vsAbbr.length +
     pctSymbols.length +
@@ -831,11 +875,11 @@ export function auditEnglishScriptForHumanAndTts(
       id: 'tts-symbols-and-parens',
       category: 'tts',
       severity: symbolHazardCount >= 2 ? 'critical' : 'warning',
-      titleFa: `نمادها، واحدهای علامتی یا پرانتزهای خطرناک برای TTS (${symbolHazardCount} مورد)`,
+      titleFa: `نمادها، فرمول‌ها یا پرانتزهای خطرناک برای TTS (${symbolHazardCount} مورد)`,
       detailFa:
-        'گوینده CosyVoice 3 علامت‌هایی مثل `~`، `10^`، `1e5`، `m/s^2`، `Gyr`/`AU`/`Mpc`، توان یونیکد، `±`، `ly`، `-180C`، `3x`، `e.g.` یا توضیح داخل پرانتز را غلط یا رباتیک تلفظ می‌کند. به کلمه خوانا تبدیل شوند.',
+        'گوینده CosyVoice 3 علامت‌هایی مثل `~`، `≈`، `ΔT`، `z = 11.1`، فرمول‌های زیرنویس‌دار `CO₂`/`CH₄`، `10^`، `1e5`، `m/s^2`، `Gyr`/`AU`/`Mpc`، توان یونیکد، `±`، `ly`، `-180C`، `3x`، `e.g.` یا توضیح داخل پرانتز را غلط یا رباتیک تلفظ می‌کند. به کلمه خوانا تبدیل شوند.',
       examples: Array.from(new Set(symbolExamples)).slice(0, 6),
-      fixInstructionEn: `Fix these exact TTS-unsafe tokens/asides: [${exactTokens}]. Spell them out into spoken English ("~" -> "roughly", "km/s" -> "kilometers per second", "m/s^2" -> "meters per second squared", "Gyr/Myr/AU/Mpc" -> "billion years / million years / astronomical units / megaparsecs", "±" -> "plus or minus", "ly" -> "light-years", "-180C" -> "minus 180 degrees Celsius", "3x" -> "three times", "10^4 / 1e4" -> "ten thousand", "%" -> "percent", "vs." -> "versus", "e.g." -> "for example"), and remove parenthetical asides.`,
+      fixInstructionEn: `Fix these exact TTS-unsafe tokens/asides: [${exactTokens}]. Spell them out into natural spoken English ("~" / "≈" -> "roughly", "CO2/CO₂" -> "carbon dioxide", "CH4/CH₄" -> "methane", "ΔT" -> "temperature change", "z = 11.1" -> "at redshift eleven point one", "km/s" -> "kilometers per second", "m/s^2" -> "meters per second squared", "Gyr/Myr/AU/Mpc" -> "billion years / million years / astronomical units / megaparsecs", "±" -> "plus or minus", "ly" -> "light-years", "-180C" -> "minus 180 degrees Celsius", "3x" -> "three times", "10^4 / 1e4" -> "ten thousand", "%" -> "percent", "vs." -> "versus", "e.g." -> "for example"), and remove parenthetical asides.`,
     });
   }
 
@@ -1002,11 +1046,11 @@ export function auditEnglishScriptForHumanAndTts(
       topStarter[1] >= 4 &&
       topStarter[1] / sentences.length > rules.maxRepeatedStarterRatio
     ) {
-      rhythmScore -= 10;
+      rhythmScore -= Math.min(18, 10 + Math.max(0, topStarter[1] - 4) * 3);
       findings.push({
         id: 'repetitive-starters',
         category: 'rhythm',
-        severity: 'warning',
+        severity: topStarter[1] >= 5 ? 'critical' : 'warning',
         titleFa: `شروع تکراری جمله‌ها با کلمه «${topStarter[0]}» (${topStarter[1]} از ${sentences.length} جمله)`,
         detailFa: 'تکرار یک شروع در جمله‌های زیاد ریتم نریشن را خشک و مکانیکی می‌کند.',
         examples: [`"${topStarter[0]}..." × ${topStarter[1]}`],
@@ -1650,9 +1694,19 @@ export function auditEnglishScriptForHumanAndTts(
   const actionableFindings = findings.filter((f) => f.severity !== 'info');
   const criticalCount = findings.filter((f) => f.severity === 'critical').length;
   const hasHeavyClichSlop =
-    clicheHits.length >= 4 || (clicheHits.length >= 2 && clickbaitHits.length >= 1);
+    clicheHits.length >= 4 ||
+    (clicheHits.length >= 2 && clickbaitHits.length >= 1) ||
+    (clicheHits.length >= 2 && falseAgencyHits.length >= 1);
+  const hasCombinedRhythmFailure =
+    findings.some((f) => f.id === 'repetitive-starters') &&
+    (findings.some((f) => f.id === 'uniform-sentence-run') ||
+      findings.some((f) => f.id === 'monotone-rhythm'));
   const verdict: ScriptAuditReport['verdict'] =
-    overallScore >= 82 && criticalCount === 0 && !hasHeavyClichSlop
+    overallScore >= 82 &&
+    criticalCount === 0 &&
+    !hasHeavyClichSlop &&
+    !hasCombinedRhythmFailure &&
+    rhythmScore >= 75
       ? 'pass'
       : overallScore < 58 ||
           criticalCount >= 2 ||
@@ -1865,9 +1919,9 @@ const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> =
   { label: 'Markdown bullet line', regex: /^\s*[-*•]\s+\S+/gm },
   { label: 'URL', regex: /https?:\/\/\S+/gi },
   {
-    label: 'Packaging/SEO header',
+    label: 'Packaging/SEO/Producer header',
     regex:
-      /^\s*(?:Title|Winning Title|Thumbnail|Thumbnail Text|Thumbnail Visual|Description|YouTube Description|SEO Description|SEO Keywords?|Primary SEO Keyword|Keywords?|Chapters|Tags|Hashtags|Pinned Comment|Alternate Titles?|SEO Package|Speaker|Speed|Code|Section)\s*:/gim,
+      /^\s*(?:[*_]{0,2}|#{1,4}\s*)?(?:Title|Winning Title|Thumbnail|Thumbnail Text|Thumbnail Visual|Description|YouTube Description|SEO Description|SEO Keywords?|Primary SEO Keyword|Keywords?|Chapters|Tags|Hashtags|Pinned Comment|Alternate Titles?|SEO Package|Speaker|Speed|Code|Section|Notes?(?:\s+for\s+[a-z][a-z0-9 _-]*)?|Producer\s+Notes?|Production\s+Notes?|Editor(?:'s|’s)?\s+Notes?|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log)\s*(?:[*_]{0,2})\s*:/gim,
   },
 ];
 
@@ -2018,7 +2072,7 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       continue;
     }
 
-    if (isCosyStopFooterLine(trimmed, prevLineBlank, mode === 'text')) {
+    if (isCosyStopFooterLine(trimmed, prevLineBlank, mode === 'text', nextNonEmptyLine)) {
       if (current && mode === 'text') {
         flushCurrent();
       } else {
