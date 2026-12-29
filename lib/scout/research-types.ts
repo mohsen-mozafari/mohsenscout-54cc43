@@ -195,6 +195,8 @@ export interface EngineExecutionPlan {
   negativeConstraints?: NegativeConstraintEntry[];
   channelAnalyzerTargets: string[];
   channelAnalyzerTargetDetails?: ChannelAnalyzerTarget[];
+  channelAnalyzerMaxTargets?: number;
+  channelAnalyzerMaxVideosPerChannel?: number;
   videoIntelEnabled?: boolean;
   videoIntelMaxVideos?: number;
   externalWebResearchQueries?: string[];
@@ -712,6 +714,10 @@ export interface FourEngineResearchSnapshot {
   channelAnalyzer: {
     status: EngineRunStatus;
     targetIds: string[];
+    options?: {
+      maxTargets?: number;
+      maxVideosPerChannel?: number;
+    };
     retrievedAt: string;
     fromCache: boolean;
     totalAvailable: number;

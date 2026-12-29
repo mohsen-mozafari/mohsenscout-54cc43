@@ -14,10 +14,15 @@ export type ImportStage = 'discovery' | 'curation' | 'followup';
 export interface DraftPlanEditState {
   syncKey: string;
   ytQuery?: string;
+  ytCount?: string;
   radarQuery?: string;
+  radarCount?: string;
   pythonTopic?: string;
   pythonEnabled?: boolean;
+  pythonMaxResults?: string;
   channels?: string;
+  channelMaxTargets?: string;
+  channelMaxVideos?: string;
 }
 
 export interface PickedFileMeta {

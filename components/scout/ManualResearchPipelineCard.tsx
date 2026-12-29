@@ -171,7 +171,7 @@ function buildDefaultPlan(
       since: 'year',
       length: duration,
       sort: 'breakout',
-      maxResults: 50,
+      maxResults: 30,
     },
     channelAnalyzerTargets: [],
     videoIntelEnabled: true,
@@ -732,21 +732,38 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     () => session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid),
     [session?.plan, topic, prefs, isAndroid],
   );
-  const planSyncKey = `${projectId}|${fingerprint}|${activePlan.approvedRequestId ?? 'none'}|${activePlan.youtubeSearch.query}|${activePlan.opportunityRadar.query}|${activePlan.pythonScout.topic}|${String(activePlan.pythonScout.enabled)}|${activePlan.channelAnalyzerTargets.join(',')}`;
+  const planSyncKey = `${projectId}|${fingerprint}|${activePlan.approvedRequestId ?? 'none'}|${activePlan.youtubeSearch.query}|${activePlan.youtubeSearch.count}|${activePlan.opportunityRadar.query}|${activePlan.opportunityRadar.count}|${activePlan.pythonScout.topic}|${String(activePlan.pythonScout.enabled)}|${activePlan.pythonScout.maxResults}|${activePlan.channelAnalyzerTargets.join(',')}|${String(activePlan.channelAnalyzerMaxTargets ?? '')}|${String(activePlan.channelAnalyzerMaxVideosPerChannel ?? 200)}`;
 
   const activeDraft = draftPlanEdit?.syncKey === planSyncKey ? draftPlanEdit : null;
   const draftYtQuery = activeDraft?.ytQuery ?? activePlan.youtubeSearch.query;
+  const draftYtCount = activeDraft?.ytCount ?? String(activePlan.youtubeSearch.count ?? 30);
   const draftRadarQuery = activeDraft?.radarQuery ?? activePlan.opportunityRadar.query;
+  const draftRadarCount =
+    activeDraft?.radarCount ?? String(activePlan.opportunityRadar.count ?? 30);
   const draftPythonTopic = activeDraft?.pythonTopic ?? activePlan.pythonScout.topic;
   const draftPythonEnabled = activeDraft?.pythonEnabled ?? activePlan.pythonScout.enabled;
+  const draftPythonMaxResults =
+    activeDraft?.pythonMaxResults ?? String(activePlan.pythonScout.maxResults ?? 30);
   const draftChannels = activeDraft?.channels ?? activePlan.channelAnalyzerTargets.join(', ');
+  const draftChannelMaxTargets =
+    activeDraft?.channelMaxTargets ??
+    (activePlan.channelAnalyzerMaxTargets !== undefined
+      ? String(activePlan.channelAnalyzerMaxTargets)
+      : '');
+  const draftChannelMaxVideos =
+    activeDraft?.channelMaxVideos ?? String(activePlan.channelAnalyzerMaxVideosPerChannel ?? 200);
 
   const updateDraftPlan = (patch: {
     ytQuery?: string;
+    ytCount?: string;
     radarQuery?: string;
+    radarCount?: string;
     pythonTopic?: string;
     pythonEnabled?: boolean;
+    pythonMaxResults?: string;
     channels?: string;
+    channelMaxTargets?: string;
+    channelMaxVideos?: string;
   }) => {
     patchRuntime((prev) => ({
       draftPlanEdit: {
@@ -832,40 +849,83 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
 
   const buildEditedPlanFromInputs = (): EngineExecutionPlan => {
     const base = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
+    const clampInt = (raw: string, min: number, max: number, fallback: number): number => {
+      const parsed = Number.parseInt(raw.trim(), 10);
+      if (!Number.isFinite(parsed)) return fallback;
+      return Math.max(min, Math.min(max, parsed));
+    };
     const parsedTargets = draftChannels
       .split(/[\n,;]+/)
       .map((s) => s.trim())
       .filter(Boolean);
     const nextYtQuery = draftYtQuery.trim();
+    const nextYtCount = clampInt(draftYtCount, 5, 50, base.youtubeSearch.count ?? 30);
     const nextRadarQuery = draftRadarQuery.trim();
+    const nextRadarCount = clampInt(draftRadarCount, 5, 50, base.opportunityRadar.count ?? 30);
     const nextPythonEnabled = isAndroid && draftPythonEnabled;
     const nextPythonTopic = draftPythonTopic.trim();
+    const nextPythonMaxResults = clampInt(
+      draftPythonMaxResults,
+      5,
+      50,
+      base.pythonScout.maxResults ?? 30,
+    );
+    const trimmedMaxTargets = draftChannelMaxTargets.trim();
+    const nextChannelMaxTargets = trimmedMaxTargets
+      ? clampInt(trimmedMaxTargets, 1, 10, base.channelAnalyzerMaxTargets ?? 3)
+      : undefined;
+    const nextChannelMaxVideos = clampInt(
+      draftChannelMaxVideos,
+      20,
+      200,
+      base.channelAnalyzerMaxVideosPerChannel ?? 200,
+    );
     const changedFields: string[] = [];
     if (nextYtQuery !== base.youtubeSearch.query) changedFields.push('youtubeSearch.query');
+    if (nextYtCount !== base.youtubeSearch.count) changedFields.push('youtubeSearch.count');
     if (nextRadarQuery !== base.opportunityRadar.query) {
       changedFields.push('opportunityRadar.query');
     }
+    if (nextRadarCount !== base.opportunityRadar.count) {
+      changedFields.push('opportunityRadar.count');
+    }
     if (nextPythonEnabled !== base.pythonScout.enabled) changedFields.push('pythonScout.enabled');
     if (nextPythonTopic !== base.pythonScout.topic) changedFields.push('pythonScout.topic');
+    if (nextPythonMaxResults !== base.pythonScout.maxResults) {
+      changedFields.push('pythonScout.maxResults');
+    }
     if (parsedTargets.join('|') !== base.channelAnalyzerTargets.join('|')) {
       changedFields.push('channelAnalyzerTargets');
+    }
+    if (nextChannelMaxTargets !== base.channelAnalyzerMaxTargets) {
+      changedFields.push('channelAnalyzerMaxTargets');
+    }
+    if (nextChannelMaxVideos !== (base.channelAnalyzerMaxVideosPerChannel ?? 200)) {
+      changedFields.push('channelAnalyzerMaxVideosPerChannel');
     }
     return {
       ...base,
       youtubeSearch: {
         ...base.youtubeSearch,
         query: nextYtQuery,
+        count: nextYtCount,
       },
       opportunityRadar: {
         ...base.opportunityRadar,
         query: nextRadarQuery,
+        count: nextRadarCount,
       },
       pythonScout: {
         ...base.pythonScout,
         enabled: nextPythonEnabled,
         topic: nextPythonTopic,
+        maxResults: nextPythonMaxResults,
       },
       channelAnalyzerTargets: parsedTargets,
+      ...(nextChannelMaxTargets !== undefined
+        ? { channelAnalyzerMaxTargets: nextChannelMaxTargets }
+        : { channelAnalyzerMaxTargets: undefined }),
+      channelAnalyzerMaxVideosPerChannel: nextChannelMaxVideos,
       ...(changedFields.length > 0
         ? {
             userAdjustedFields: Array.from(
@@ -1642,7 +1702,11 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       if ((res.data.pythonScout?.enabled && res.data.pythonScout.topic.trim()) || hasPyFanOut) {
         followupUpdatedEngines.push('pythonScout');
       }
-      if ((res.data.channelAnalyzerTargets?.length ?? 0) > 0) {
+      if (
+        (res.data.channelAnalyzerTargets?.length ?? 0) > 0 ||
+        res.data.channelAnalyzerMaxTargets !== undefined ||
+        res.data.channelAnalyzerMaxVideosPerChannel !== undefined
+      ) {
         followupUpdatedEngines.push('channelAnalyzer');
       }
       const hasEngineUpdates = followupUpdatedEngines.length > 0;
@@ -1710,6 +1774,12 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
             ),
           ]),
         ),
+        ...(res.data.channelAnalyzerMaxTargets !== undefined
+          ? { channelAnalyzerMaxTargets: res.data.channelAnalyzerMaxTargets }
+          : {}),
+        ...(res.data.channelAnalyzerMaxVideosPerChannel !== undefined
+          ? { channelAnalyzerMaxVideosPerChannel: res.data.channelAnalyzerMaxVideosPerChannel }
+          : {}),
       };
       const existingClaimKeys = new Set(
         (prevSession.audit.factClaims ?? []).map((fc) => fc.claim.trim().toLowerCase()),
@@ -2916,35 +2986,69 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           ) : (
             <>
               {!planOpen && (
-                <Text numberOfLines={2} style={[styles.stepDesc, styles.enLtr]}>
-                  YT: {draftYtQuery || '—'} · Radar: {draftRadarQuery || '—'}
-                  {draftChannels ? ` · Channels: ${draftChannels}` : ''}
+                <Text numberOfLines={3} style={[styles.stepDesc, styles.enLtr]}>
+                  YT: {draftYtQuery || '—'} ({draftYtCount || '30'}) · Radar:{' '}
+                  {draftRadarQuery || '—'} ({draftRadarCount || '30'})
+                  {isAndroid
+                    ? ` · Py: ${draftPythonEnabled ? `${draftPythonTopic || '—'} (${draftPythonMaxResults || '30'})` : 'off'}`
+                    : ''}
+                  {draftChannels
+                    ? ` · Channels: ${draftChannels} (max ${draftChannelMaxTargets || 'auto'}, ${draftChannelMaxVideos || '200'} vid/ch)`
+                    : ''}
                 </Text>
               )}
 
               {planOpen && (
                 <View style={styles.planInputs}>
-                  <Text style={[styles.inputLabel, styles.faRtl]}>کوئری YouTube Search</Text>
-                  <TextInput
-                    value={draftYtQuery}
-                    onChangeText={(val) => updateDraftPlan({ ytQuery: val })}
-                    placeholder="e.g. Webb telescope dark matter explained"
-                    placeholderTextColor={palette.quiet}
-                    style={[styles.input, styles.enLtr]}
-                  />
-                  <Text style={[styles.inputLabel, styles.faRtl]}>کوئری Opportunity Radar</Text>
-                  <TextInput
-                    value={draftRadarQuery}
-                    onChangeText={(val) => updateDraftPlan({ radarQuery: val })}
-                    placeholder="e.g. black hole breakthrough"
-                    placeholderTextColor={palette.quiet}
-                    style={[styles.input, styles.enLtr]}
-                  />
+                  <Text style={[styles.inputLabel, styles.faRtl]}>
+                    کوئری و تعداد نتایج YouTube Search (۵–۵۰)
+                  </Text>
+                  <View style={styles.planFieldRow}>
+                    <TextInput
+                      value={draftYtQuery}
+                      onChangeText={(val) => updateDraftPlan({ ytQuery: val })}
+                      placeholder="e.g. Webb telescope dark matter explained"
+                      placeholderTextColor={palette.quiet}
+                      style={[styles.input, styles.enLtr, styles.planQueryInput]}
+                    />
+                    <TextInput
+                      value={draftYtCount}
+                      onChangeText={(val) =>
+                        updateDraftPlan({ ytCount: val.replace(/[^0-9]/g, '') })
+                      }
+                      keyboardType="number-pad"
+                      placeholder="30"
+                      placeholderTextColor={palette.quiet}
+                      style={[styles.input, styles.enLtr, styles.planCountInput]}
+                    />
+                  </View>
+                  <Text style={[styles.inputLabel, styles.faRtl]}>
+                    کوئری و تعداد نتایج Opportunity Radar (۵–۵۰)
+                  </Text>
+                  <View style={styles.planFieldRow}>
+                    <TextInput
+                      value={draftRadarQuery}
+                      onChangeText={(val) => updateDraftPlan({ radarQuery: val })}
+                      placeholder="e.g. black hole breakthrough"
+                      placeholderTextColor={palette.quiet}
+                      style={[styles.input, styles.enLtr, styles.planQueryInput]}
+                    />
+                    <TextInput
+                      value={draftRadarCount}
+                      onChangeText={(val) =>
+                        updateDraftPlan({ radarCount: val.replace(/[^0-9]/g, '') })
+                      }
+                      keyboardType="number-pad"
+                      placeholder="30"
+                      placeholderTextColor={palette.quiet}
+                      style={[styles.input, styles.enLtr, styles.planCountInput]}
+                    />
+                  </View>
                   {isAndroid && (
                     <>
                       <View style={styles.headerRow}>
                         <Text style={[styles.inputLabel, styles.faRtl]}>
-                          موضوع Python Scout (Android)
+                          موضوع و سقف نتایج Python Scout (۵–۵۰، Android)
                         </Text>
                         <FastPressable
                           onPress={() => updateDraftPlan({ pythonEnabled: !draftPythonEnabled })}
@@ -2955,17 +3059,29 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                           </Text>
                         </FastPressable>
                       </View>
-                      <TextInput
-                        value={draftPythonTopic}
-                        onChangeText={(val) => updateDraftPlan({ pythonTopic: val })}
-                        placeholder="Python Scout breakout topic"
-                        placeholderTextColor={palette.quiet}
-                        style={[styles.input, styles.enLtr]}
-                      />
+                      <View style={styles.planFieldRow}>
+                        <TextInput
+                          value={draftPythonTopic}
+                          onChangeText={(val) => updateDraftPlan({ pythonTopic: val })}
+                          placeholder="Python Scout breakout topic"
+                          placeholderTextColor={palette.quiet}
+                          style={[styles.input, styles.enLtr, styles.planQueryInput]}
+                        />
+                        <TextInput
+                          value={draftPythonMaxResults}
+                          onChangeText={(val) =>
+                            updateDraftPlan({ pythonMaxResults: val.replace(/[^0-9]/g, '') })
+                          }
+                          keyboardType="number-pad"
+                          placeholder="30"
+                          placeholderTextColor={palette.quiet}
+                          style={[styles.input, styles.enLtr, styles.planCountInput]}
+                        />
+                      </View>
                     </>
                   )}
                   <Text style={[styles.inputLabel, styles.faRtl]}>
-                    کانال‌های Channel Analyzer (با کاما جدا کنید: @handle یا UC...)
+                    کانال‌های مرجع Channel Analyzer (با کاما جدا کنید)
                   </Text>
                   <TextInput
                     value={draftChannels}
@@ -2974,6 +3090,34 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                     placeholderTextColor={palette.quiet}
                     style={[styles.input, styles.enLtr]}
                   />
+                  <View style={styles.planFieldRow}>
+                    <View style={styles.flex1}>
+                      <Text style={[styles.inputLabel, styles.faRtl]}>سقف کانال (۱–۱۰)</Text>
+                      <TextInput
+                        value={draftChannelMaxTargets}
+                        onChangeText={(val) =>
+                          updateDraftPlan({ channelMaxTargets: val.replace(/[^0-9]/g, '') })
+                        }
+                        keyboardType="number-pad"
+                        placeholder="auto (3)"
+                        placeholderTextColor={palette.quiet}
+                        style={[styles.input, styles.enLtr]}
+                      />
+                    </View>
+                    <View style={styles.flex1}>
+                      <Text style={[styles.inputLabel, styles.faRtl]}>ویدئو/کانال (۲۰–۲۰۰)</Text>
+                      <TextInput
+                        value={draftChannelMaxVideos}
+                        onChangeText={(val) =>
+                          updateDraftPlan({ channelMaxVideos: val.replace(/[^0-9]/g, '') })
+                        }
+                        keyboardType="number-pad"
+                        placeholder="200"
+                        placeholderTextColor={palette.quiet}
+                        style={[styles.input, styles.enLtr]}
+                      />
+                    </View>
+                  </View>
                 </View>
               )}
 
@@ -3637,6 +3781,19 @@ const getStyles = createThemedStyles((palette: ScoutPalette) =>
     planInputs: {
       gap: 6,
       paddingTop: 4,
+    },
+    planFieldRow: {
+      flexDirection: 'row',
+      alignItems: 'center',
+      gap: 8,
+    },
+    planQueryInput: {
+      flex: 1,
+      minWidth: 0,
+    },
+    planCountInput: {
+      width: 68,
+      textAlign: 'center',
     },
     inputLabel: {
       color: palette.quiet,

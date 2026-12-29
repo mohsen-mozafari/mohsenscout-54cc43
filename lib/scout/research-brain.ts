@@ -2097,6 +2097,11 @@ export function assessWorkspaceBrainState(params: {
   const session = params.session;
   const gateSufficiencyMet = Boolean(session?.sufficiencyMet);
 
+  const stage1SettingsGate = verifyStage1SettingsGate({
+    topic,
+    prefs: params.prefs,
+  });
+
   const stepper = derivePipelineStepperState({
     session,
     currentFingerprint: params.currentFingerprint,
@@ -2107,6 +2112,8 @@ export function assessWorkspaceBrainState(params: {
     session,
     currentFingerprint: params.currentFingerprint,
     gateSufficiencyMet,
+    stage1SettingsUnlocked: stage1SettingsGate.unlocked,
+    settingsReasonFa: stage1SettingsGate.reasonFa,
   });
 
   // Evaluate coherence of standalone 4 engine tabs against this project
@@ -2201,11 +2208,6 @@ export function assessWorkspaceBrainState(params: {
     profile,
   });
 
-  const stage1SettingsGate = verifyStage1SettingsGate({
-    topic,
-    prefs: params.prefs,
-  });
-
   const diagnosticsFa: string[] = [];
   const insightsFa: string[] = [];
 
@@ -2249,12 +2251,24 @@ export function assessWorkspaceBrainState(params: {
       brief.length >= 25 ||
       (params.project.storyIds.length + params.project.videoIds.length > 0 &&
         params.prefs?.includeProjectLinksInManual);
-    const readinessScore = !topic ? 20 : hasRichBrief ? 92 : 68;
+    const readinessScore = !topic
+      ? 15
+      : !stage1SettingsGate.unlocked
+        ? hasRichBrief
+          ? 45
+          : 30
+        : hasRichBrief
+          ? 92
+          : 68;
     const readinessLabelFa = !topic
       ? 'نیازمند عنوان موضوع'
-      : hasRichBrief
-        ? 'آماده تولید پرامپت دستی'
-        : 'آماده (افزودن توضیح کوتاه کیفیت را بالا می‌برد)';
+      : !stage1SettingsGate.fieldsComplete
+        ? 'تنظیمات دستی هنوز تکمیل نشده‌اند'
+        : !stage1SettingsGate.confirmed
+          ? 'نیازمند زدن دکمه ثبت تنظیمات برای باز شدن خروجی'
+          : hasRichBrief
+            ? 'آماده تولید پرامپت دستی'
+            : 'آماده (افزودن توضیح کوتاه کیفیت را بالا می‌برد)';
     return {
       mode: 'manual',
       readinessScore,
@@ -2264,12 +2278,19 @@ export function assessWorkspaceBrainState(params: {
       engineTabMatches,
       diagnosticsFa,
       insightsFa,
-      nextAction: {
-        target: 'ready_manual',
-        labelFa: 'پرامپت دستی آماده است',
-        detailFa: channelIdentity.stageVerdictFa,
-        priority: 'ready',
-      },
+      nextAction: !stage1SettingsGate.unlocked
+        ? {
+            target: 'complete_settings',
+            labelFa: 'تکمیل و ثبت تنظیمات دستی',
+            detailFa: stage1SettingsGate.reasonFa,
+            priority: 'blocker',
+          }
+        : {
+            target: 'ready_manual',
+            labelFa: 'پرامپت دستی آماده است',
+            detailFa: channelIdentity.stageVerdictFa,
+            priority: 'ready',
+          },
       synthesis: null,
       channelIdentity,
       disambiguation: profile.disambiguation,
@@ -2388,11 +2409,15 @@ export function assessWorkspaceBrainState(params: {
 
   const readinessLabelFa = promptAuth.authorized
     ? 'آماده تولید پرامپت'
-    : readinessScore >= 70
-      ? 'در آستانه تکمیل'
-      : readinessScore >= 40
-        ? 'در حال گردآوری داده'
-        : 'نیازمند شروع/تکمیل مرحله ۱';
+    : !stage1SettingsGate.unlocked
+      ? 'نیازمند تکمیل و ثبت تنظیمات'
+      : !stepper.hasStep1Done
+        ? 'نیازمند شروع/تکمیل مرحله ۱'
+        : !stepper.hasStep2Done
+          ? 'آماده اجرای ۴ موتور (مرحله ۲)'
+          : !stepper.hasStep3Done || session?.pendingRecuration
+            ? 'آماده ممیزی علمی (مرحله ۳)'
+            : 'در آستانه تکمیل مرحله ۴';
 
   return {
     mode: 'research',

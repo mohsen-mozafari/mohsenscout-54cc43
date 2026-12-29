@@ -464,10 +464,12 @@ export async function loadChannelAnalysis(
   fetchJson: FetchJson,
   onProgress?: ProgressCb,
   signal?: AbortSignal,
+  options?: { maxVideos?: number },
 ): Promise<ChannelAnalysis> {
+  const maxVideos = Math.max(20, Math.min(200, Math.round(options?.maxVideos ?? 200)));
   const channelId = await resolveChannelId(input, apiKey, fetchJson, signal);
   const dataset = await collectChannelDataset({ apiKey, fetchJson }, channelId, onProgress, {
-    maxVideos: 200,
+    maxVideos,
     signal,
   });
   if (signal?.aborted) {

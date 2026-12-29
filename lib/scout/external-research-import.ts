@@ -582,11 +582,13 @@ const discoveryResponseSchema = z.object({
       since: z.enum(PYTHON_SINCE_ENUM).default('year'),
       length: z.enum(PYTHON_LENGTH_ENUM).default('any'),
       sort: z.enum(PYTHON_SORT_ENUM).default('breakout'),
-      maxResults: z.number().int().min(10).max(100).default(50),
+      maxResults: z.number().int().min(5).max(50).default(30),
     })
     .optional(),
   queryFanOut: queryFanOutSchema,
   channelAnalyzerTargets: z.array(channelTargetSchema).default([]),
+  channelAnalyzerMaxTargets: z.number().int().min(1).max(10).optional(),
+  channelAnalyzerMaxVideosPerChannel: z.number().int().min(20).max(200).optional(),
   videoIntelEnabled: z.boolean().optional(),
   videoIntelMaxVideos: z.number().int().min(0).max(6).optional(),
   externalWebResearchQueries: z.array(resilientStringSchema).optional(),
@@ -989,6 +991,8 @@ const followupResponseSchema = z.object({
   pythonScout: discoveryResponseSchema.shape.pythonScout.optional(),
   queryFanOut: queryFanOutSchema,
   channelAnalyzerTargets: z.array(channelTargetSchema).optional(),
+  channelAnalyzerMaxTargets: z.number().int().min(1).max(10).optional(),
+  channelAnalyzerMaxVideosPerChannel: z.number().int().min(20).max(200).optional(),
   externalSources: z.array(externalSourceSchema).optional(),
   factClaims: curationResponseSchema.shape.factClaims.optional(),
   rejectedRecords: curationResponseSchema.shape.rejectedRecords.optional(),
@@ -1514,6 +1518,12 @@ export function validateAndImportDiscoveryResponse(params: {
       ...(parsed.data.queryFanOut ? { queryFanOut: parsed.data.queryFanOut } : {}),
       channelAnalyzerTargets: channels.ids,
       channelAnalyzerTargetDetails: channels.details,
+      ...(parsed.data.channelAnalyzerMaxTargets !== undefined
+        ? { channelAnalyzerMaxTargets: parsed.data.channelAnalyzerMaxTargets }
+        : {}),
+      ...(parsed.data.channelAnalyzerMaxVideosPerChannel !== undefined
+        ? { channelAnalyzerMaxVideosPerChannel: parsed.data.channelAnalyzerMaxVideosPerChannel }
+        : {}),
       videoIntelEnabled: parsed.data.videoIntelEnabled ?? true,
       videoIntelMaxVideos: parsed.data.videoIntelMaxVideos ?? 3,
       externalWebResearchQueries: parsed.data.externalWebResearchQueries ?? [],
@@ -2267,12 +2277,17 @@ export function validateAndImportFollowupResponse(params: {
     (parsed.data.rejectedRecords?.length ?? 0) > 0 ||
     hasNonEmptyEpisodeBrief;
 
+  const hasChannelCountUpdate =
+    parsed.data.channelAnalyzerMaxTargets !== undefined ||
+    parsed.data.channelAnalyzerMaxVideosPerChannel !== undefined;
+
   if (
     !hasYtQuery &&
     !hasRadarQuery &&
     !hasPythonTopic &&
     !hasFanOutQueries &&
     channels.ids.length === 0 &&
+    !hasChannelCountUpdate &&
     externalSources.length === 0 &&
     !hasGapProgress &&
     !hasStructuredPatch

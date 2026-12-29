@@ -1,4 +1,5 @@
 import { collectSnapshotUrls, formatFourEngineSnapshotForPrompt } from './four-engine-research';
+import { buildTopicSemanticProfile } from './research-brain';
 import { evaluateLocalCompletenessGate } from './research-coordinator';
 import {
   canonicalizeWebUrl,
@@ -281,8 +282,6 @@ export interface BuildProjectPromptInput {
   videoTranscripts?: Record<string, VideoTranscriptBundle | undefined>;
   liveResearchSummary?: LiveResearchSummary | null;
   researchSession?: ExternalResearchSession | null;
-  includeRadarIntel?: boolean;
-  includeChannelIntel?: boolean;
   /** @deprecated Ignored — Channel Identity V2.1 is always injected deterministically. */
   includeChannelIdentity?: boolean;
   /** @deprecated Ignored — CosyVoice 3 is always injected in full script workflows (`single` & `phase2`, `long`/`short`). */
@@ -330,16 +329,6 @@ export interface BuiltProjectPrompt {
   glossaryCount: number;
   cachedArticleCount: number;
   transcriptVideoCount: number;
-  offlineIntelSummary: {
-    matchedSpaceCount: number;
-    liveMatchCount: number;
-    gapCount: number;
-    youtubeUpdateCount: number;
-    radarVideoCount: number;
-    pythonRowCount: number;
-    channelVideoCount: number;
-    searchVideoCount: number;
-  };
   resolvedPillar: {
     id: Exclude<ChannelPillarId, 'auto'>;
     labelFa: string;
@@ -597,7 +586,9 @@ function trimCleanly(text: string, maxChars: number): { text: string; truncated:
 }
 
 function parseNumericStat(video: Video, label: string): number | null {
-  const entry = video.stats.find((item) => item.label.toLowerCase() === label.toLowerCase());
+  const entry = (video.stats ?? []).find(
+    (item) => item.label.toLowerCase() === label.toLowerCase(),
+  );
   if (!entry) return null;
   const cleaned = entry.count.replace(/,/g, '').trim();
   if (!cleaned) return null;
@@ -715,8 +706,6 @@ function buildDataAudit(params: {
   cachedArticles?: Record<string, CachedArticleSnippet | undefined>;
   videoTranscripts?: Record<string, VideoTranscriptBundle | undefined>;
   researchSession?: ExternalResearchSession | null;
-  includeRadarIntel?: boolean;
-  includeChannelIntel?: boolean;
   quoteCount: number;
   timestampCount: number;
   capturedAtMs: number;
@@ -752,7 +741,7 @@ function buildDataAudit(params: {
       if (story.source?.trim()) uniqueManualSources.add(story.source.trim());
       if (story.official) manualOfficialCount += 1;
       const cached = cachedArticles?.[story.id];
-      if ((cached && cached.paragraphs.length > 0) || story.body.trim().length >= 160) {
+      if ((cached && cached.paragraphs.length > 0) || (story.body ?? '').trim().length >= 160) {
         manualFullTextCount += 1;
       }
     }
@@ -825,7 +814,7 @@ function buildDataAudit(params: {
     if (story.official) officialStoryCount += 1;
     const cached = cachedArticles?.[story.id];
     const hasCached = Boolean(cached && cached.paragraphs.length > 0);
-    const hasBody = story.body.trim().length >= 160;
+    const hasBody = (story.body ?? '').trim().length >= 160;
     if (hasCached || hasBody) articlesWithFullTextCount += 1;
     if (annotations[`story:${story.id}`]?.tag === 'Needs Check') needsCheckCount += 1;
   }
@@ -839,7 +828,7 @@ function buildDataAudit(params: {
 
   for (const video of videos) {
     if (video.date && Number.isFinite(Date.parse(video.date))) videosWithDateCount += 1;
-    if (video.description.trim().length >= 40) videosWithDescriptionCount += 1;
+    if ((video.description ?? '').trim().length >= 40) videosWithDescriptionCount += 1;
     if (video.hasCaptions) videosWithCaptionsFlagCount += 1;
     const hasManualTimestamps = (timestampNotes[video.id]?.length ?? 0) > 0;
     if (hasManualTimestamps) videosWithTimestampsCount += 1;
@@ -2231,16 +2220,18 @@ function formatEnrichedDataPacket(params: {
           (ann?.tag ? ` · **Creator Tag:** ${ann.tag}` : ''),
       );
       lines.push(`- **URL:** ${story.url}`);
-      if (story.summary.trim()) {
+      const storySummaryText = (story.summary ?? '').trim();
+      if (storySummaryText) {
         const trimmedSummary = Number.isFinite(maxStorySummaryCharsBudget)
-          ? trimCleanly(story.summary, maxStorySummaryCharsBudget).text
-          : story.summary.trim();
+          ? trimCleanly(storySummaryText, maxStorySummaryCharsBudget).text
+          : storySummaryText;
         lines.push(`- **Summary:** ${trimmedSummary}`);
       }
       const cached = cachedArticles?.[story.id];
+      const storyBodyText = (story.body ?? '').trim();
       const fullTextRaw =
-        cached && cached.paragraphs.length > 0 ? cached.paragraphs.join('\n\n') : story.body.trim();
-      if (fullTextRaw.length > story.summary.trim().length + 60) {
+        cached && cached.paragraphs.length > 0 ? cached.paragraphs.join('\n\n') : storyBodyText;
+      if (fullTextRaw.length > storySummaryText.length + 60) {
         const trimmed = trimCleanly(fullTextRaw, maxStoryBodyCharsBudget);
         lines.push(
           `- **Article Excerpt (${cached?.paragraphs.length ? 'cached offline full text' : 'feed body'}${trimmed.truncated ? ', trimmed' : ''}):**\n${trimmed.text}`,
@@ -2305,7 +2296,8 @@ function formatEnrichedDataPacket(params: {
         lines.push(`- **Stats (snapshot ${capturedAtIso}):** ${statParts.join(' · ')}`);
       }
       lines.push(`- **URL:** ${videoUrl}`);
-      if (video.description.trim()) {
+      const videoDescText = (video.description ?? '').trim();
+      if (videoDescText) {
         const trimmedDesc = trimCleanly(video.description, maxVideoDescCharsBudget);
         lines.push(
           `- **YouTube Description${trimmedDesc.truncated ? ' (trimmed)' : ''}:**\n${trimmedDesc.text}`,
@@ -2371,26 +2363,57 @@ function formatEnrichedDataPacket(params: {
   return lines.join('\n');
 }
 
+function enrichShortLatinWithSemanticContext(trimmedRaw: string, latinCleaned: string): string {
+  const hasPersian = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(trimmedRaw);
+  const latinWords = latinCleaned.split(/\s+/).filter((w) => /[A-Za-z0-9]{2,}/.test(w));
+  const hasUrl = /https?:\/\//i.test(latinCleaned);
+  if (hasPersian && !hasUrl && latinWords.length > 0 && latinWords.length <= 3) {
+    const semantic = buildTopicSemanticProfile(trimmedRaw);
+    const cleanedLower = latinCleaned.toLowerCase();
+    const extraConcepts = semantic.mappedConcepts
+      .filter((c) => !cleanedLower.includes(c.toLowerCase()))
+      .slice(0, 3);
+    if (extraConcepts.length > 0) {
+      return `${latinCleaned} (${extraConcepts.join(', ')})`;
+    }
+  }
+  return latinCleaned;
+}
+
 function normalizeTextForEnglishPrompt(raw: string | undefined, fallback = ''): string {
   const trimmed = (raw ?? '').trim();
   if (!trimmed) return fallback;
   const cleaned = trimmed
-    .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+    .replace(/[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
     .replace(/\s+/g, ' ')
     .replace(/^[\s\-–—:,;|/()]+|[\s\-–—:,;|/()]+$/g, '')
     .trim();
   if (/[A-Za-z0-9]{2,}/.test(cleaned)) {
-    return cleaned;
+    return enrichShortLatinWithSemanticContext(trimmed, cleaned);
+  }
+  const semantic = buildTopicSemanticProfile(trimmed);
+  if (semantic.mappedConcepts.length > 0) {
+    return semantic.mappedConcepts.slice(0, 4).join(', ');
   }
   return fallback;
 }
 
 function cleanEnLine(raw?: string, maxLen = 260): string {
-  const cleaned = (raw ?? '')
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '';
+  const cleanedRaw = trimmed
     .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
     .replace(/\s+/g, ' ')
+    .replace(/^[\s\-–—:,;|/()]+|[\s\-–—:,;|/()]+$/g, '')
     .trim();
-  if (!cleaned || !/[A-Za-z]{2,}/.test(cleaned)) return '';
+  if (!cleanedRaw || !/[A-Za-z]{2,}/.test(cleanedRaw)) {
+    const semantic = buildTopicSemanticProfile(trimmed);
+    if (semantic.mappedConcepts.length > 0) {
+      return semantic.mappedConcepts.slice(0, 4).join(', ');
+    }
+    return '';
+  }
+  const cleaned = enrichShortLatinWithSemanticContext(trimmed, cleanedRaw);
   if (cleaned.length <= maxLen) return cleaned;
   // Cut cleanly on a word boundary so EPISODE ANCHOR never splits a word mid-token.
   const slice = cleaned.slice(0, maxLen);
@@ -2704,13 +2727,12 @@ function buildHumanEnglishAndViralRules(
       '- **Mandatory 2-Pass Internal Rewrite:** Pass A draft evidence audit -> Pass B cut fluff and verify exact citations before delivery.',
     ].join('\n');
   }
-  const sharedThresholds = buildSharedExactConstraintsText();
+  const sharedThresholds = buildSharedExactConstraintsText(mode === 'short' ? 'short' : 'long');
   if (mode === 'short') {
     return [
       '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
       '- **V2.1 `Show How We Know` in Miniature:** Open in a concrete contradiction/anomaly (`BUT / THEREFORE`), separate `What We Know` vs. what remains debated/uncertain cleanly, keep tone crisp and earned, zero Persian, zero `![...](...)`.',
       '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** Ban *"delve", "unlock", "game-changer", "mind-boggling", "buckle up", "let\'s dive in", "what if I told you", "let that sink in", "And that changes everything"*, negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, puffery (*"quietly reshaped"*), false agency (*"the data refuses"*), and trailing `-ing` clauses (*", highlighting..."*).',
-      '- **Rhythm & Em-Dash Cap:** Mix punchy 3–6w beats with clear 12–18w explanations (never uniform metronome lines); max **1 em-dash (`—`)** in a Short.',
       includeCosyVoicePlan
         ? '- **AI VOICEOVER (TTS) NARRATION READINESS:** Follow Master Ref 2 (CosyVoice 3 `Speaker: Mohsen`); spell out symbols/units/chemical formulas (`carbon dioxide`, `methane`, `z equals ...`); zero `[PAUSE]`, `**`, `#`, bullets, URLs, `(...)`.'
         : '- **AI VOICEOVER (TTS) NARRATION READINESS:** Plain speakable text; spell out symbols/units/acronyms; zero `[PAUSE]`, `**`, `#`, bullets, URLs, `(...)`.',
@@ -3272,8 +3294,8 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
         cachedArticleCount += 1;
       }
       corpusParts.push(cached.paragraphs.slice(0, 8).join(' '));
-    } else if (story.body.trim()) {
-      corpusParts.push(story.body.slice(0, 1200));
+    } else if ((story.body ?? '').trim()) {
+      corpusParts.push((story.body ?? '').slice(0, 1200));
     }
     if (ann?.note?.trim()) {
       noteCount += 1;
@@ -3290,7 +3312,9 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     const ann = annotations[`video:${video.id}`];
     const notes = timestampNotes[video.id] ?? [];
     corpusParts.push(video.title, video.channel);
-    if (video.description.trim()) corpusParts.push(video.description.slice(0, 800));
+    if ((video.description ?? '').trim()) {
+      corpusParts.push((video.description ?? '').slice(0, 800));
+    }
     const vt = effectiveVideoTranscripts?.[video.id];
     if (vt?.excerpt) corpusParts.push(vt.excerpt.slice(0, 800));
     if (ann?.note?.trim()) {
@@ -3337,18 +3361,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     manualBriefText: effectiveProjectDescription,
   });
 
-  const offlineIntelSummary = {
-    matchedSpaceCount: 0,
-    liveMatchCount: 0,
-    gapCount: 0,
-    youtubeUpdateCount: 0,
-    radarVideoCount: 0,
-    pythonRowCount: 0,
-    channelVideoCount: 0,
-    searchVideoCount: 0,
-  };
-
-  const hasAnyOfflineIntel = transcriptVideoCount > 0;
+  const hasAnyLocalTranscripts = transcriptVideoCount > 0;
 
   const hasResearchSessionIntel = Boolean(
     effectiveSession &&
@@ -3363,7 +3376,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     !isManualMode &&
     effectiveStories.length === 0 &&
     effectiveVideos.length === 0 &&
-    !hasAnyOfflineIntel &&
+    !hasAnyLocalTranscripts &&
     !hasResearchSessionIntel;
   const targetMeta = resolveTargetLengthMeta(mode, targetLength);
 
@@ -3405,7 +3418,6 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       glossaryCount: matchedGlossary.length,
       cachedArticleCount,
       transcriptVideoCount,
-      offlineIntelSummary,
       resolvedPillar: {
         id: pillarMeta.id,
         labelFa: pillarMeta.labelFa,
@@ -3696,7 +3708,6 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     glossaryCount: matchedGlossary.length,
     cachedArticleCount,
     transcriptVideoCount,
-    offlineIntelSummary,
     resolvedPillar: {
       id: pillarMeta.id,
       labelFa: pillarMeta.labelFa,

@@ -4,15 +4,27 @@ import test from 'node:test';
 import {
   buildCurationRequestPackage,
   buildDiscoveryRequestPackage,
+  buildFollowupRequestPackage,
   buildScriptAuditRequestPackage,
+  computeProjectFingerprintFromPrefs,
 } from '../lib/scout/external-research-package';
 import {
   validateAndImportCurationResponse,
+  validateAndImportDiscoveryResponse,
   validateAndImportFollowupResponse,
   validateAndImportScriptAuditResponse,
 } from '../lib/scout/external-research-import';
-import { formatFourEngineSnapshotForExternalAi } from '../lib/scout/four-engine-research';
+import {
+  formatFourEngineSnapshotForExternalAi,
+  formatFourEngineSnapshotForPrompt,
+} from '../lib/scout/four-engine-research';
+import { analyzeOpportunityVideos } from '../lib/scout/opportunity';
+import {
+  verifyPromptGenerationAuthorization,
+  verifyStage1SettingsGate,
+} from '../lib/scout/pipeline-guard';
 import { buildPersianAuditFollowUpPrompt, buildProjectPrompt } from '../lib/scout/project-prompt';
+import { runFourLocalEnginesFromPlan } from '../lib/scout/research-coordinator';
 import { isVerifiedInstitutionalHost } from '../lib/scout/research-quality-helpers';
 import {
   extractCleanScriptFromAiOutput,
@@ -715,4 +727,396 @@ void test('External-AI-Only Architecture & Remediation Regression Suite', () => 
     }).ok,
     false,
   );
+});
+
+void test('Manual mode locks prompts until Stage 1 settings confirmation, excludes project links unless requested, and keeps English prompts free of Persian script', () => {
+  const unconfirmed: ProjectStudioPrefs = makePrefs({
+    promptSourceMode: 'manual',
+    manualTopic: 'انرژی تاریک',
+    manualBrief: 'بررسی شواهد DESI و تغییر ثابت کیهانی',
+    includeProjectLinksInManual: false,
+    pillar: 'cosmic_mysteries',
+    narrativeMode: 'mechanism_scale',
+    productionLevel: 'standard',
+    persianStyle: 'natural',
+  });
+
+  const lockedGate = verifyStage1SettingsGate({
+    topic: unconfirmed.manualTopic,
+    prefs: unconfirmed,
+  });
+  assert.equal(lockedGate.unlocked, false);
+
+  const fp = computeProjectFingerprintFromPrefs({
+    projectId: 'p-manual-lock',
+    topic: unconfirmed.manualTopic ?? '',
+    brief: unconfirmed.manualBrief ?? '',
+    prefs: unconfirmed,
+  });
+  const authLocked = verifyPromptGenerationAuthorization({
+    promptSourceMode: 'manual',
+    session: null,
+    currentFingerprint: fp,
+    gateSufficiencyMet: false,
+    stage1SettingsUnlocked: lockedGate.unlocked,
+  });
+  assert.equal(authLocked.authorized, false);
+  assert.equal(authLocked.missingStage, 1);
+
+  const nowMs = Date.parse(NOW);
+  const manualProject = {
+    id: 'p-manual-lock',
+    name: 'Ignored',
+    storyIds: ['s1'],
+    videoIds: ['v1'],
+    createdAt: nowMs,
+    updatedAt: nowMs,
+  };
+  const hiddenStories = [
+    {
+      id: 's1',
+      title: 'Hidden Linked Story',
+      source: 'NASA',
+      publisher: 'NASA',
+      url: 'https://www.nasa.gov/hidden-manual-link',
+      date: nowMs,
+      summary: 'Should stay omitted when includeProjectLinksInManual=false',
+      body: 'Full NASA release body.',
+      official: true,
+    },
+  ];
+
+  const lockedOutput = buildProjectPrompt({
+    project: manualProject,
+    stories: hiddenStories,
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    glossary: [],
+    promptSourceMode: 'manual',
+    manualTopic: unconfirmed.manualTopic,
+    manualBrief: unconfirmed.manualBrief,
+    includeProjectLinksInManual: false,
+    mode: 'long',
+    tone: 'casual',
+    includePromptText: authLocked.authorized,
+  });
+  assert.equal(lockedOutput.prompt, '');
+  assert.equal(lockedOutput.persianAuditPrompt, '');
+
+  const confirmed: ProjectStudioPrefs = { ...unconfirmed, settingsConfirmedAt: Date.now() };
+  const unlockedGate = verifyStage1SettingsGate({
+    topic: confirmed.manualTopic,
+    prefs: confirmed,
+  });
+  assert.equal(unlockedGate.unlocked, true);
+
+  const built = buildProjectPrompt({
+    project: { ...manualProject, videoIds: [] },
+    stories: hiddenStories,
+    videos: [],
+    annotations: {},
+    timestampNotes: {},
+    glossary: [],
+    promptSourceMode: 'manual',
+    manualTopic: confirmed.manualTopic,
+    manualBrief: confirmed.manualBrief,
+    includeProjectLinksInManual: false,
+    pillar: confirmed.pillar,
+    narrativeMode: confirmed.narrativeMode,
+    productionLevel: confirmed.productionLevel,
+    mode: confirmed.mode ?? 'long',
+    tone: confirmed.tone ?? 'casual',
+    audienceDepth: confirmed.audienceDepth,
+    targetLength: confirmed.longLength,
+    workflow: confirmed.workflow,
+    persianStyle: confirmed.persianStyle,
+    includePromptText: true,
+  });
+  assert.equal(/[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/.test(built.prompt), false);
+  assert.ok(/dark energy/i.test(built.prompt));
+  assert.ok(built.prompt.includes('DESI'));
+  assert.equal(built.prompt.includes('nasa.gov/hidden-manual-link'), false);
+  assert.equal(/In-App Detector/i.test(built.prompt), false);
+});
+
+void test('External AI controls fetch volume/counts across all 4 engines and Stage C followup preserves channel depth controls', async () => {
+  const prefs = makePrefs();
+  const stageA = buildDiscoveryRequestPackage({
+    projectId: 'proj-counts',
+    topic: 'Black Holes',
+    brief: 'Quantum horizon physics',
+    prefs,
+    isAndroid: true,
+    hasYouTubeApiKey: true,
+    createdAt: NOW,
+  });
+  assert.ok(stageA.content.includes('channelAnalyzerMaxTargets'));
+  assert.ok(stageA.content.includes('channelAnalyzerMaxVideosPerChannel'));
+
+  // Enforce Android pythonScout cap <= 50
+  const invalidPy = validateAndImportDiscoveryResponse({
+    rawText: JSON.stringify({
+      packageType: 'mohsen-scout-external-ai-response',
+      schemaVersion: '2.0.0',
+      requestId: stageA.metadata.requestId,
+      projectFingerprint: stageA.metadata.projectFingerprint,
+      stage: 'discovery',
+      roundIndex: 1,
+      youtubeSearch: { query: 'hawking radiation black hole', count: 40, days: 0 },
+      opportunityRadar: { query: 'event horizon paradox', count: 35, days: 365 },
+      pythonScout: { enabled: true, topic: 'black hole quantum paradox', maxResults: 75 },
+    }),
+    topic: 'Black Holes',
+    expectedRequestId: stageA.metadata.requestId,
+    expectedProjectFingerprint: stageA.metadata.projectFingerprint,
+  });
+  assert.equal(invalidPy.ok, false);
+
+  const validA = validateAndImportDiscoveryResponse({
+    rawText: JSON.stringify({
+      packageType: 'mohsen-scout-external-ai-response',
+      schemaVersion: '2.0.0',
+      requestId: stageA.metadata.requestId,
+      projectFingerprint: stageA.metadata.projectFingerprint,
+      stage: 'discovery',
+      roundIndex: 1,
+      youtubeSearch: { query: 'black hole hawking radiation', count: 42, days: 0 },
+      opportunityRadar: { query: 'inside black hole event horizon', count: 37, days: 365 },
+      pythonScout: { enabled: true, topic: 'black hole quantum paradox', maxResults: 28 },
+      channelAnalyzerTargets: ['@pbsspacetime', '@astrumspace', '@veritasium'],
+      channelAnalyzerMaxTargets: 2,
+      channelAnalyzerMaxVideosPerChannel: 90,
+    }),
+    topic: 'Black Holes',
+    expectedRequestId: stageA.metadata.requestId,
+    expectedProjectFingerprint: stageA.metadata.projectFingerprint,
+  });
+  assert.equal(validA.ok, true, validA.errors.join('; '));
+  assert.equal(validA.plan?.channelAnalyzerMaxTargets, 2);
+  assert.equal(validA.plan?.channelAnalyzerMaxVideosPerChannel, 90);
+
+  let gotYt = 0;
+  let gotRad = 0;
+  let gotPy = 0;
+  const gotChTargets: string[] = [];
+  const gotChMaxVideos: Array<number | undefined> = [];
+
+  const coord = await runFourLocalEnginesFromPlan({
+    topic: 'Black Holes',
+    plan: validA.plan!,
+    youtubeApiKey: 'AIzaTestCountKey',
+    isAndroid: true,
+    planRequestId: stageA.metadata.requestId,
+    planFingerprint: stageA.metadata.projectFingerprint,
+    deps: {
+      runYouTubeSearch: async (_q, opts) => {
+        gotYt = opts.count ?? 0;
+        return [
+          {
+            id: 'ytC1',
+            title: 'Hawking Radiation Explained',
+            channel: 'PBS Space Time',
+            channelId: 'UCpbs01',
+            date: '2025-11-01T00:00:00Z',
+            duration: '14:00',
+            description: 'Black hole quantum field radiation.',
+            stats: [{ label: 'Views', count: '500,000' }],
+          },
+        ];
+      },
+      runRadarSearch: async (_q, opts) => {
+        gotRad = opts.count ?? 0;
+        return analyzeOpportunityVideos(
+          [
+            {
+              id: 'radC1',
+              title: 'Inside an Event Horizon',
+              channel: 'Astrum',
+              channelId: 'UCastrum01',
+              date: '2025-12-01T00:00:00Z',
+              duration: '12:00',
+              description: 'Observational relativistic imaging.',
+              stats: [{ label: 'Views', count: '300,000' }],
+            },
+          ],
+          Date.now(),
+        );
+      },
+      runPythonScout: async (_t, opts) => {
+        gotPy = opts.maxResults;
+        return {
+          ok: true,
+          topic: 'black hole quantum paradox',
+          generatedAt: NOW,
+          workbookFileName: 'test.xlsx',
+          quota: { searchCalls: 1, generalUnits: 3 },
+          columns: ['Video ID', 'Title', 'Creator', 'Views'],
+          rows: [
+            { 'Video ID': 'pyC1', Title: 'Black Hole Entropy', Creator: 'Astrum', Views: 220000 },
+          ],
+          warnings: [],
+          error: null,
+        };
+      },
+      runChannelAudit: async (target, _k, _s, opts) => {
+        gotChTargets.push(target);
+        gotChMaxVideos.push(opts?.maxVideos);
+        const cid = target === '@pbsspacetime' ? 'UCpbs01' : 'UCastrum01';
+        return {
+          channelId: cid,
+          windowDays: 365,
+          viewsSkew: 1.5,
+          consistencyCV: 0.4,
+          uploadsPerMonth: 4,
+          durationSplit: {
+            shorts: { count: 5, medianViews: 20000, measurableCount: 5 },
+            long: { count: 85, medianViews: 300000, measurableCount: 85 },
+          },
+          distribution: [],
+          uploadHeatmap: [],
+          bestTimes: [],
+          topTags: [],
+          winningTitleWords: [],
+          winningTitleWordsLong: [],
+          winningTitleWordsShort: [],
+          titlePatterns: [],
+          titlePhrases: [],
+          velocityLeaders: [],
+          relatedTitlePairs: [],
+          sampleConfidence: 'high',
+          candidates: [],
+          dataset: {
+            generatedAt: NOW,
+            channel: {
+              id: cid,
+              title: target,
+              description: 'Space science channel',
+              publishedAt: NOW,
+              subscriberCount: 1_000_000,
+              totalViewCount: 50_000_000,
+              videoCount: 200,
+              uploadsPlaylistId: `UU${cid.slice(2)}`,
+              thumbnail: '',
+            },
+            summary: {
+              videoCount: 90,
+              totalViews: 30_000_000,
+              medianViews: 300_000,
+              meanViews: 350_000,
+              avgUploadGapDays: 7,
+              bestDayOfWeek: 'Tue',
+              bestHourUTC: 16,
+              topPerformers: [],
+              bottomPerformers: [],
+            },
+            videos: [],
+          },
+        };
+      },
+    },
+  });
+
+  assert.equal(gotYt, 42);
+  assert.equal(gotRad, 37);
+  assert.equal(gotPy, 28);
+  assert.equal(gotChTargets.length, 2);
+  assert.deepEqual(gotChMaxVideos, [90, 90]);
+
+  const promptSnap = formatFourEngineSnapshotForPrompt(coord.snapshot).join('\n');
+  assert.ok(promptSnap.includes('requested=42'));
+  assert.ok(promptSnap.includes('requested=37'));
+  assert.ok(promptSnap.includes('requested=28'));
+  assert.ok(promptSnap.includes('requestedTargets=2, maxVideosPerChannel=90'));
+
+  const extJson = JSON.parse(formatFourEngineSnapshotForExternalAi(coord.snapshot));
+  assert.equal(extJson.engine2_opportunityRadar.options.count, 37);
+  assert.equal(extJson.engine3_pythonScout.options.maxResults, 28);
+  assert.equal(extJson.engine4_channelAnalyzer.options.maxTargets, 2);
+  assert.equal(extJson.engine4_channelAnalyzer.options.maxVideosPerChannel, 90);
+
+  const stageC = buildFollowupRequestPackage({
+    projectId: 'proj-counts',
+    topic: 'Black Holes',
+    prefs,
+    session: {
+      topic: 'Black Holes',
+      workflowState: 'curation_response_validated',
+      resolvedPillar: 'defies_expectations',
+      resolvedNarrativeMode: 'investigation',
+      selectedCosyCodes: ['B', 'D'],
+      roundsCompleted: 1,
+      sufficiencyMet: false,
+      sufficiencyStatus: 'partially_sufficient',
+      sufficiencyReason: 'Need deeper channel audit',
+      projectFingerprint: stageA.metadata.projectFingerprint,
+      researchFingerprint: stageA.metadata.projectFingerprint,
+      plan: validA.plan!,
+      researchSnapshot: coord.snapshot,
+      audit: {
+        completenessNoteFa: 'نیاز به عمق بیشتر کانال',
+        engineCoverage: [],
+        acceptedVideos: [],
+        acceptedChannels: [],
+        rejectedItems: [],
+        webFindings: [],
+        factClaims: [],
+        candidateAngles: [],
+        crossEngineInsights: [],
+        channelInsights: [],
+        titleAndHookSignals: [],
+        scienceGaps: ['Deepen channel sample'],
+        productionResearchNeeds: [],
+        missingRequirements: [],
+        gapProgress: [],
+        refinementNeeded: true,
+        qualityPassed: false,
+      },
+      externalSources: [],
+      searchQueries: [],
+      counts: {
+        youtubeRaw: 1,
+        youtubeAccepted: 1,
+        radarRaw: 1,
+        radarAccepted: 1,
+        pythonRaw: 1,
+        pythonAccepted: 1,
+        channelsRaw: 2,
+        channelsAccepted: 2,
+        webSources: 0,
+        externalSourcesAccepted: 0,
+        invalidRefsRejected: 0,
+        localRuns: 4,
+        cachedRuns: 0,
+        failedRuns: 0,
+      },
+      warnings: [],
+      completedAt: NOW,
+    },
+    gaps: ['Deepen channel audit sample'],
+    requestId: 'fol_counts_1',
+    createdAt: NOW,
+  });
+  assert.ok(stageC.content.includes('requestedCount=42'));
+  assert.ok(stageC.content.includes('maxVideosPerChannel=90'));
+
+  const followRes = validateAndImportFollowupResponse({
+    rawText: JSON.stringify({
+      packageType: 'mohsen-scout-external-ai-response',
+      schemaVersion: '2.0.0',
+      requestId: 'fol_counts_1',
+      projectFingerprint: stageC.metadata.projectFingerprint,
+      stage: 'followup',
+      roundIndex: 2,
+      rationale: 'Tune channel limits only',
+      channelAnalyzerMaxTargets: 4,
+      channelAnalyzerMaxVideosPerChannel: 140,
+    }),
+    expectedRequestId: 'fol_counts_1',
+    expectedProjectFingerprint: stageC.metadata.projectFingerprint,
+    snapshot: coord.snapshot,
+  });
+  assert.equal(followRes.ok, true, followRes.errors.join('; '));
+  assert.equal(followRes.data?.channelAnalyzerMaxTargets, 4);
+  assert.equal(followRes.data?.channelAnalyzerMaxVideosPerChannel, 140);
 });

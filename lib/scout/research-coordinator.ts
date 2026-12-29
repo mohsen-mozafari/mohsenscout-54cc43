@@ -88,13 +88,22 @@ export function estimateCoordinatorQuotaUnits(
     (ytPrimaryActive ? 1 + ytFanOutCount : 0) +
     (radarPrimaryActive ? 1 + radarFanOutCount : 0) +
     (pyPrimaryActive ? 1 + pyFanOutCount : 0);
+  const explicitTargetsCount = plan.channelAnalyzerTargets.filter((t) => t.trim()).length;
   const channelCount =
-    plan.channelAnalyzerTargets.length > 0 ? Math.min(10, plan.channelAnalyzerTargets.length) : 3;
+    plan.channelAnalyzerMaxTargets !== undefined
+      ? Math.max(1, Math.min(10, Math.round(plan.channelAnalyzerMaxTargets)))
+      : explicitTargetsCount > 0
+        ? Math.min(10, explicitTargetsCount)
+        : 3;
+  const perChannelDetailUnits = Math.max(
+    2,
+    Math.ceil((plan.channelAnalyzerMaxVideosPerChannel ?? 200) / 50) + 1,
+  );
   const detailUnits =
     (ytPrimaryActive ? 1 + ytFanOutCount : 0) +
     (radarPrimaryActive ? 2 + radarFanOutCount * 2 : 0) +
     (pyPrimaryActive ? 3 + pyFanOutCount * 2 : 0) +
-    channelCount * 6 +
+    channelCount * perChannelDetailUnits +
     (plan.videoIntelEnabled ? Math.min(6, plan.videoIntelMaxVideos ?? 3) * 2 : 0);
   return {
     searchCalls,
@@ -358,6 +367,7 @@ export interface LocalCoordinatorDeps {
     target: string,
     apiKey: string,
     signal?: AbortSignal,
+    options?: { maxVideos?: number },
   ) => Promise<ChannelAnalysis>;
   runVideoIntel?: (videoId: string, signal?: AbortSignal) => Promise<VideoIntelligenceRecord>;
   onQuotaCharge?: (units: number, buckets?: Partial<QuotaBuckets>) => void;
@@ -552,6 +562,7 @@ async function defaultRunChannelAudit(
   apiKey: string,
   signal?: AbortSignal,
   deps?: Pick<LocalCoordinatorDeps, 'onQuotaCharge' | 'beforeApiRequest' | 'onQuotaRelease'>,
+  options?: { maxVideos?: number },
 ): Promise<ChannelAnalysis> {
   const fetchJson = createChannelFetchJson(
     (units) => {
@@ -563,7 +574,7 @@ async function defaultRunChannelAudit(
       deps?.onQuotaRelease?.('details', 1);
     },
   );
-  return loadChannelAnalysis(target, apiKey, fetchJson, undefined, signal);
+  return loadChannelAnalysis(target, apiKey, fetchJson, undefined, signal, options);
 }
 
 function recordQueryFanOutHit(
@@ -636,8 +647,8 @@ export async function runFourLocalEnginesFromPlan(params: {
     });
   const chFn =
     params.deps?.runChannelAudit ??
-    ((target: string, k: string, s?: AbortSignal) =>
-      defaultRunChannelAudit(target, k, s, params.deps));
+    ((target: string, k: string, s?: AbortSignal, opts?: { maxVideos?: number }) =>
+      defaultRunChannelAudit(target, k, s, params.deps, opts));
 
   const statuses: Record<EngineId | 'videoIntelligence', EngineExecutionStatus> = {
     youtubeSearch: 'skipped',
@@ -1372,6 +1383,11 @@ export async function runFourLocalEnginesFromPlan(params: {
       existingChannelMap.set(ch.channelId.trim().toLowerCase(), ch);
     }
 
+    const desiredChannelCount =
+      plan.channelAnalyzerMaxTargets !== undefined
+        ? Math.max(1, Math.min(10, Math.round(plan.channelAnalyzerMaxTargets)))
+        : Math.max(3, Math.min(10, plan.channelAnalyzerTargets.length));
+
     channelDiscovery = discoverTopChannelsFromLocalData({
       ytVideos: asyncResults.ytVideos,
       radarAnalysis: asyncResults.radarAnalysis,
@@ -1379,7 +1395,7 @@ export async function runFourLocalEnginesFromPlan(params: {
       existingTargets: plan.channelAnalyzerTargets,
       existingSnapshot: params.existingSnapshot,
       topic: params.topic,
-      maxTotal: Math.max(3, Math.min(10, plan.channelAnalyzerTargets.length)),
+      maxTotal: desiredChannelCount,
       allowShorts:
         plan.youtubeSearch.duration === 'short' || plan.opportunityRadar.duration === 'short',
     });
@@ -1416,8 +1432,17 @@ export async function runFourLocalEnginesFromPlan(params: {
         const target = queue.shift()!;
         attemptedTargets.push(target);
         try {
+          const channelAuditOpts =
+            plan.channelAnalyzerMaxVideosPerChannel !== undefined
+              ? {
+                  maxVideos: Math.max(
+                    20,
+                    Math.min(200, Math.round(plan.channelAnalyzerMaxVideosPerChannel)),
+                  ),
+                }
+              : undefined;
           const chPass = await runWithTransientRetry({
-            fn: () => chFn(target, youtubeApiKey, signal),
+            fn: () => chFn(target, youtubeApiKey, signal, channelAuditOpts),
             maxRetries,
             baseDelayMs: retryDelayMs,
             signal,
@@ -1669,6 +1694,19 @@ export async function runFourLocalEnginesFromPlan(params: {
     pythonError: asyncResults.pythonError,
     pythonSkippedReason: asyncResults.pythonSkippedReason,
     channelTargets: channelDiscovery.targets,
+    ...(plan.channelAnalyzerMaxTargets !== undefined ||
+    plan.channelAnalyzerMaxVideosPerChannel !== undefined
+      ? {
+          channelOptions: {
+            ...(plan.channelAnalyzerMaxTargets !== undefined
+              ? { maxTargets: plan.channelAnalyzerMaxTargets }
+              : {}),
+            ...(plan.channelAnalyzerMaxVideosPerChannel !== undefined
+              ? { maxVideosPerChannel: plan.channelAnalyzerMaxVideosPerChannel }
+              : {}),
+          },
+        }
+      : {}),
     channelAnalyses: asyncResults.channelAnalyses,
     channelErrors: asyncResults.channelErrors,
     channelSkippedReason: asyncResults.channelSkippedReason,

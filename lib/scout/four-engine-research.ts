@@ -191,6 +191,10 @@ export interface BuildFourEngineSnapshotInput {
   pythonSkippedReason?: string;
   pythonRuns?: readonly PythonRunInput[];
   channelTargets?: readonly string[];
+  channelOptions?: {
+    maxTargets?: number;
+    maxVideosPerChannel?: number;
+  };
   channelAnalyses: readonly ChannelAnalysis[];
   channelFromCache?: boolean;
   channelErrors?: readonly string[];
@@ -863,6 +867,7 @@ export function buildFourEngineSnapshot(
     channelAnalyzer: {
       status: chStatus,
       targetIds: combinedChTargets,
+      ...(input.channelOptions ? { options: input.channelOptions } : {}),
       retrievedAt: chRuns[chRuns.length - 1]?.retrievedAt ?? collectedAt,
       fromCache: chRuns.length > 0 && chRuns.every((r) => r.fromCache),
       totalAvailable: chTotal,
@@ -1085,6 +1090,7 @@ export function formatFourEngineSnapshotForExternalAi(
     engine2_opportunityRadar: {
       status: snapshot.opportunityRadar.status,
       query: snapshot.opportunityRadar.query,
+      ...(snapshot.opportunityRadar.options ? { options: snapshot.opportunityRadar.options } : {}),
       methodology: snapshot.opportunityRadar.methodology,
       sampleConfidence: snapshot.opportunityRadar.sampleConfidence,
       medianViews: snapshot.opportunityRadar.medianViews,
@@ -1112,6 +1118,7 @@ export function formatFourEngineSnapshotForExternalAi(
     engine3_pythonScout: {
       status: snapshot.pythonScout.status,
       topic: snapshot.pythonScout.topic,
+      ...(snapshot.pythonScout.options ? { options: snapshot.pythonScout.options } : {}),
       ok: snapshot.pythonScout.ok,
       fromCache: snapshot.pythonScout.fromCache,
       totalAvailable: snapshot.pythonScout.totalAvailable,
@@ -1141,6 +1148,7 @@ export function formatFourEngineSnapshotForExternalAi(
     engine4_channelAnalyzer: {
       status: snapshot.channelAnalyzer.status,
       targetIds: snapshot.channelAnalyzer.targetIds,
+      ...(snapshot.channelAnalyzer.options ? { options: snapshot.channelAnalyzer.options } : {}),
       fromCache: snapshot.channelAnalyzer.fromCache,
       totalAvailable: snapshot.channelAnalyzer.totalAvailable,
       includedCount: snapshot.channelAnalyzer.includedCount,
@@ -1270,10 +1278,32 @@ export function formatFourEngineSnapshotForPrompt(
     };
   };
 
+  const ytReqCount =
+    typeof snapshot.youtubeSearch.options?.count === 'number'
+      ? `, requested=${snapshot.youtubeSearch.options.count}`
+      : '';
+  const radarReqCount =
+    typeof snapshot.opportunityRadar.options?.count === 'number'
+      ? `, requested=${snapshot.opportunityRadar.options.count}`
+      : '';
+  const pyReqCount =
+    typeof snapshot.pythonScout.options?.maxResults === 'number'
+      ? `, requested=${snapshot.pythonScout.options.maxResults}`
+      : '';
+  const chReqBits = [
+    typeof snapshot.channelAnalyzer.options?.maxTargets === 'number'
+      ? `requestedTargets=${snapshot.channelAnalyzer.options.maxTargets}`
+      : '',
+    typeof snapshot.channelAnalyzer.options?.maxVideosPerChannel === 'number'
+      ? `maxVideosPerChannel=${snapshot.channelAnalyzer.options.maxVideosPerChannel}`
+      : '',
+  ].filter(Boolean);
+  const chReqSuffix = chReqBits.length > 0 ? `, ${chReqBits.join(', ')}` : '';
+
   const lines: string[] = [
     `_Snapshot collected: ${snapshot.collectedAt} · Freshness: ${snapshot.freshness} (missing metrics remain \`n/a\`, never zero; multi-run Radar baselines are kept strictly separate)._`,
     '',
-    `#### A. YouTube Search Data (status: ${snapshot.youtubeSearch.status}, ${snapshot.youtubeSearch.includedCount}/${snapshot.youtubeSearch.totalAvailable} records${ytRuns && ytRuns.length > 1 ? ` across ${ytRuns.length} runs` : ''}${snapshot.youtubeSearch.fromCache ? ', CACHED' : ', LIVE'})`,
+    `#### A. YouTube Search Data (status: ${snapshot.youtubeSearch.status}, ${snapshot.youtubeSearch.includedCount}/${snapshot.youtubeSearch.totalAvailable} records${ytReqCount}${ytRuns && ytRuns.length > 1 ? ` across ${ytRuns.length} runs` : ''}${snapshot.youtubeSearch.fromCache ? ', CACHED' : ', LIVE'})`,
   ];
 
   if (snapshot.youtubeSearch.error) {
@@ -1370,7 +1400,7 @@ export function formatFourEngineSnapshotForPrompt(
 
   lines.push(
     '',
-    `#### B. Opportunity Radar Data (status: ${snapshot.opportunityRadar.status}, ${snapshot.opportunityRadar.includedCount}/${snapshot.opportunityRadar.totalAvailable} records${radarRuns && radarRuns.length > 1 ? ` across ${radarRuns.length} independent runs` : ''}${snapshot.opportunityRadar.fromCache ? ', CACHED' : ', LIVE'})`,
+    `#### B. Opportunity Radar Data (status: ${snapshot.opportunityRadar.status}, ${snapshot.opportunityRadar.includedCount}/${snapshot.opportunityRadar.totalAvailable} records${radarReqCount}${radarRuns && radarRuns.length > 1 ? ` across ${radarRuns.length} independent runs` : ''}${snapshot.opportunityRadar.fromCache ? ', CACHED' : ', LIVE'})`,
     `- Methodology: ${snapshot.opportunityRadar.methodology}`,
   );
   if (snapshot.opportunityRadar.error) {
@@ -1456,7 +1486,7 @@ export function formatFourEngineSnapshotForPrompt(
 
   lines.push(
     '',
-    `#### C. Python Scout Data (status: ${snapshot.pythonScout.status}, ${snapshot.pythonScout.includedCount}/${snapshot.pythonScout.totalAvailable} rows${pyRuns && pyRuns.length > 1 ? ` across ${pyRuns.length} runs` : ''}${snapshot.pythonScout.fromCache ? ', CACHED' : ', LIVE'})`,
+    `#### C. Python Scout Data (status: ${snapshot.pythonScout.status}, ${snapshot.pythonScout.includedCount}/${snapshot.pythonScout.totalAvailable} rows${pyReqCount}${pyRuns && pyRuns.length > 1 ? ` across ${pyRuns.length} runs` : ''}${snapshot.pythonScout.fromCache ? ', CACHED' : ', LIVE'})`,
   );
   if (snapshot.pythonScout.skippedReason) {
     lines.push(`- Skipped: ${englishSkippedReason(snapshot.pythonScout.skippedReason)}`);
@@ -1532,7 +1562,7 @@ export function formatFourEngineSnapshotForPrompt(
 
   lines.push(
     '',
-    `#### D. Channel Analyzer Data (status: ${snapshot.channelAnalyzer.status}, ${snapshot.channelAnalyzer.includedCount}/${snapshot.channelAnalyzer.totalAvailable} channels${snapshot.channelAnalyzer.fromCache ? ', CACHED' : ', LIVE'})`,
+    `#### D. Channel Analyzer Data (status: ${snapshot.channelAnalyzer.status}, ${snapshot.channelAnalyzer.includedCount}/${snapshot.channelAnalyzer.totalAvailable} channels${chReqSuffix}${snapshot.channelAnalyzer.fromCache ? ', CACHED' : ', LIVE'})`,
   );
   if ((snapshot.channelAnalyzer.errors?.length ?? 0) > 0) {
     lines.push(

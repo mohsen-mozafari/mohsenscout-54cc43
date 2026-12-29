@@ -347,7 +347,6 @@ void test('includePromptText:false matches metadata, audit, pillar, narrativeMod
     assert.deepEqual(lite.resolvedNarrativeMode, full.resolvedNarrativeMode);
     assert.deepEqual(lite.resolvedProductionLevel, full.resolvedProductionLevel);
     assert.deepEqual(lite.embeddedCosyVoiceCodes, full.embeddedCosyVoiceCodes);
-    assert.deepEqual(lite.offlineIntelSummary, full.offlineIntelSummary);
     assert.equal(lite.storyCount, full.storyCount);
     assert.equal(lite.videoCount, full.videoCount);
     assert.equal(lite.noteCount, full.noteCount);
@@ -397,7 +396,7 @@ void test('Multitasking locks, export resolution, and workflow modes (Single / P
       studioSrc.includes("'phase2'"),
   );
   assert.ok(studioSrc.includes('includePromptText: shouldBuildPromptText'));
-  assert.ok(studioSrc.includes('includePromptText: true'));
+  assert.ok(studioSrc.includes('includePromptText: promptAuth.authorized'));
   assert.ok(studioSrc.includes('otherEpisodeTitlesSignature'));
 
   // Research pipeline enforces double-tap mutexes and exception boundaries

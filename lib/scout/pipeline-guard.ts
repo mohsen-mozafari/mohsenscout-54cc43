@@ -124,14 +124,20 @@ export function verifyStage1SettingsGate(params: {
     prefs.settingsConfirmedAt > 0;
   const unlocked = fieldsComplete && confirmed;
 
+  const isManualMode = prefs?.promptSourceMode === 'manual';
   let reasonFa: string;
   if (!fieldsComplete) {
-    reasonFa = `مرحله ۱ قفل است — ابتدا این تنظیمات دستی را مشخص و ثبت کنید: ${missingFieldsFa.join('، ')}.`;
+    reasonFa = isManualMode
+      ? `پرامپت خروجی در حالت دستی قفل است — ابتدا این تنظیمات را مشخص و ثبت کنید: ${missingFieldsFa.join('، ')}.`
+      : `مرحله ۱ قفل است — ابتدا این تنظیمات دستی را مشخص و ثبت کنید: ${missingFieldsFa.join('، ')}.`;
   } else if (!confirmed) {
-    reasonFa =
-      'تنظیمات دستی انتخاب شده‌اند — برای باز شدن مرحله ۱، دکمه «ثبت تنظیمات و باز کردن مرحله ۱» را در بخش تنظیمات بزنید.';
+    reasonFa = isManualMode
+      ? 'همه تنظیمات دستی انتخاب شده‌اند — برای باز شدن پرامپت خروجی، دکمه «ثبت تنظیمات و تولید پرامپت خروجی» را در بخش تنظیمات بزنید.'
+      : 'تنظیمات دستی انتخاب شده‌اند — برای باز شدن مرحله ۱، دکمه «ثبت تنظیمات و باز کردن مرحله ۱» را در بخش تنظیمات بزنید.';
   } else {
-    reasonFa = 'تنظیمات دستی ثبت شده است؛ مرحله ۱ آماده اجراست.';
+    reasonFa = isManualMode
+      ? 'تنظیمات دستی ثبت شده است؛ پرامپت خروجی آماده است.'
+      : 'تنظیمات دستی ثبت شده است؛ مرحله ۱ آماده اجراست.';
   }
 
   return {
@@ -686,14 +692,54 @@ export function verifyPromptGenerationAuthorization(params: {
   session?: ExternalResearchSession | null;
   currentFingerprint: string;
   gateSufficiencyMet: boolean;
+  stage1SettingsUnlocked?: boolean;
+  topic?: string;
+  prefs?: ProjectStudioPrefs | null;
+  settingsReasonFa?: string;
 }): PromptGenerationAuthorizationResult {
+  const settingsGate =
+    params.topic !== undefined || params.prefs !== undefined
+      ? verifyStage1SettingsGate({ topic: params.topic, prefs: params.prefs })
+      : null;
+
   if (params.promptSourceMode === 'manual') {
+    const manualUnlocked = settingsGate
+      ? settingsGate.unlocked
+      : params.stage1SettingsUnlocked === true;
+    if (!manualUnlocked) {
+      return {
+        authorized: false,
+        mode: 'manual',
+        missingStage: 1,
+        stale: false,
+        reasonFa:
+          settingsGate?.reasonFa ||
+          params.settingsReasonFa ||
+          'پرامپت خروجی در حالت «موضوع دستی» قفل است — ابتدا موضوع و تمام تنظیمات ضروری را در تب «۲. تنظیمات» انتخاب و ثبت کنید.',
+      };
+    }
     return {
       authorized: true,
       mode: 'manual',
       missingStage: null,
       stale: false,
       reasonFa: '',
+    };
+  }
+
+  if (
+    (settingsGate && !settingsGate.unlocked) ||
+    (settingsGate === null && params.stage1SettingsUnlocked === false)
+  ) {
+    return {
+      authorized: false,
+      mode: 'research',
+      missingStage: 1,
+      stale: false,
+      reasonFa:
+        settingsGate?.reasonFa ||
+        params.settingsReasonFa ||
+        'در حالت «تحقیق کامل برنامه»، ابتدا تنظیمات دستی ضروری را در تب «۲. تنظیمات» تکمیل و ثبت کنید.',
     };
   }
 

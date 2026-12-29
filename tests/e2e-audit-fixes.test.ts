@@ -516,8 +516,9 @@ void test('Studio key-based state reset, deduped persistPrefs, ManualResearchPip
     studioSrc,
     /set(?:Workflow|Mode|Tone|AudienceDepth|LongLength|ShortLength|Pillar|NarrativeMode|ProductionLevel|PersianStyle|IncludeProjectLinksInManual|CustomFocus|ManualTopic|ManualBrief)\([^)]*\);\s*persistPrefs\(/,
   );
-  // 4) Non-blocking manual-mode notice when required settings are still unselected
-  assert.match(studioSrc, /مقادیر پیش‌فرض پنهان اعمال می‌شوند/);
+  // 4) Strict blocking Manual-mode settings lock until required settings are chosen & confirmed
+  assert.ok(studioSrc.includes('stage1SettingsGate'));
+  assert.match(studioSrc, /پرامپت خروجی تا انتخاب و ثبت تنظیمات دستی قفل است/);
 
   // 5) ManualResearchPipelineCard fixes Step 3 / Stage B Persian copy slips
   assert.doesNotMatch(

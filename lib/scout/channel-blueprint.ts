@@ -1462,15 +1462,24 @@ export function buildCosyVoiceExportText(
   ].join('\n');
 }
 
-export function buildSharedExactConstraintsText(): string {
+export function buildSharedExactConstraintsText(mode: 'long' | 'short' = 'long'): string {
   const r = SHARED_SCRIPT_RULES;
+  const isShort = mode === 'short';
   return [
-    `  - **Exact Numeric Pass-100 Constraints (Verified by In-App Detector):**`,
+    `  - **Exact Numeric Pass-100 Constraints (Verified by Stage D External AI Script Audit):**`,
     `    - Spoken sentence length: target **${r.targetSentenceWordsMin}–${r.targetSentenceWordsMax} words**, hard preferred cap **${r.maxSpokenSentenceWords} words** (rare dense clause max ${r.criticalSentenceWords} words; split anything longer for clean CosyVoice breath!).`,
     `    - Rhythm / burstiness: mix crisp 3–6 word beats with 12–16 word explanations (sentence-length std dev **≥ ${r.minBurstinessStdDev}**). **Per-paragraph rhythm rule:** in every paragraph of 4+ sentences, include at least ONE short 3–6 word sentence or one 15–20 word sentence — NEVER write ${r.maxConsecutiveSimilarLengthRun + 1}+ consecutive sentences within ±${r.similarLengthToleranceWords} words of each other (Bad: 11w, 10w, 12w, 11w. Good: 11w, 4w, 16w, 10w).`,
-    `    - Tricolon cap: max **${r.maxTricolonsPerScript} "X, Y, and Z" three-item stacks** across the whole script (pick 2 vivid details instead!).`,
-    `    - Realistic chapter timestamps: compute chapter lengths using **~${r.defaultSpeakerWpm} spoken words/min** documentary estimate (not a CosyVoice engine setting; e.g., 1,350w ≈ **08:53**, 2,050w ≈ **13:29**, 3,250w ≈ **21:23** — divide words by ${r.defaultSpeakerWpm}).`,
-    `    - Em-dash cap: max **${r.maxEmDashesPer500Words} em-dashes (\`—\`) per ~500 words**.`,
+    isShort
+      ? `    - Tricolon cap: max **1 "X, Y, and Z" three-item stack** across the whole Short (pick 2 vivid details instead!).`
+      : `    - Tricolon cap: max **${r.maxTricolonsPerScript} "X, Y, and Z" three-item stacks** across the whole script (pick 2 vivid details instead!).`,
+    ...(isShort
+      ? []
+      : [
+          `    - Realistic chapter timestamps: compute chapter lengths using **~${r.defaultSpeakerWpm} spoken words/min** documentary estimate (not a CosyVoice engine setting; e.g., 1,350w ≈ **08:53**, 2,050w ≈ **13:29**, 3,250w ≈ **21:23** — divide words by ${r.defaultSpeakerWpm}).`,
+        ]),
+    isShort
+      ? `    - Em-dash cap: max **1 em-dash (\`—\`)** across the entire Short.`
+      : `    - Em-dash cap: max **${r.maxEmDashesPer500Words} em-dashes (\`—\`) per ~500 words**.`,
     `    - Exclamation cap: max **${r.maxExclamationsPer500Words} \`!\` per ~500 words**.`,
     `    - Rhetorical questions: max **${r.maxRhetoricalQuestionsPer150Words} per ~150 words** (never one per paragraph).`,
     `    - Natural contractions: REQUIRED in spoken English (\`it's, don't, doesn't, we're, that's, can't, wouldn't\`).`,

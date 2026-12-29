@@ -142,7 +142,7 @@ export const RESEARCH_ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     purpose:
       'Deep spreadsheet-grade YouTube intelligence engine (`scout.py`) that exports an Excel workbook (`.xlsx`) with 40+ structured columns per video — peer-baseline ratios, channel context, SEO tags, licensing/AI-disclosure metadata, and optional comments/hooks/transcripts.',
     viralStrategyTip:
-      'On Android, keep `enabled: true` with a crisp, high-signal noun-phrase `topic` (e.g. "hawking radiation black hole"), `sort: "breakout"` or `"momentum"`, `since: "year"` (or `"month"` for breaking news), and `maxResults: 30`–`50` to capture maximum breakout rows with full Excel columns.',
+      'On Android, keep `enabled: true` with a crisp, high-signal noun-phrase `topic` (e.g. "hawking radiation black hole"), `sort: "breakout"` or `"momentum"`, `since: "year"` (or `"month"` for breaking news), and intentionally pick `maxResults` between `15` and `50` (higher captures deeper breakout tails; lower saves quota and focuses on top momentum rows).',
     uniqueValueVsWeb:
       'Produces rich multi-column tabular metrics (`Peer Baseline`, `Views/Peer`, `Momentum Score`, `Tags`, `Channel Keywords`, `AI Disclosure`, `License`, `Top Comment`, `Hook`, `Replay Hotspots`, `Chapters`) unavailable in standard web search.',
     parameters: {
@@ -151,7 +151,7 @@ export const RESEARCH_ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
       since: PYTHON_SINCE_ENUM.join(' | '),
       length: PYTHON_LENGTH_ENUM.join(' | '),
       sort: PYTHON_SORT_ENUM.join(' | '),
-      maxResults: '10 to 100 (recommend 30–50)',
+      maxResults: '5 to 50 (Android scout.py hard cap = 50; recommend 20–50)',
     },
     outputFields: [
       'Core identity & metrics: Platform, Creator, Handle, Video ID, Video Link, Posted, Published, Title, Relevance #, Format, Duration s, Age d, Views, Likes, Comments, Engagement %, Like %, Comment %, Views/day, Views/Sub, Peer Baseline, Views/Peer, Momentum Score, Score Reasons',
@@ -179,12 +179,16 @@ export const RESEARCH_ENGINE_CATALOG: readonly EngineCatalogEntry[] = [
     parameters: {
       channelAnalyzerTargets:
         'Array of verified `UC...` channel IDs, `@handles`, or full `youtube.com` channel URLs (recommend 2–5 strong channels; `[]` enables auto-discovery from local engine results)',
+      channelAnalyzerMaxTargets:
+        'Optional integer 1 to 10 controlling total channels audited (omit to match supplied targets or default 3 auto-discovered channels)',
+      channelAnalyzerMaxVideosPerChannel:
+        'Optional integer 20 to 200 (default 200) recent uploads inspected per channel for median/skew/outlier accuracy; reduce to 50–100 when saving quota or focusing on recent format shifts',
     },
     outputFields: [
       'channelId',
       'title',
       'subscriberCount',
-      'sampleSize (up to 200 uploads)',
+      'sampleSize (20 to 200 uploads per channel, controlled by channelAnalyzerMaxVideosPerChannel)',
       'medianViews',
       'meanViews',
       'viewsSkew',
@@ -213,7 +217,7 @@ export function formatEngineCatalogForPackage(): string {
   const lines: string[] = [
     `## Available Local Research Engines (Catalog ${ENGINE_CATALOG_VERSION})`,
     'All four engines execute locally on the user’s device using the user’s YouTube Data API v3 key. Internal app news tabs (Space News / YouTube News) are permanently EXCLUDED — you own all live scientific, news, and web-trend research independently.',
-    'Because standard web search CANNOT access Opportunity Radar baselines, Python Scout multi-column Excel data, or Channel Analyzer 200-upload DNA audits, treat these four engines as your proprietary growth-intelligence toolkit.',
+    'Because standard web search CANNOT access Opportunity Radar baselines, Python Scout multi-column Excel data, or Channel Analyzer 200-upload DNA audits, treat these four engines as your proprietary growth-intelligence toolkit — and intentionally set fetch-volume counts across ALL 4 engines (`youtubeSearch.count`, `opportunityRadar.count`, `pythonScout.maxResults`, `channelAnalyzerMaxTargets`, `channelAnalyzerMaxVideosPerChannel`).',
     '',
   ];
   for (const entry of RESEARCH_ENGINE_CATALOG) {

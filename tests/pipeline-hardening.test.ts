@@ -29,6 +29,7 @@ import {
   verifyPromptGenerationAuthorization,
   verifySnapshotLinkage,
   verifyStage1Authorization,
+  verifyStage1SettingsGate,
   verifyStage4Authorization,
 } from '../lib/scout/pipeline-guard';
 import { buildProjectPrompt, parsePhase1PackagingResponse } from '../lib/scout/project-prompt';
@@ -722,8 +723,6 @@ void test('9. Prompt compiler keeps attached project items, locks Shorts product
     mode: 'long',
     tone: 'scientific',
     audienceDepth: 'broad',
-    includeRadarIntel: false,
-    includeChannelIntel: false,
   });
   assert.match(p1.prompt, /Webb Releases New Spectrum/);
   assert.match(p1.prompt, /Python Outlier Row/);
@@ -742,8 +741,6 @@ void test('9. Prompt compiler keeps attached project items, locks Shorts product
     targetLength: '30-45s',
     tone: 'scientific',
     audienceDepth: 'broad',
-    includeRadarIntel: false,
-    includeChannelIntel: false,
   });
   assert.match(shortLocked.prompt, /Channel Identity/i);
   assert.match(shortLocked.prompt, /CosyVoice 3/i);
@@ -1307,7 +1304,7 @@ void test('18. Stage 4 and Studio prompt gate fail closed across Stages 1->2->3-
   assert.equal(promptBlocked4.authorized, false);
   assert.equal(promptBlocked4.missingStage, 4);
 
-  // All 4 stages + gate pass -> Studio unlocked; Manual mode ALWAYS unlocked
+  // All 4 stages + gate pass -> Studio unlocked; Manual mode requires Stage 1 settings confirmation
   const promptUnlocked = verifyPromptGenerationAuthorization({
     promptSourceMode: 'research',
     session: stage3DoneSession,
@@ -1317,14 +1314,45 @@ void test('18. Stage 4 and Studio prompt gate fail closed across Stages 1->2->3-
   assert.equal(promptUnlocked.authorized, true);
   assert.equal(promptUnlocked.missingStage, null);
 
-  const manualAlwaysOk = verifyPromptGenerationAuthorization({
+  const manualLockedWithoutSettings = verifyPromptGenerationAuthorization({
     promptSourceMode: 'manual',
     session: null,
     currentFingerprint: fp,
     gateSufficiencyMet: false,
+    stage1SettingsUnlocked: false,
   });
-  assert.equal(manualAlwaysOk.authorized, true);
-  assert.equal(manualAlwaysOk.mode, 'manual');
+  assert.equal(manualLockedWithoutSettings.authorized, false);
+  assert.equal(manualLockedWithoutSettings.missingStage, 1);
+
+  const manualGateOk = verifyStage1SettingsGate({
+    topic: 'JWST K2-18b',
+    prefs: {
+      workflow: 'single',
+      mode: 'long',
+      tone: 'casual',
+      audienceDepth: 'broad',
+      longLength: '12-15m',
+      pillar: 'worlds_beyond_earth',
+      narrativeMode: 'investigation',
+      productionLevel: 'signature',
+      persianStyle: 'natural',
+      promptSourceMode: 'manual',
+      manualTopic: 'JWST K2-18b',
+      settingsConfirmedAt: Date.now(),
+      updatedAt: Date.now(),
+    },
+  });
+  assert.equal(manualGateOk.unlocked, true);
+
+  const manualOkAfterConfirm = verifyPromptGenerationAuthorization({
+    promptSourceMode: 'manual',
+    session: null,
+    currentFingerprint: fp,
+    gateSufficiencyMet: false,
+    stage1SettingsUnlocked: manualGateOk.unlocked,
+  });
+  assert.equal(manualOkAfterConfirm.authorized, true);
+  assert.equal(manualOkAfterConfirm.mode, 'manual');
 });
 
 void test('19. Deterministic Internal Brain performs Persian concept expansion, coherence scoring, and cross-engine synthesis', () => {

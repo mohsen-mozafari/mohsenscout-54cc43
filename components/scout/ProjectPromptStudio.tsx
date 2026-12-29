@@ -500,46 +500,6 @@ export function ProjectPromptStudio({
       currentFingerprint: researchFingerprint,
     });
   }, [researchSession, researchFingerprint, hasYtKey]);
-  const promptAuth = useMemo(
-    () =>
-      verifyPromptGenerationAuthorization({
-        promptSourceMode,
-        session: researchSession,
-        currentFingerprint: researchFingerprint,
-        gateSufficiencyMet: Boolean(gateForStudio?.sufficiencyMet),
-      }),
-    [promptSourceMode, researchSession, researchFingerprint, gateForStudio],
-  );
-  const brainState = useMemo(
-    () =>
-      assessWorkspaceBrainState({
-        project,
-        prefs: storedPrefs ?? identityPrefsForFingerprint,
-        session: researchSession,
-        currentFingerprint: researchFingerprint,
-        isAndroid: Platform.OS === 'android',
-        hasYtKey,
-        tabCaches: {
-          lastSearch,
-          lastRadar: lastRadarSearch,
-          lastPython: lastPythonScout,
-          lastChannel: lastChannelAnalysis,
-        },
-      }),
-    [
-      project,
-      storedPrefs,
-      identityPrefsForFingerprint,
-      researchSession,
-      researchFingerprint,
-      hasYtKey,
-      lastSearch,
-      lastRadarSearch,
-      lastPythonScout,
-      lastChannelAnalysis,
-    ],
-  );
-
   // Strict manual-only stored selections (undefined until user explicitly selects them)
   const toneChoice: ProjectPromptTone | undefined = storedPrefs?.tone;
   const audienceDepthChoice: PromptAudienceDepth | undefined = storedPrefs?.audienceDepth;
@@ -555,20 +515,6 @@ export function ProjectPromptStudio({
     (storedPrefs?.productionLevel as string | undefined) === 'auto'
       ? undefined
       : storedPrefs?.productionLevel;
-
-  // Fallback values used strictly for prompt/preview rendering (never pre-selected in Settings UI)
-  const workflow: PromptWorkflow = workflowChoice ?? 'single';
-  const mode: ProjectPromptMode = modeChoice ?? 'long';
-  const tone: ProjectPromptTone = toneChoice ?? 'casual';
-  const audienceDepth: PromptAudienceDepth = audienceDepthChoice ?? 'broad';
-  const longLength: LongPromptLength = longLengthChoice ?? '12-15m';
-  const shortLength: ShortPromptLength = shortLengthChoice ?? '45-60s';
-  const resolvedPillarChoice: ResolvedChannelPillarId =
-    pillarChoice ?? brainState.channelIdentity.resolvedPillarId;
-  const resolvedNarrativeChoice: ResolvedNarrativeModeId =
-    narrativeModeChoice ?? brainState.channelIdentity.resolvedNarrativeMode;
-  const resolvedProductionLevel: ProductionLevelId =
-    productionLevelChoice ?? brainState.channelIdentity.productionLevel;
 
   const effectivePrefs: ProjectStudioPrefs = useMemo(
     () => ({
@@ -620,14 +566,79 @@ export function ProjectPromptStudio({
       manualBrief,
     ],
   );
-  const stage1SettingsGate = useMemo(
-    () => verifyStage1SettingsGate({ topic: project.name.trim(), prefs: effectivePrefs }),
-    [project.name, effectivePrefs],
-  );
   const resolvedProjectCopy = useMemo(
     () => resolveActiveProjectTopicAndBrief(project, effectivePrefs),
     [project, effectivePrefs],
   );
+  const stage1SettingsGate = useMemo(
+    () =>
+      verifyStage1SettingsGate({
+        topic: resolvedProjectCopy.topic,
+        prefs: effectivePrefs,
+      }),
+    [resolvedProjectCopy.topic, effectivePrefs],
+  );
+  const promptAuth = useMemo(
+    () =>
+      verifyPromptGenerationAuthorization({
+        promptSourceMode,
+        session: researchSession,
+        currentFingerprint: researchFingerprint,
+        gateSufficiencyMet: Boolean(gateForStudio?.sufficiencyMet),
+        stage1SettingsUnlocked: stage1SettingsGate.unlocked,
+        settingsReasonFa: stage1SettingsGate.reasonFa,
+      }),
+    [
+      promptSourceMode,
+      researchSession,
+      researchFingerprint,
+      gateForStudio,
+      stage1SettingsGate.unlocked,
+      stage1SettingsGate.reasonFa,
+    ],
+  );
+  const brainState = useMemo(
+    () =>
+      assessWorkspaceBrainState({
+        project,
+        prefs: effectivePrefs,
+        session: researchSession,
+        currentFingerprint: researchFingerprint,
+        isAndroid: Platform.OS === 'android',
+        hasYtKey,
+        tabCaches: {
+          lastSearch,
+          lastRadar: lastRadarSearch,
+          lastPython: lastPythonScout,
+          lastChannel: lastChannelAnalysis,
+        },
+      }),
+    [
+      project,
+      effectivePrefs,
+      researchSession,
+      researchFingerprint,
+      hasYtKey,
+      lastSearch,
+      lastRadarSearch,
+      lastPythonScout,
+      lastChannelAnalysis,
+    ],
+  );
+
+  // Fallback values used strictly when rendering an already-authorized prompt (never bypasses settings gate)
+  const workflow: PromptWorkflow = workflowChoice ?? 'single';
+  const mode: ProjectPromptMode = modeChoice ?? 'long';
+  const tone: ProjectPromptTone = toneChoice ?? 'casual';
+  const audienceDepth: PromptAudienceDepth = audienceDepthChoice ?? 'broad';
+  const longLength: LongPromptLength = longLengthChoice ?? '12-15m';
+  const shortLength: ShortPromptLength = shortLengthChoice ?? '45-60s';
+  const resolvedPillarChoice: ResolvedChannelPillarId =
+    pillarChoice ?? brainState.channelIdentity.resolvedPillarId;
+  const resolvedNarrativeChoice: ResolvedNarrativeModeId =
+    narrativeModeChoice ?? brainState.channelIdentity.resolvedNarrativeMode;
+  const resolvedProductionLevel: ProductionLevelId =
+    productionLevelChoice ?? brainState.channelIdentity.productionLevel;
 
   // Fixed channel injection rules:
   // - Channel Identity V2.1: ALWAYS injected
@@ -858,8 +869,6 @@ export function ProjectPromptStudio({
       videoTranscripts,
       liveResearchSummary: null,
       researchSession: deferredPromptSourceMode === 'manual' ? null : researchSession,
-      includeRadarIntel: false,
-      includeChannelIntel: false,
       pillar: deferredPillar,
       narrativeMode: deferredNarrativeMode,
       productionLevel: deferredProductionLevel,
@@ -1008,8 +1017,6 @@ export function ProjectPromptStudio({
           videoTranscripts,
           liveResearchSummary: null,
           researchSession: promptSourceMode === 'manual' ? null : researchSession,
-          includeRadarIntel: false,
-          includeChannelIntel: false,
           pillar: resolvedPillarChoice,
           narrativeMode: resolvedNarrativeChoice,
           productionLevel: resolvedProductionLevel,
@@ -1033,7 +1040,7 @@ export function ProjectPromptStudio({
           previousEpisodeTitles,
           currentFingerprint: researchFingerprint,
           hasYouTubeApiKey: hasYtKey,
-          includePromptText: true,
+          includePromptText: promptAuth.authorized,
         });
   };
 
@@ -1657,16 +1664,23 @@ export function ProjectPromptStudio({
   };
 
   const summaryBits = isManualMode
-    ? [
-        'حالت موضوع دستی (بدون رادار، اخبار، پایتون و API یوتیوب)',
-        effectiveIncludeChannelIdentity ? 'هویت کانال V2.1' : 'بدون تزریق هویت',
-        effectiveIncludeCosyVoicePlan
-          ? `CosyVoice (${built.embeddedCosyVoiceCodes.join('·')})`
-          : 'بدون کد صدا',
-        ...(includeProjectLinksInManual && (built.storyCount > 0 || built.videoCount > 0)
-          ? [`${built.storyCount} خبر · ${built.videoCount} ویدئو پروژه`]
-          : []),
-      ]
+    ? !stage1SettingsGate.unlocked
+      ? [
+          'حالت موضوع دستی (بدون موتورهای تحقیق)',
+          !stage1SettingsGate.fieldsComplete
+            ? `نیازمند تکمیل ${stage1SettingsGate.missingFieldsFa.length} تنظیم در تب تنظیمات`
+            : 'آماده ثبت تنظیمات و باز کردن خروجی',
+        ]
+      : [
+          'حالت موضوع دستی (بدون رادار، اخبار، پایتون و API یوتیوب)',
+          effectiveIncludeChannelIdentity ? 'هویت کانال V2.1' : 'بدون تزریق هویت',
+          effectiveIncludeCosyVoicePlan
+            ? `CosyVoice (${built.embeddedCosyVoiceCodes.join('·')})`
+            : 'بدون کد صدا',
+          ...(includeProjectLinksInManual && (built.storyCount > 0 || built.videoCount > 0)
+            ? [`${built.storyCount} خبر · ${built.videoCount} ویدئو پروژه`]
+            : []),
+        ]
     : researchSession
       ? [
           `نشست پژوهش دستی (دور ${Math.max(1, researchSession.roundsCompleted)})`,
@@ -1704,8 +1718,11 @@ export function ProjectPromptStudio({
   const briefText = project.description?.trim() ?? '';
   const briefIsFa = briefText ? hasPersianScript(briefText) : false;
 
-  const auditToneColor =
-    built.audit.readinessLevel === 'strong'
+  const auditToneColor = isManualMode
+    ? stage1SettingsGate.unlocked
+      ? palette.live
+      : palette.amber
+    : built.audit.readinessLevel === 'strong'
       ? palette.live
       : built.audit.readinessLevel === 'moderate'
         ? palette.amber
@@ -1879,13 +1896,42 @@ export function ProjectPromptStudio({
             موضوع و زاویه دلخواه را وارد کنید؛ هویت کانال V2.1، CosyVoice 3 و تنظیمات خروجی مستقیم
             روی آن اعمال می‌شوند.
           </Text>
-          {!stage1SettingsGate.fieldsComplete && (
-            <Text style={[styles.toneHint, styles.faRtl, { color: palette.amber }]}>
-              {displayFaText(
-                `توجه: برخی تنظیمات دستی هنوز انتخاب نشده‌اند (${stage1SettingsGate.missingFieldsFa.join('، ')})؛ در پیش‌نمایش فعلی مقادیر پیش‌فرض پنهان اعمال می‌شوند. برای کنترل دقیق، آن‌ها را از تب تنظیمات مشخص کنید.`,
+          {!stage1SettingsGate.fieldsComplete ? (
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.toneHint, styles.faRtl, { color: palette.amber }]}>
+                {displayFaText(
+                  `پرامپت خروجی تا انتخاب و ثبت تنظیمات دستی قفل است (موارد باقی‌مانده: ${stage1SettingsGate.missingFieldsFa.join('، ')}).`,
+                )}
+              </Text>
+              {!isWideDesktop && (
+                <View style={styles.chipRow}>
+                  <Action
+                    title="تکمیل تنظیمات در تب ۲"
+                    onPress={() => switchStudioStep('settings')}
+                    icon={<SlidersHorizontal size={13} color={palette.text} strokeWidth={2} />}
+                  />
+                </View>
               )}
-            </Text>
-          )}
+            </View>
+          ) : !stage1SettingsGate.unlocked ? (
+            <View style={{ gap: 6 }}>
+              <Text style={[styles.toneHint, styles.faRtl, { color: palette.live }]}>
+                {displayFaText(
+                  'همه تنظیمات انتخاب شده‌اند؛ برای باز کردن خروجی، دکمه «ثبت تنظیمات و تولید پرامپت خروجی» را در تب تنظیمات بزنید.',
+                )}
+              </Text>
+              {!isWideDesktop && (
+                <View style={styles.chipRow}>
+                  <Action
+                    title="ثبت تنظیمات در تب ۲"
+                    primary
+                    onPress={() => switchStudioStep('settings')}
+                    icon={<ShieldCheck size={13} color={palette.black} strokeWidth={2} />}
+                  />
+                </View>
+              )}
+            </View>
+          ) : null}
           <View style={styles.group}>
             <Text style={[styles.groupLabel, styles.faRtl]}>
               عنوان یا موضوع دلخواه (انگلیسی یا فارسی)
@@ -2006,7 +2052,7 @@ export function ProjectPromptStudio({
     if (!stage1SettingsGate.fieldsComplete) return;
     persistPrefs({ settingsConfirmedAt: Date.now() });
     resetFeedback();
-    switchStudioStep('research');
+    switchStudioStep(isManualMode ? (isWideDesktop ? 'research' : 'workspace') : 'research');
   };
 
   const hasAnyManualSelection = Boolean(
@@ -2109,14 +2155,16 @@ export function ProjectPromptStudio({
             {requiredProgress.completed} از {requiredProgress.total}
           </Text>
         </View>
-        {!isManualMode && !stage1SettingsGate.fieldsComplete && (
+        {!stage1SettingsGate.fieldsComplete && (
           <Text style={[styles.toneHint, styles.faRtl]}>
             {displayFaText(`باقی‌مانده: ${stage1SettingsGate.missingFieldsFa.join('، ')}`)}
           </Text>
         )}
-        {!isManualMode && stage1SettingsGate.fieldsComplete && !stage1SettingsGate.unlocked && (
+        {stage1SettingsGate.fieldsComplete && !stage1SettingsGate.unlocked && (
           <Text style={[styles.toneHint, styles.faRtl, { color: palette.live }]}>
-            همه موارد انتخاب شدند؛ دکمه «ثبت تنظیمات و باز کردن مرحله ۱» در پایین صفحه را بزنید.
+            {isManualMode
+              ? 'همه موارد انتخاب شدند؛ دکمه «ثبت تنظیمات و تولید پرامپت خروجی» در پایین صفحه را بزنید.'
+              : 'همه موارد انتخاب شدند؛ دکمه «ثبت تنظیمات و باز کردن مرحله ۱» در پایین صفحه را بزنید.'}
           </Text>
         )}
       </View>
@@ -3251,46 +3299,60 @@ export function ProjectPromptStudio({
         </View>
       </View>
 
-      {!isManualMode && (
-        <View style={styles.glassCard}>
-          <View style={styles.groupHead}>
-            <Text style={[styles.groupLabel, styles.faRtl]}>تأیید تنظیمات دستی تحقیق</Text>
-            <Text
-              style={[
-                styles.groupHint,
-                styles.faRtl,
-                stage1SettingsGate.unlocked ? { color: palette.live } : { color: palette.amber },
-              ]}
-            >
-              {stage1SettingsGate.unlocked
-                ? 'مرحله ۱ باز است'
-                : stage1SettingsGate.fieldsComplete
-                  ? 'آماده ثبت نهایی'
-                  : `${stage1SettingsGate.missingFieldsFa.length} مورد باقی‌مانده`}
-            </Text>
-          </View>
-          <Text style={[styles.toneHint, styles.faRtl]}>
-            {displayFaText(stage1SettingsGate.reasonFa)}
+      <View style={styles.glassCard}>
+        <View style={styles.groupHead}>
+          <Text style={[styles.groupLabel, styles.faRtl]}>
+            {isManualMode ? 'تأیید تنظیمات و تولید پرامپت دستی' : 'تأیید تنظیمات دستی تحقیق'}
           </Text>
-          <Action
-            title={
-              stage1SettingsGate.unlocked
-                ? 'به‌روزرسانی تنظیمات و رفتن به مرحله ۱'
-                : 'ثبت تنظیمات و باز کردن مرحله ۱'
-            }
-            primary
-            disabled={!stage1SettingsGate.fieldsComplete}
-            onPress={handleConfirmManualSettings}
-            icon={
-              <ShieldCheck
-                size={14}
-                color={stage1SettingsGate.fieldsComplete ? palette.black : palette.quiet}
-                strokeWidth={2}
-              />
-            }
-          />
+          <Text
+            style={[
+              styles.groupHint,
+              styles.faRtl,
+              stage1SettingsGate.unlocked ? { color: palette.live } : { color: palette.amber },
+            ]}
+          >
+            {stage1SettingsGate.unlocked
+              ? isManualMode
+                ? 'خروجی دستی باز است'
+                : 'مرحله ۱ باز است'
+              : stage1SettingsGate.fieldsComplete
+                ? 'آماده ثبت نهایی'
+                : `${stage1SettingsGate.missingFieldsFa.length} مورد باقی‌مانده`}
+          </Text>
         </View>
-      )}
+        <Text style={[styles.toneHint, styles.faRtl]}>
+          {displayFaText(
+            isManualMode && !stage1SettingsGate.fieldsComplete
+              ? `خروجی دستی قفل است — ابتدا این تنظیمات را مشخص و ثبت کنید: ${stage1SettingsGate.missingFieldsFa.join('، ')}.`
+              : isManualMode && !stage1SettingsGate.confirmed
+                ? 'تنظیمات دستی انتخاب شده‌اند — برای باز شدن پرامپت خروجی، دکمه پایین را بزنید.'
+                : isManualMode && stage1SettingsGate.unlocked
+                  ? 'تنظیمات دستی ثبت شده است و پرامپت خروجی آماده است.'
+                  : stage1SettingsGate.reasonFa,
+          )}
+        </Text>
+        <Action
+          title={
+            stage1SettingsGate.unlocked
+              ? isManualMode
+                ? 'به‌روزرسانی تنظیمات و مشاهده خروجی'
+                : 'به‌روزرسانی تنظیمات و رفتن به مرحله ۱'
+              : isManualMode
+                ? 'ثبت تنظیمات و تولید پرامپت خروجی'
+                : 'ثبت تنظیمات و باز کردن مرحله ۱'
+          }
+          primary
+          disabled={!stage1SettingsGate.fieldsComplete}
+          onPress={handleConfirmManualSettings}
+          icon={
+            <ShieldCheck
+              size={14}
+              color={stage1SettingsGate.fieldsComplete ? palette.black : palette.quiet}
+              strokeWidth={2}
+            />
+          }
+        />
+      </View>
     </View>
   );
 
@@ -3299,36 +3361,34 @@ export function ProjectPromptStudio({
       ? researchSession.audit.acceptedVideos.length + researchSession.audit.acceptedChannels.length
       : 0;
 
-    // Single crisp contextual status notice at most (zero duplicate locked banners)
-    const statusNotice =
-      !isManualMode && !promptAuth.authorized
-        ? previewTab === 'check'
+    const statusNotice = !promptAuth.authorized
+      ? previewTab === 'check'
+        ? {
+            tone: 'amber' as const,
+            text: promptAuth.reasonFa,
+          }
+        : null
+      : !isManualMode && researchSession && curatedRefCount > 0
+        ? {
+            tone: 'live' as const,
+            text: `پرامپت متصل به پژوهش دستی (دور ${Math.max(1, researchSession.roundsCompleted)} · ${curatedRefCount} ارجاع معتبر · ${researchSession.externalSources.length} منبع وب) — تغییرات تنظیمات آنی اعمال می‌شوند.`,
+          }
+        : !isManualMode
           ? {
-              tone: 'amber' as const,
-              text: promptAuth.reasonFa,
+              tone: 'info' as const,
+              text: 'برای تزریق داده‌های ۴ موتور و منابع وب علمی، از مرحله «تحقیق و موضوع» بسته را به AI بدهید و پاسخ را Import کنید.',
             }
-          : null
-        : !isManualMode && researchSession && curatedRefCount > 0
-          ? {
-              tone: 'live' as const,
-              text: `پرامپت متصل به پژوهش دستی (دور ${Math.max(1, researchSession.roundsCompleted)} · ${curatedRefCount} ارجاع معتبر · ${researchSession.externalSources.length} منبع وب) — تغییرات تنظیمات آنی اعمال می‌شوند.`,
-            }
-          : !isManualMode
+          : built.isEmpty
             ? {
-                tone: 'info' as const,
-                text: 'برای تزریق داده‌های ۴ موتور و منابع وب علمی، از مرحله «تحقیق و موضوع» بسته را به AI بدهید و پاسخ را Import کنید.',
+                tone: 'amber' as const,
+                text: 'هنوز توضیح دستی وارد نشده؛ پرامپت فعلاً بر اساس عنوان پروژه ساخته شده است.',
               }
-            : built.isEmpty
+            : built.isLarge
               ? {
                   tone: 'amber' as const,
-                  text: 'هنوز توضیح دستی وارد نشده؛ پرامپت فعلاً بر اساس عنوان پروژه ساخته شده است.',
+                  text: `این پرامپت پرحجم است (${built.charCount.toLocaleString()} کاراکتر). از مدل با پنجره متن بلند استفاده کنید.`,
                 }
-              : built.isLarge
-                ? {
-                    tone: 'amber' as const,
-                    text: `این پرامپت پرحجم است (${built.charCount.toLocaleString()} کاراکتر). از مدل با پنجره متن بلند استفاده کنید.`,
-                  }
-                : null;
+              : null;
 
     return (
       <View style={[styles.workspaceWrap, isWideDesktop && styles.workspaceWrapDesktop]}>
@@ -3478,7 +3538,9 @@ export function ProjectPromptStudio({
               {previewTab !== 'check' ? (
                 <Text style={[styles.previewCount, styles.faRtl]}>
                   {!promptAuth.authorized
-                    ? 'قفل تا تکمیل مراحل تحقیق'
+                    ? isManualMode
+                      ? 'قفل تا انتخاب و ثبت تنظیمات'
+                      : 'قفل تا تکمیل مراحل تحقیق'
                     : `${researchSession && !isManualMode ? 'پژوهش متصل · ' : ''}${activePreviewWords.toLocaleString()}w · ${activePreviewChars.toLocaleString()}c`}
                 </Text>
               ) : (
@@ -4172,7 +4234,9 @@ export function ProjectPromptStudio({
                     <Lock size={18} color={palette.amber} strokeWidth={2} />
                     <Text style={[styles.lockedPromptTitle, styles.faRtl]}>
                       {displayFaText(
-                        `پرامپت نهایی در حالت «تحقیق کامل» قفل است (مرحله ${promptAuth.missingStage ?? 1} انجام نشده)`,
+                        isManualMode
+                          ? 'پرامپت نهایی در حالت «موضوع دستی» قفل است — ابتدا تنظیمات را کامل و ثبت کنید'
+                          : `پرامپت نهایی در حالت «تحقیق کامل» قفل است (مرحله ${promptAuth.missingStage ?? 1} انجام نشده)`,
                       )}
                     </Text>
                   </View>
@@ -4294,7 +4358,7 @@ export function ProjectPromptStudio({
                 numberOfLines={1}
                 style={[styles.readinessLabel, styles.faRtl, { color: auditToneColor }]}
               >
-                موضوع دستی
+                {stage1SettingsGate.unlocked ? 'موضوع دستی · آماده' : 'موضوع دستی · قفل'}
               </Text>
             ) : (
               <Text numberOfLines={1} style={[styles.readinessScore, { color: auditToneColor }]}>
