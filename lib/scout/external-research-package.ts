@@ -933,6 +933,12 @@ export function buildCurationRequestPackage(params: {
   };
 }
 
+function readCountOption(raw: unknown, planValue: number | undefined, emptyLabel: string): string {
+  if (typeof raw === 'number' && Number.isFinite(raw)) return String(raw);
+  if (typeof planValue === 'number' && Number.isFinite(planValue)) return String(planValue);
+  return emptyLabel;
+}
+
 /**
  * Targeted Follow-up Package for closing specific verified gaps.
  */
@@ -1035,10 +1041,10 @@ export function buildFollowupRequestPackage(params: {
   };
   const priorEngineState = snap
     ? [
-        `- **YouTube Search**: status=${snap.youtubeSearch.status}, records=${snap.youtubeSearch.records.length}, requestedCount=${String(snap.youtubeSearch.options?.count ?? params.session.plan.youtubeSearch.count)}, lastQuery="${snap.youtubeSearch.query}"${snap.youtubeSearch.error ? `, error="${englishOnlyText(snap.youtubeSearch.error) || 'engine error'}"` : ''}`,
-        `- **Opportunity Radar**: status=${snap.opportunityRadar.status}, records=${snap.opportunityRadar.records.length}, requestedCount=${String(snap.opportunityRadar.options?.count ?? params.session.plan.opportunityRadar.count)}, lastQuery="${snap.opportunityRadar.query}"${snap.opportunityRadar.error ? `, error="${englishOnlyText(snap.opportunityRadar.error) || 'engine error'}"` : ''}`,
-        `- **Python Scout**: status=${snap.pythonScout.status}, records=${snap.pythonScout.records.length}, requestedMaxResults=${String(snap.pythonScout.options?.maxResults ?? params.session.plan.pythonScout.maxResults)}, topic="${snap.pythonScout.topic}"${snap.pythonScout.error ? `, error="${englishOnlyText(snap.pythonScout.error) || 'engine error'}"` : ''}${formatSkippedReasonEn(snap.pythonScout.skippedReason)}`,
-        `- **Channel Analyzer**: status=${snap.channelAnalyzer.status}, channels=${snap.channelAnalyzer.channels.length}, requestedTargets=${String(snap.channelAnalyzer.options?.maxTargets ?? params.session.plan.channelAnalyzerMaxTargets ?? 'auto(3)')}, maxVideosPerChannel=${String(snap.channelAnalyzer.options?.maxVideosPerChannel ?? params.session.plan.channelAnalyzerMaxVideosPerChannel ?? 200)}, targets=${snap.channelAnalyzer.targetIds.join(', ') || 'none'}${snap.channelAnalyzer.errors.length > 0 ? `, errors="${snap.channelAnalyzer.errors.join(' | ')}"` : ''}`,
+        `- **YouTube Search**: status=${snap.youtubeSearch.status}, records=${snap.youtubeSearch.records.length}, requestedCount=${readCountOption(snap.youtubeSearch.options?.count, params.session.plan.youtubeSearch.count, 'auto')}, lastQuery="${snap.youtubeSearch.query}"${snap.youtubeSearch.error ? `, error="${englishOnlyText(snap.youtubeSearch.error) || 'engine error'}"` : ''}`,
+        `- **Opportunity Radar**: status=${snap.opportunityRadar.status}, records=${snap.opportunityRadar.records.length}, requestedCount=${readCountOption(snap.opportunityRadar.options?.count, params.session.plan.opportunityRadar.count, 'auto')}, lastQuery="${snap.opportunityRadar.query}"${snap.opportunityRadar.error ? `, error="${englishOnlyText(snap.opportunityRadar.error) || 'engine error'}"` : ''}`,
+        `- **Python Scout**: status=${snap.pythonScout.status}, records=${snap.pythonScout.records.length}, requestedMaxResults=${readCountOption(snap.pythonScout.options?.maxResults, params.session.plan.pythonScout.maxResults, 'auto')}, topic="${snap.pythonScout.topic}"${snap.pythonScout.error ? `, error="${englishOnlyText(snap.pythonScout.error) || 'engine error'}"` : ''}${formatSkippedReasonEn(snap.pythonScout.skippedReason)}`,
+        `- **Channel Analyzer**: status=${snap.channelAnalyzer.status}, channels=${snap.channelAnalyzer.channels.length}, requestedTargets=${readCountOption(snap.channelAnalyzer.options?.maxTargets, params.session.plan.channelAnalyzerMaxTargets, 'auto(3)')}, maxVideosPerChannel=${readCountOption(snap.channelAnalyzer.options?.maxVideosPerChannel, params.session.plan.channelAnalyzerMaxVideosPerChannel, '200')}, targets=${snap.channelAnalyzer.targetIds.join(', ') || 'none'}${snap.channelAnalyzer.errors.length > 0 ? `, errors="${snap.channelAnalyzer.errors.join(' | ')}"` : ''}`,
       ]
     : ['- **Local Snapshot**: not executed yet.'];
 

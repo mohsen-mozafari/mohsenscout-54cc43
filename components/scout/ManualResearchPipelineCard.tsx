@@ -132,6 +132,12 @@ export interface ManualResearchPipelineCardProps {
   onClearNotice?: () => void;
 }
 
+function clampInt(raw: string, min: number, max: number, fallback: number): number {
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed)) return fallback;
+  return Math.max(min, Math.min(max, parsed));
+}
+
 function buildDefaultPlan(
   topic: string,
   prefs: ProjectStudioPrefs,
@@ -849,11 +855,6 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
 
   const buildEditedPlanFromInputs = (): EngineExecutionPlan => {
     const base = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
-    const clampInt = (raw: string, min: number, max: number, fallback: number): number => {
-      const parsed = Number.parseInt(raw.trim(), 10);
-      if (!Number.isFinite(parsed)) return fallback;
-      return Math.max(min, Math.min(max, parsed));
-    };
     const parsedTargets = draftChannels
       .split(/[\n,;]+/)
       .map((s) => s.trim())

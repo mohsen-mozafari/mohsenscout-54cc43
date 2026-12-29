@@ -618,16 +618,28 @@ void test('External-AI-Only Architecture & Remediation Regression Suite', () => 
   assert.equal(isVerifiedInstitutionalHost('scam-space-portal.edu'), false);
 
   // 2) Raw snapshot sent to external AI contains NO localBrainPreAnalysis injection
-  const formattedRaw = JSON.parse(
+  const formattedRaw: unknown = JSON.parse(
     formatFourEngineSnapshotForExternalAi(makeSnapshotWithOneYoutube()),
-  ) as Record<string, unknown>;
-  assert.equal('localBrainPreAnalysis' in formattedRaw, false);
+  );
+  assert.equal(
+    typeof formattedRaw === 'object' &&
+      formattedRaw !== null &&
+      'localBrainPreAnalysis' in formattedRaw,
+    false,
+  );
 
   // 3) Legacy productionLevel: "auto" infers discovery_update on breaking discovery topics
+  const legacyPrefs: ProjectStudioPrefs = makePrefs();
+  Object.defineProperty(legacyPrefs, 'productionLevel', {
+    value: 'auto',
+    enumerable: true,
+    configurable: true,
+    writable: true,
+  });
   const legacyDiscPkg = buildDiscoveryRequestPackage({
     projectId: 'proj-ext-only-auto',
     topic: 'JWST Breaking Preprint: New Discovery on K2-18b Announced This Week',
-    prefs: { ...makePrefs(), productionLevel: 'auto' as unknown as 'standard' },
+    prefs: legacyPrefs,
     requestId: 'disc_auto_1',
     createdAt: NOW,
   });
@@ -893,8 +905,10 @@ void test('External AI controls fetch volume/counts across all 4 engines and Sta
     expectedProjectFingerprint: stageA.metadata.projectFingerprint,
   });
   assert.equal(validA.ok, true, validA.errors.join('; '));
-  assert.equal(validA.plan?.channelAnalyzerMaxTargets, 2);
-  assert.equal(validA.plan?.channelAnalyzerMaxVideosPerChannel, 90);
+  assert.ok(validA.plan);
+  const validatedPlan = validA.plan;
+  assert.equal(validatedPlan.channelAnalyzerMaxTargets, 2);
+  assert.equal(validatedPlan.channelAnalyzerMaxVideosPerChannel, 90);
 
   let gotYt = 0;
   let gotRad = 0;
@@ -904,7 +918,7 @@ void test('External AI controls fetch volume/counts across all 4 engines and Sta
 
   const coord = await runFourLocalEnginesFromPlan({
     topic: 'Black Holes',
-    plan: validA.plan!,
+    plan: validatedPlan,
     youtubeApiKey: 'AIzaTestCountKey',
     isAndroid: true,
     planRequestId: stageA.metadata.requestId,
@@ -1051,7 +1065,7 @@ void test('External AI controls fetch volume/counts across all 4 engines and Sta
       sufficiencyReason: 'Need deeper channel audit',
       projectFingerprint: stageA.metadata.projectFingerprint,
       researchFingerprint: stageA.metadata.projectFingerprint,
-      plan: validA.plan!,
+      plan: validatedPlan,
       researchSnapshot: coord.snapshot,
       audit: {
         completenessNoteFa: 'نیاز به عمق بیشتر کانال',
