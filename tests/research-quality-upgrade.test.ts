@@ -446,6 +446,34 @@ void test('evaluateLocalCompletenessGate blocks incomplete/2-engine runs, valida
     ...baseSession,
     audit: {
       ...baseSession.audit,
+      rejectedItems: [
+        {
+          tab: 'youtubeSearch',
+          idOrHandle: 'rq_00000009',
+          label: 'YT Rej 1',
+          reason: 'Duplicate angle',
+        },
+        { tab: 'youtubeSearch', idOrHandle: 'rq_00000010', label: 'YT Rej 2', reason: 'Off-topic' },
+        {
+          tab: 'youtubeSearch',
+          idOrHandle: 'rq_00000011',
+          label: 'YT Rej 3',
+          reason: 'Low signal',
+        },
+        { tab: 'youtubeSearch', idOrHandle: 'rq_00000012', label: 'YT Rej 4', reason: 'Noise' },
+        {
+          tab: 'opportunityRadar',
+          idOrHandle: 'rq_00000005',
+          label: 'Radar Rej 1',
+          reason: 'Duplicate',
+        },
+        {
+          tab: 'opportunityRadar',
+          idOrHandle: 'rq_00000006',
+          label: 'Radar Rej 2',
+          reason: 'Outdated',
+        },
+      ],
       acceptedVideos: [
         {
           tab: 'youtubeSearch',

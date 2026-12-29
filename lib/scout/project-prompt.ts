@@ -1293,20 +1293,48 @@ function buildResearchFilterSets(session: ExternalResearchSession | null): Resea
   };
 }
 
-const PERSIAN_PROMPT_LEAK_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const PERSIAN_PROMPT_LEAK_RE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const PERSIAN_PROMPT_STRIP_RE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]+/g;
 
 function sanitizeEnglishPromptField(raw?: string | null, fallback = ''): string {
   const s = (raw ?? '').trim();
   if (!s) return '';
   if (!PERSIAN_PROMPT_LEAK_RE.test(s)) return s;
   const cleaned = s
-    .replace(/[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g, ' ')
+    .replace(PERSIAN_PROMPT_STRIP_RE, ' ')
     .replace(/[«»]/g, '"')
     .replace(/\s+/g, ' ')
     .replace(/^[\s:;\-,—–|]+|[\s:;\-,—–|]+$/g, '')
     .trim();
   if (/[A-Za-z0-9]{2,}/.test(cleaned)) return cleaned;
   return fallback;
+}
+
+/**
+ * Final architectural boundary gate: guarantees ZERO Persian/Arabic-script characters
+ * ever survive inside an assembled English-only prompt regardless of upstream field source.
+ */
+function enforceEnglishOnlyPromptBoundary(text: string): string {
+  if (!PERSIAN_PROMPT_LEAK_RE.test(text)) return text;
+  const outLines: string[] = [];
+  for (const line of text.split('\n')) {
+    if (!PERSIAN_PROMPT_LEAK_RE.test(line)) {
+      outLines.push(line);
+      continue;
+    }
+    const stripped = line
+      .replace(PERSIAN_PROMPT_STRIP_RE, ' ')
+      .replace(/[«»]/g, '"')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trimEnd();
+    // Drop orphaned list items or empty labeled bullets whose value was purely Persian.
+    const labelOnly = stripped.match(
+      /^\s*(?:[-*]|>)\s*(?:\*\*[^*]+:\*\*)?\s*(?:""|''|\(\)|\[\])?\s*$/,
+    );
+    if (labelOnly || !stripped.trim()) continue;
+    outLines.push(stripped);
+  }
+  return outLines.join('\n').replace(/\n{3,}/g, '\n\n');
 }
 
 function normalizeDiagnosticForEnglishPrompt(raw?: string | null): string {
@@ -2319,28 +2347,39 @@ function formatEnrichedDataPacket(params: {
       if (transcript && transcript.chapters.length > 0) {
         lines.push(`- **Extracted Video Chapters (${transcript.chapters.length}):**`);
         for (const ch of transcript.chapters.slice(0, compactBudgetLevel >= 2 ? 6 : 14)) {
-          lines.push(`  - \`${ch.timestamp}\` ${ch.title}`);
+          const safeChTitle = sanitizeEnglishPromptField(ch.title);
+          if (safeChTitle) lines.push(`  - \`${ch.timestamp}\` ${safeChTitle}`);
         }
       }
       if (transcript && transcript.topComments.length > 0) {
-        lines.push('- **Top Viewer Comments (Audience Questions & Objections):**');
-        for (const cm of transcript.topComments.slice(
-          0,
-          compactBudgetLevel >= 2 ? 2 : transcript.topComments.length,
-        )) {
-          lines.push(`  - "${cm}"`);
+        const safeComments = transcript.topComments
+          .slice(0, compactBudgetLevel >= 2 ? 2 : transcript.topComments.length)
+          .map((cm) => sanitizeEnglishPromptField(cm))
+          .filter(Boolean);
+        if (safeComments.length > 0) {
+          lines.push('- **Top Viewer Comments (Audience Questions & Objections):**');
+          for (const cm of safeComments) {
+            lines.push(`  - "${cm}"`);
+          }
         }
       }
-      if (ann?.note?.trim()) {
-        lines.push(`- **Creator Note:** ${ann.note.trim()}`);
+      const safeVideoNote = sanitizeEnglishPromptField(ann?.note);
+      if (safeVideoNote) {
+        lines.push(`- **Creator Note:** ${safeVideoNote}`);
       }
-      if (cleanQuotes.length > 0) {
+      const safeVideoQuotes = cleanQuotes
+        .map((quote) => sanitizeEnglishPromptField(quote))
+        .filter(Boolean);
+      if (safeVideoQuotes.length > 0) {
         lines.push('- **Saved Quotes / Transcript Snippets:**');
-        for (const quote of cleanQuotes) lines.push(`  > "${quote}"`);
+        for (const quote of safeVideoQuotes) lines.push(`  > "${quote}"`);
       }
-      if (notes.length > 0) {
+      const safeNotes = notes
+        .map((n) => ({ seconds: n.seconds, text: sanitizeEnglishPromptField(n.text) }))
+        .filter((n) => Boolean(n.text));
+      if (safeNotes.length > 0) {
         lines.push('- **Manual Timestamp Notes:**');
-        for (const n of notes) {
+        for (const n of safeNotes) {
           lines.push(`  - \`${formatTimestamp(n.seconds)}\` ${n.text}`);
         }
       }
@@ -2537,7 +2576,7 @@ function buildRoleSection(
       : 'NO bloated lectures or filler — output crisp, usable, ready-to-film work.',
   ];
 
-  const angleClean = selectedAngle?.trim();
+  const angleClean = sanitizeEnglishPromptField(selectedAngle);
   if (workflow === 'phase1') {
     lines.push(
       '',
@@ -2548,18 +2587,22 @@ function buildRoleSection(
   }
   if (workflow === 'phase2') {
     const handoffLines: string[] = [];
+    const safeThumbText = sanitizeEnglishPromptField(phase2Handoff?.thumbnailText);
+    const safeThumbVisual = sanitizeEnglishPromptField(phase2Handoff?.thumbnailVisual);
+    const safeOpeningHook = sanitizeEnglishPromptField(phase2Handoff?.openingHook);
+    const safeOpeningCode = sanitizeEnglishPromptField(phase2Handoff?.openingCode);
     if (angleClean) handoffLines.push(`- **Title / Angle:** ${angleClean}`);
-    if (phase2Handoff?.thumbnailText?.trim()) {
-      handoffLines.push(`- **Locked Thumbnail Text:** ${phase2Handoff.thumbnailText.trim()}`);
+    if (safeThumbText) {
+      handoffLines.push(`- **Locked Thumbnail Text:** ${safeThumbText}`);
     }
-    if (phase2Handoff?.thumbnailVisual?.trim()) {
-      handoffLines.push(`- **Locked Thumbnail Visual:** ${phase2Handoff.thumbnailVisual.trim()}`);
+    if (safeThumbVisual) {
+      handoffLines.push(`- **Locked Thumbnail Visual:** ${safeThumbVisual}`);
     }
-    if (phase2Handoff?.openingHook?.trim()) {
-      handoffLines.push(`- **Locked 0–5s Spoken Hook:** ${phase2Handoff.openingHook.trim()}`);
+    if (safeOpeningHook) {
+      handoffLines.push(`- **Locked 0–5s Spoken Hook:** ${safeOpeningHook}`);
     }
-    if (phase2Handoff?.openingCode?.trim()) {
-      handoffLines.push(`- **Locked CosyVoice Opening Code:** ${phase2Handoff.openingCode.trim()}`);
+    if (safeOpeningCode) {
+      handoffLines.push(`- **Locked CosyVoice Opening Code:** ${safeOpeningCode}`);
     }
     lines.push(
       '',
@@ -2722,7 +2765,7 @@ function buildHumanEnglishAndViralRules(
       '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
       '- **100% Native English, ZERO Image Embeds (`![...](...)`), Concise Evidence Dossier Style.**',
       '- **Zero Fluff / BANNED AI vocabulary & clichés (`WP:AISIGNS`):** No hype, puffery, negative parallelisms, or vague attributions (*"scientists say"* — name the instrument, telescope, mission, or paper).',
-      "- **Strict 3-Layer Epistemic Separation:** Keep `What We Know` (measured/observed), `What It Means` (model/inference + caveats), and `What We Still Don’t Know` separated with `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]`.",
+      "- **Strict 3-Layer Epistemic Separation:** Keep `What We Know` (measured/observed), `What It Means` (model/inference + caveats), and `What We Still Don’t Know` separated with `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT / RECONSTRUCTION]`.",
       '- **Live Policy First:** Flag live checks needed for YPP Inauthentic Content, Altered/Synthetic disclosure, EDSA, and ESA `CC BY-SA 3.0 IGO` / ESA-Webb `CC BY 4.0`.',
       '- **Mandatory 2-Pass Internal Rewrite:** Pass A draft evidence audit -> Pass B cut fluff and verify exact citations before delivery.',
     ].join('\n');
@@ -2743,7 +2786,7 @@ function buildHumanEnglishAndViralRules(
       targetLength === '30-45s'
         ? '  - **Active Short Beat Map (`30-45s`):** **75–115 words** (0–3s Hook 12–18w → Escalation 30–48w → Twist 22–32w → Loop 10–16w).'
         : '  - **Active Short Beat Map (`45-60s`):** **115–155 words** (0–3s Hook 14–20w → Evidence 45–60w → Re-Hook 38–50w → Loop 16–24w).',
-      "  - **Non-Spoken Visual Tagging:** Keep `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` ONLY in the chat Cue Map — NEVER inside spoken files.",
+      "  - **Non-Spoken Visual Tagging:** Keep `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT / RECONSTRUCTION]` ONLY in the chat Cue Map — NEVER inside spoken files.",
     ].join('\n');
   }
   const lines = [
@@ -2770,7 +2813,7 @@ function buildHumanEnglishAndViralRules(
         : targetLength === '18-25m'
           ? '  - **Active Act Beat Map (`18-25m`):** **2,700–3,800w** (A1 220–300 → A2 680–950 → A3 820–1,150 → A4 660–920 → A5 320–480).'
           : '  - **Active Act Beat Map (`12-15m`):** **1,800–2,300w** (A1 160–210 → A2 450–580 → A3 540–690 → A4 430–560 → A5 220–260).',
-      "  - **Non-Spoken Visual Tagging:** Put 2D cues & `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT]` ONLY in the chat Cue Map — NEVER in spoken narration / `clean_tts_script.txt` / `Text to synthesize:`.",
+      "  - **Non-Spoken Visual Tagging:** Put 2D cues & `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT / RECONSTRUCTION]` ONLY in the chat Cue Map — NEVER in spoken narration / `clean_tts_script.txt` / `Text to synthesize:`.",
       '- **Packaging Synergy:** Title + Thumb + 0–5s Hook share ONE gap using *different* words.',
     );
   }
@@ -2897,7 +2940,7 @@ function buildEnglishOutputContract(
         '- Compact **2D Visual Cue Map**: `Section | [B-ROLL]/2D | [EVIDENCE OVERLAY] | [SFX]/[MUSIC]`.',
         OUTPUT_DELIMITERS.directorScriptEnd,
         OUTPUT_DELIMITERS.researchSourcesStart,
-        '- **Audit Summary:** 10 Red Team scores, Claim–Evidence Ledger (max 6 rows + ESA `CC BY-SA 3.0 IGO` / ESA-Webb `CC BY 4.0`), live YouTube policy verdict (Inauthentic Content, Altered/Synthetic YES/NO, EDSA, SEO), 1 pinned comment, web-search status.',
+        '- **Audit Summary:** 10 Red Team scores, full Claim–Evidence Ledger (all load-bearing claims + ESA `CC BY-SA 3.0 IGO` / ESA-Webb `CC BY 4.0`), live YouTube policy verdict (Inauthentic Content, Altered/Synthetic YES/NO, EDSA, SEO), 1 pinned comment, web-search status.',
         OUTPUT_DELIMITERS.researchSourcesEnd,
       ].join('\n');
     }
@@ -2944,10 +2987,10 @@ function buildEnglishOutputContract(
     }
     return [
       twoFileSpec,
-      `**SCRIPT-FIRST PRIORITY:** ~80%+ of your effort on the 2 files (${targetMeta.targetWords}); NO duplicate scripts, **NO markdown image embeds (\`![...](...)\`).**`,
+      `**SCRIPT-FIRST PRIORITY:** **90%+ effort** on the 2 files (${targetMeta.targetWords}); NO duplicate scripts, **NO markdown image embeds (\`![...](...)\`).**`,
       chatScriptPointer,
       OUTPUT_DELIMITERS.directorScriptStart,
-      "- Cue Map: `Section | [B-ROLL]/2D | [EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT] | [SFX]/[MUSIC]`.",
+      "- Cue Map: `Section | [B-ROLL]/2D | [EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT / RECONSTRUCTION] | [SFX]/[MUSIC]`.",
       OUTPUT_DELIMITERS.directorScriptEnd,
       OUTPUT_DELIMITERS.researchSourcesStart,
       '- **Audit Summary:** **Internal 3-Angle Winner Lock** (3 lines max) · Web status · **10 Red Team scores** + fixes · Claim–Evidence & License Table (`ESA CC BY-SA 3.0 IGO` / `ESA-Webb CC BY 4.0`) · **Live YouTube Policy Verdict** (Inauthentic, Altered/Synthetic YES/NO, EDSA, Playlist, 1 pinned comment, checklist).',
@@ -3680,6 +3723,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     ].join('\n');
     prompt = `${prompt}\n\n${tailReminder}`;
   }
+  prompt = enforceEnglishOnlyPromptBoundary(prompt);
   const persianAuditPrompt = buildPersianAuditFollowUpPrompt({
     projectName: effectiveProjectName,
     mode,

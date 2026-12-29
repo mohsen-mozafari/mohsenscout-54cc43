@@ -615,15 +615,20 @@ export function classifyScientificWebSource(src: {
       adjustedReasonFa = `صفحه نهادی (${label}) فاقد DOI ژورنال داوری‌شده است و به‌صورت peerReviewed: false اصلاح شد.`;
       adjustedReasonEn = `Institutional page (${label}) lacks a peer-reviewed journal DOI and was normalized to peerReviewed: false.`;
     }
-  } else if (
-    (src.sourceType === 'institutional' || src.sourceType === 'primary') &&
+  }
+
+  if (
+    (normalizedSourceType === 'institutional' || normalizedSourceType === 'primary') &&
     !hasVerifiedInstitutionalHost &&
     !hasJournalDoi
   ) {
-    normalizedSourceType = 'other';
+    const prevType = normalizedSourceType;
+    normalizedSourceType = isPreprint ? 'preprint' : 'other';
     peerReviewed = false;
-    adjustedReasonFa = `دامنه (${host || label}) در فهرست مراجع نهادی/علمی تأییدشده نیست و از «${src.sourceType}» به «other» تنزل داده شد.`;
-    adjustedReasonEn = `Host (${host || label}) is not a verified institutional/academic domain and was downgraded from "${src.sourceType}" to "other".`;
+    const downgradeFa = `دامنه (${host || label}) در فهرست مراجع نهادی/علمی تأییدشده نیست و از «${prevType}» به «${normalizedSourceType}» تنزل داده شد.`;
+    const downgradeEn = `Host (${host || label}) is not a verified institutional/academic domain and was downgraded from "${prevType}" to "${normalizedSourceType}".`;
+    adjustedReasonFa = adjustedReasonFa ? `${adjustedReasonFa} ${downgradeFa}` : downgradeFa;
+    adjustedReasonEn = adjustedReasonEn ? `${adjustedReasonEn} ${downgradeEn}` : downgradeEn;
   }
 
   if (!normalizedSourceType && isPreprint) {
@@ -647,8 +652,8 @@ export function classifyScientificWebSource(src: {
   };
 }
 
-const PERSIAN_TEXT_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
-const PERSIAN_STRIP_GLOBAL_RE = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]+/g;
+const PERSIAN_TEXT_RE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const PERSIAN_STRIP_GLOBAL_RE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]+/g;
 
 /**
  * Converts Persian/mixed diagnostic warnings and limitations into faithful,

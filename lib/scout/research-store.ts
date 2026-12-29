@@ -258,15 +258,32 @@ const projectLiveResearchCacheEntrySchema = z.object({
 
 const externalResearchSessionSchema = z.custom<ExternalResearchSession>((val) => {
   if (!isRecord(val)) return false;
-  return (
-    typeof val.topic === 'string' &&
-    typeof val.workflowState === 'string' &&
-    isRecord(val.plan) &&
-    isRecord(val.audit) &&
-    Array.isArray(val.externalSources) &&
-    isRecord(val.counts) &&
-    (typeof val.completedAt === 'string' || typeof val.completedAt === 'number')
-  );
+  if (
+    typeof val.topic !== 'string' ||
+    typeof val.workflowState !== 'string' ||
+    !isRecord(val.plan) ||
+    !isRecord(val.audit) ||
+    !Array.isArray(val.externalSources) ||
+    !isRecord(val.counts) ||
+    !(typeof val.completedAt === 'string' || typeof val.completedAt === 'number')
+  ) {
+    return false;
+  }
+  if (val.plan.youtubeSearch !== undefined && !isRecord(val.plan.youtubeSearch)) return false;
+  if (val.audit.acceptedVideos !== undefined && !Array.isArray(val.audit.acceptedVideos)) {
+    return false;
+  }
+  if (val.audit.acceptedChannels !== undefined && !Array.isArray(val.audit.acceptedChannels)) {
+    return false;
+  }
+  if (val.audit.rejectedItems !== undefined && !Array.isArray(val.audit.rejectedItems)) {
+    return false;
+  }
+  if (val.audit.webFindings !== undefined && !Array.isArray(val.audit.webFindings)) {
+    return false;
+  }
+  if (val.imports !== undefined && !Array.isArray(val.imports)) return false;
+  return true;
 });
 
 export const projectStudioPrefsSchema: z.ZodType<ProjectStudioPrefs> = z.object({

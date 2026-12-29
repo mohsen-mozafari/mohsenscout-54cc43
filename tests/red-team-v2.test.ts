@@ -936,7 +936,11 @@ void test('V2 #13 & #14 & #15 & #16 & #17 & #18: Stage B/C packages, script audi
         },
       ],
       selectedRecords: [],
-      rejectedRecords: [],
+      rejectedRecords: Array.from({ length: pySnapCount }, (_, i) => ({
+        engineId: 'pythonScout',
+        recordId: `py_row_${i + 1}`,
+        reason: 'Low relevance to K2-18b spectrum debate',
+      })),
       externalSources: [
         {
           title: 'NASA Webb Release',
@@ -1021,12 +1025,12 @@ void test('V2 #13 & #14 & #15 & #16 & #17 & #18: Stage B/C packages, script audi
       rhythmScore: 92,
       epistemicScore: 96,
       ttsScore: 95,
-      policyRiskScore: 5,
-      detectionRiskScore: 42,
+      policyRiskScore: 42,
+      detectionRiskScore: 45,
       parityScore: 100,
       livePolicyChecks: ['Checked latest YPP Inauthentic Content policy'],
       dimensionScores: {},
-      summary: 'Strong human script; creator inverted policyRisk scale.',
+      summary: 'Strong human script; creator used borderline legacy policyRisk scale.',
       issues: [
         {
           id: 'iss_en_1',
@@ -1044,10 +1048,35 @@ void test('V2 #13 & #14 & #15 & #16 & #17 & #18: Stage B/C packages, script audi
     expectedProjectFingerprint: saPkg.metadata.projectFingerprint,
   });
   assert.equal(saValidLowRiskNum.ok, true, saValidLowRiskNum.errors.join('; '));
-  assert.ok(saValidLowRiskNum.warnings.some((w) => w.includes('policyRiskScore=5')));
+  assert.ok(saValidLowRiskNum.warnings.some((w) => w.includes('policyRiskScore=42')));
   assert.ok(saValidLowRiskNum.warnings.some((w) => w.includes('۱۲ بُعد')));
   assert.equal(saValidLowRiskNum.result?.auditedContentHash, hash1);
   assert.equal(saValidLowRiskNum.result?.issues[0]?.titleEn, 'Tighten cold open transition');
+
+  const saAmbiguousExtreme = validateAndImportScriptAuditResponse({
+    rawText: JSON.stringify({
+      packageType: PACKAGE_TYPE_RESPONSE,
+      schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+      requestId: saPkg.metadata.requestId,
+      projectFingerprint: saPkg.metadata.projectFingerprint,
+      auditedContentHash: hash1,
+      stage: 'script_audit',
+      overallScore: 95,
+      humanScore: 94,
+      rhythmScore: 92,
+      epistemicScore: 96,
+      ttsScore: 95,
+      policyRiskScore: 5,
+      parityScore: 100,
+      livePolicyChecks: ['Checked latest YPP Inauthentic Content policy'],
+      summary: 'Extreme inverted legacy policyRiskScore must fail validation.',
+      issues: [],
+    }),
+    expectedRequestId: saPkg.metadata.requestId,
+    expectedProjectFingerprint: saPkg.metadata.projectFingerprint,
+  });
+  assert.equal(saAmbiguousExtreme.ok, false);
+  assert.ok(saAmbiguousExtreme.errors.some((e) => e.includes('policyRiskScore=5')));
 
   const saContradiction = validateAndImportScriptAuditResponse({
     rawText: JSON.stringify({

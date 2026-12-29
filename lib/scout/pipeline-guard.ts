@@ -524,6 +524,38 @@ export function verifyFollowupRerunAuthorization(params: {
   };
 }
 
+function matchesValidCurationForSnapshot(params: {
+  session: ExternalResearchSession;
+  rec: ResearchImportRecord;
+  currentFingerprint: string;
+}): boolean {
+  const { session, rec, currentFingerprint } = params;
+  const currentSnap = session.researchSnapshot;
+  if (rec.stage !== 'curation' || !rec.valid) return false;
+  if (!fingerprintMatches(currentFingerprint, rec.projectFingerprint, rec.researchFingerprint)) {
+    return false;
+  }
+  const pkg = findPackageByRequestId(session, 'curation', rec.requestId);
+  if (!pkg) return false;
+  const boundSnapPlanId = rec.snapshotPlanRequestId ?? pkg.snapshotPlanRequestId;
+  const boundSnapCapturedAt = rec.snapshotCapturedAt ?? pkg.snapshotCapturedAt;
+  if (
+    boundSnapPlanId &&
+    currentSnap?.planRequestId &&
+    boundSnapPlanId !== currentSnap.planRequestId
+  ) {
+    return false;
+  }
+  if (
+    boundSnapCapturedAt &&
+    currentSnap?.collectedAt &&
+    boundSnapCapturedAt !== currentSnap.collectedAt
+  ) {
+    return false;
+  }
+  return true;
+}
+
 export function verifyStage4Authorization(params: {
   session?: ExternalResearchSession | null;
   currentFingerprint: string;
@@ -564,36 +596,12 @@ export function verifyStage4Authorization(params: {
 
   const pendingRecuration = Boolean(session.pendingRecuration);
 
-  const currentSnap = session.researchSnapshot;
-  const curationMatchesSnapshot = (rec: ResearchImportRecord): boolean => {
-    if (rec.stage !== 'curation' || !rec.valid) return false;
-    if (!fingerprintMatches(currentFingerprint, rec.projectFingerprint, rec.researchFingerprint)) {
-      return false;
-    }
-    const pkg = findPackageByRequestId(session, 'curation', rec.requestId);
-    if (!pkg) return false;
-    const boundSnapPlanId = rec.snapshotPlanRequestId ?? pkg.snapshotPlanRequestId;
-    const boundSnapCapturedAt = rec.snapshotCapturedAt ?? pkg.snapshotCapturedAt;
-    if (
-      boundSnapPlanId &&
-      currentSnap?.planRequestId &&
-      boundSnapPlanId !== currentSnap.planRequestId
-    ) {
-      return false;
-    }
-    if (
-      boundSnapCapturedAt &&
-      currentSnap?.collectedAt &&
-      boundSnapCapturedAt !== currentSnap.collectedAt
-    ) {
-      return false;
-    }
-    return true;
-  };
-
   const hasValidCuration =
     params.hasStep3Done ??
-    (!pendingRecuration && (session.imports ?? []).some(curationMatchesSnapshot));
+    (!pendingRecuration &&
+      (session.imports ?? []).some((rec) =>
+        matchesValidCurationForSnapshot({ session, rec, currentFingerprint }),
+      ));
 
   if (pendingRecuration || !hasValidCuration) {
     return {
@@ -629,38 +637,13 @@ export function derivePipelineStepperState(params: {
     stage1Auth,
   });
   const pendingRecuration = Boolean(session?.pendingRecuration);
-  const currentSnap = session?.researchSnapshot;
   const hasValidCurationImport = Boolean(
     session &&
     snapshotLink.linked &&
     !pendingRecuration &&
-    (session.imports ?? []).some((rec) => {
-      if (rec.stage !== 'curation' || !rec.valid) return false;
-      if (
-        !fingerprintMatches(currentFingerprint, rec.projectFingerprint, rec.researchFingerprint)
-      ) {
-        return false;
-      }
-      const pkg = findPackageByRequestId(session, 'curation', rec.requestId);
-      if (!pkg) return false;
-      const boundSnapPlanId = rec.snapshotPlanRequestId ?? pkg.snapshotPlanRequestId;
-      const boundSnapCapturedAt = rec.snapshotCapturedAt ?? pkg.snapshotCapturedAt;
-      if (
-        boundSnapPlanId &&
-        currentSnap?.planRequestId &&
-        boundSnapPlanId !== currentSnap.planRequestId
-      ) {
-        return false;
-      }
-      if (
-        boundSnapCapturedAt &&
-        currentSnap?.collectedAt &&
-        boundSnapCapturedAt !== currentSnap.collectedAt
-      ) {
-        return false;
-      }
-      return true;
-    }),
+    (session.imports ?? []).some((rec) =>
+      matchesValidCurationForSnapshot({ session, rec, currentFingerprint }),
+    ),
   );
   const stage4Auth = verifyStage4Authorization({
     session,

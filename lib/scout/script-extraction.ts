@@ -438,6 +438,43 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
  * Strips delimiters, AI meta chatter, source tables, editing cues, and CosyVoice headers.
  * Performs zero quality scoring or script auditing.
  */
+const CLEAN_TTS_INLINE_TAG_RE =
+  /\*{0,2}\[(?:B-ROLL|ON-SCREEN\s*TEXT|SFX|PAUSE|MUSIC\s*SHIFT|PATTERN\s*INTERRUPT|EVIDENCE\s*OVERLAY|COSYVOICE|INSTRUCTION|OBSERVED\s*IMAGE|MEASURED\s*DATA|MODEL\s*\/?\s*SIMULATION|ARTIST'?S?\s*CONCEPT|RECONSTRUCTION|CUT|VISUAL|CHAPTER|SCENE|NOTE|BREATH|QUICK_BREATH|SIGH|COUGH|HISSING|VOCALIZED-NOISE|LIPSMACK|CLUCKING|NOISE|LAUGHTER)(?:[:\s][^\]]*)?\]\*{0,2}/gi;
+const CLEAN_TTS_HTML_TAG_RE = /<\/?(?:strong|em|b|i|laughter|span|div|br)\b[^>]*>/gi;
+
+function sanitizeCleanTtsText(raw: string): { text: string; strippedCount: number } {
+  const originalLen = raw.length;
+  const lines = raw.split('\n');
+  const cleanedLines: string[] = [];
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      cleanedLines.push('');
+      continue;
+    }
+    if (MARKDOWN_TABLE_LINE_RE.test(trimmed) || MARKDOWN_DIVIDER_RE.test(trimmed)) {
+      continue;
+    }
+    const stripped = line
+      .replace(CLEAN_TTS_INLINE_TAG_RE, ' ')
+      .replace(CLEAN_TTS_HTML_TAG_RE, '')
+      .replace(/\*{2,}/g, '')
+      .replace(/[ \t]{2,}/g, ' ')
+      .trim();
+    if (stripped) {
+      cleanedLines.push(stripped);
+    }
+  }
+  const text = cleanedLines
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+  return {
+    text,
+    strippedCount: Math.max(0, originalLen - text.length),
+  };
+}
+
 export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExtractionResult {
   const normalized = rawInput.replace(/\r\n/g, '\n').trim();
   if (!normalized) {
@@ -463,13 +500,18 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
       .replace(/\n?```\s*$/, '')
       .trim();
     if (inner.length > 0) {
+      const sanitized = sanitizeCleanTtsText(inner);
+      const finalClean = sanitized.text;
       strippedReasonsFa.push('بلوک ایزوله Clean TTS Script از بین توضیحات و منابع جدا شد');
+      if (sanitized.strippedCount > 0) {
+        strippedReasonsFa.push('تگ‌های تولیدی/غیرگفتاری و جداول Markdown از فایل تمیز TTS پاک شدند');
+      }
       return {
-        cleanText: inner,
+        cleanText: finalClean,
         extracted: true,
         extractionMode: 'delimiter',
         strippedReasonsFa,
-        strippedChars: Math.max(0, normalized.length - inner.length),
+        strippedChars: Math.max(0, normalized.length - finalClean.length),
       };
     }
   }

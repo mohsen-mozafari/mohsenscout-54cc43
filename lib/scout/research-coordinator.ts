@@ -146,7 +146,7 @@ export function discoverTopChannelsFromLocalData(params: {
   maxBackups?: number;
   allowShorts?: boolean;
 }): CoordinatorChannelDiscovery {
-  const maxTotal = Math.max(1, Math.min(12, params.maxTotal ?? 3));
+  const maxTotal = Math.max(1, Math.min(10, params.maxTotal ?? 3));
   const maxBackups = Math.max(0, Math.min(8, params.maxBackups ?? 5));
   const seen = new Set<string>();
   const targets: string[] = [];
@@ -1945,8 +1945,8 @@ export function evaluateLocalCompletenessGate(params: {
     'pythonScout',
     'channelAnalyzer',
   ];
-  let coverageValid = !curationAttempted;
-  let coverageDetailFa = 'هنوز Stage B وارد نشده است.';
+  let coverageValid = false;
+  let coverageDetailFa = 'ممیزی Stage B هنوز انجام و وارد نشده است.';
   if (curationAttempted) {
     if (coverageList.length !== 4) {
       coverageValid = false;
@@ -1991,7 +1991,7 @@ export function evaluateLocalCompletenessGate(params: {
           );
         }
         const documentedRej = rejectedItemsByEngine.get(entry.engineId) ?? 0;
-        if (documentedRej > 0 && entry.rejectedCount > documentedRej) {
+        if (entry.rejectedCount > documentedRej) {
           mismatches.push(
             `${entry.engineId}: undocumented_rejections=${entry.rejectedCount - documentedRej}`,
           );
@@ -2381,6 +2381,7 @@ export function evaluateLocalCompletenessGate(params: {
     chCount >= 1 &&
     (!isAndroid || pyCount >= 1) &&
     uniqueDomains >= 2 &&
+    curationAttempted &&
     coverageValid &&
     unresolvedClaims === 0
   ) {
@@ -2388,6 +2389,10 @@ export function evaluateLocalCompletenessGate(params: {
     summaryFa = isAndroid
       ? 'هر ۴ موتور محلی و منابع علمی وب با ممیزی کامل آماده تولید پرامپت نهایی هستند.'
       : 'هر ۳ موتور قابل‌دسترس وب و منابع علمی وب با ممیزی کامل آماده تولید پرامپت نهایی هستند.';
+  } else if (!curationAttempted && !hasBlocker && activeEnginesWithData >= 2) {
+    status = 'incomplete';
+    summaryFa =
+      'موتورهای محلی اجرا شده‌اند، اما ممیزی Stage B توسط هوش مصنوعی خارجی هنوز انجام و وارد نشده است.';
   } else if (quotaLimited && activeEnginesWithData >= 2) {
     status = 'quota_limited';
     summaryFa =

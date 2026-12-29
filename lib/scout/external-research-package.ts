@@ -240,22 +240,45 @@ function sanitizeBriefForEnglishPackage(raw: string | undefined): string {
 function buildSafeSettingsObject(
   prefs: ProjectStudioPrefs | undefined,
   fallbackTopic: string,
-  resolvedProductionLevel?: ProductionLevelId,
+  resolvedIdentity?: {
+    resolvedPillar: ResolvedChannelPillarId;
+    resolvedNarrative: ResolvedNarrativeModeId;
+    productionLevel: ProductionLevelId;
+  },
 ) {
+  const mode = prefs?.mode ?? 'long';
+  const includeTargetLength = mode !== 'titles' && mode !== 'audit';
   return {
     topic: sanitizeFieldForEnglishPackage(
       fallbackTopic,
       'Non-English topic omitted — English topic required',
     ),
-    mode: prefs?.mode ?? 'long',
+    mode,
     workflow: prefs?.workflow ?? 'single',
     tone: prefs?.tone ?? 'casual',
     audienceDepth: prefs?.audienceDepth ?? 'broad',
-    targetLength:
-      prefs?.mode === 'short' ? (prefs?.shortLength ?? '45-60s') : (prefs?.longLength ?? '12-15m'),
-    pillar: prefs?.pillar ?? 'defies_expectations',
-    narrativeMode: prefs?.narrativeMode ?? 'investigation',
-    productionLevel: resolvedProductionLevel ?? prefs?.productionLevel ?? 'standard',
+    ...(includeTargetLength
+      ? {
+          targetLength:
+            mode === 'short' ? (prefs?.shortLength ?? '45-60s') : (prefs?.longLength ?? '12-15m'),
+        }
+      : {}),
+    pillar:
+      resolvedIdentity?.resolvedPillar ??
+      ((prefs?.pillar as string | undefined) !== 'auto' ? prefs?.pillar : undefined) ??
+      'defies_expectations',
+    narrativeMode:
+      resolvedIdentity?.resolvedNarrative ??
+      ((prefs?.narrativeMode as string | undefined) !== 'auto'
+        ? prefs?.narrativeMode
+        : undefined) ??
+      'investigation',
+    productionLevel:
+      resolvedIdentity?.productionLevel ??
+      ((prefs?.productionLevel as string | undefined) !== 'auto'
+        ? prefs?.productionLevel
+        : undefined) ??
+      'standard',
     channelIdentityPolicy: 'V2.1_always_injected',
     webVerificationPolicy: 'mandatory',
     persianStyle: prefs?.persianStyle ?? 'natural',
@@ -353,13 +376,34 @@ function buildTargetedIdentitySection(params: {
   ].join('\n');
 }
 
-const PERSIAN_SCRIPT_RE = /[\u0600-\u06FF]/;
+const PERSIAN_SCRIPT_RE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]/;
+const PERSIAN_SCRIPT_STRIP_RE = /[\u0600-\u06FF\u0750-\u077F\uFB50-\uFDFF\uFE70-\uFEFF]+/g;
 
 function englishOnlyText(text: string | undefined): string {
   if (!text) return '';
   const trimmed = text.trim();
   if (!trimmed || PERSIAN_SCRIPT_RE.test(trimmed)) return '';
   return trimmed;
+}
+
+/**
+ * Final JSON-safe English-only exit gate for Stage A/B/C packages:
+ * strips any accidental Persian/Arabic-script characters without injecting
+ * unescaped double quotes or dropping JSON structural lines.
+ */
+function enforceEnglishOnlyPackageBoundary(text: string): string {
+  if (!PERSIAN_SCRIPT_RE.test(text)) return text;
+  return text
+    .split('\n')
+    .map((line) => {
+      if (!PERSIAN_SCRIPT_RE.test(line)) return line;
+      return line
+        .replace(PERSIAN_SCRIPT_STRIP_RE, ' ')
+        .replace(/[«»]/g, "'")
+        .replace(/[ \t]{2,}/g, ' ')
+        .trimEnd();
+    })
+    .join('\n');
 }
 
 export function summarizeTextForEnglishPackage(raw?: string, maxLen = 280): string {
@@ -508,11 +552,7 @@ export function buildDiscoveryRequestPackage(params: {
     topic: params.topic,
     brief: params.brief,
   });
-  const settings = buildSafeSettingsObject(
-    params.prefs,
-    params.topic,
-    resolvedIdentity.productionLevel,
-  );
+  const settings = buildSafeSettingsObject(params.prefs, params.topic, resolvedIdentity);
   const safeTopic = sanitizeFieldForEnglishPackage(
     params.topic,
     'Non-English topic omitted — English topic required',
@@ -662,7 +702,7 @@ export function buildDiscoveryRequestPackage(params: {
     '   - `channelAnalyzerTargets`: 2–5 real, verified `UC...` IDs, `@handles`, or `youtube.com` channel URLs strong in this pillar (never rank by subscriber count alone; explain topical fit). Use `[]` only if you could not verify IDs live so local engines can auto-discover them.',
     '   - `channelAnalyzerMaxTargets` (`1`–`10`) & `channelAnalyzerMaxVideosPerChannel` (`20`–`200`, default `200`): Tune how many benchmark channels and how many recent uploads per channel to audit (`200` gives rich long-term outlier baselines; `60`–`100` saves quota or isolates recent format pivots).',
     '5. Leave `videoIntelEnabled: true` (and tune `videoIntelMaxVideos`: `0`–`6`, default `3`) when extracting competitor hooks, chapters, and top comments sharpens differentiation (Video Intelligence is optional enrichment, NOT a fifth engine).',
-    '6. **100% AI Quality & Noise Ownership**: Offline heuristic filtering is disabled — you are responsible right now for keeping queries clean and disambiguated, and in Stage B you will own 100% of noise rejection, source vetting, and scientific verification.',
+    '6. **100% AI Quality & Noise Ownership**: Hard offline noise filtering and shorts-farm dropping are disabled (local snapshots provide only raw rows plus lightweight ranking/summary hints for prioritization) — you are responsible right now for keeping queries clean and disambiguated, and in Stage B you will own 100% of noise rejection, source vetting, and scientific verification.',
     '7. Copy `packageType`, `schemaVersion`, `requestId`, `projectFingerprint`, `stage`, and `roundIndex` verbatim into your JSON reply.',
     '',
     '## Exact Array Item Schemas (STRICT — Follow Exact Field Names & Types)',
@@ -686,10 +726,12 @@ export function buildDiscoveryRequestPackage(params: {
     .filter((line): line is string => line !== null)
     .join('\n');
 
+  const finalContent = enforceEnglishOnlyPackageBoundary(content);
+
   return {
     fileName: `mohsen-scout-discovery-r${roundIndex}-${sanitizeFileSlug(params.topic)}-${requestId.slice(-6)}.md`,
     mimeType: 'text/plain;charset=utf-8',
-    content,
+    content: finalContent,
     metadata: {
       requestId,
       projectFingerprint,
@@ -699,7 +741,7 @@ export function buildDiscoveryRequestPackage(params: {
       schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
       packageVersion: RESEARCH_PACKAGE_VERSION,
       createdAt,
-      byteSize: utf8ByteSize(content),
+      byteSize: utf8ByteSize(finalContent),
     },
   };
 }
@@ -747,11 +789,7 @@ export function buildCurationRequestPackage(params: {
     topic: params.topic,
     brief: params.brief,
   });
-  const settings = buildSafeSettingsObject(
-    params.prefs,
-    params.topic,
-    resolvedIdentity.productionLevel,
-  );
+  const settings = buildSafeSettingsObject(params.prefs, params.topic, resolvedIdentity);
   const safeTopic = sanitizeFieldForEnglishPackage(
     params.topic,
     'Non-English topic omitted — English topic required',
@@ -845,7 +883,7 @@ export function buildCurationRequestPackage(params: {
     '# MOHSEN SCOUT — Stage B: Curation, Viral Audit & Independent Web Research',
     '',
     '> **CONTINUE OUR RESEARCH SESSION (also 100% self-contained if starting fresh).**',
-    '> Our 4 device engines just finished executing the research plan and captured **raw, unfiltered** proprietary metrics unavailable anywhere on the public web (Radar baselines, Python Excel columns, Channel Analyzer 200-upload DNA audits, and Video Intelligence). **NO offline noise filtering, shorts-farm dropping, or source-credibility gating was applied locally** — you own 100% of quality judgment.',
+    '> Our 4 device engines just finished executing the research plan and captured **raw, unfiltered** proprietary metrics unavailable anywhere on the public web (Radar baselines, Python Excel columns, Channel Analyzer 200-upload DNA audits, and Video Intelligence). **Hard offline noise filtering, shorts-farm dropping, and source-credibility gating are disabled locally** (lightweight ranking/summary hints appear only to aid prioritization) — you own 100% of quality judgment.',
     '> **YOUR MISSION**: (1) Audit and filter EVERY engine record strictly against the topic, settings, Channel Identity V2.1, and viral-growth potential (keep high-signal benchmarks/breakouts, ruthlessly reject homonyms/noise/off-topic channels). (2) Run your OWN independent live web research for primary science papers, institutional releases, breaking news, and trending angles (internal app news tabs are NOT connected).',
     '> **LANGUAGE RULE**: Write ALL fields in your JSON reply in **English only**. Do NOT include Persian text.',
     '> Do NOT fabricate or modify any internal `videoId`/`channelId`. Any external web sources you return will be labeled `ai_reported_unverified` in the app until independently checked.',
@@ -913,10 +951,12 @@ export function buildCurationRequestPackage(params: {
     .filter((line): line is string => line !== null)
     .join('\n');
 
+  const finalContent = enforceEnglishOnlyPackageBoundary(content);
+
   return {
     fileName: `mohsen-scout-curation-r${roundIndex}-${sanitizeFileSlug(params.topic)}-${requestId.slice(-6)}.md`,
     mimeType: 'text/plain;charset=utf-8',
-    content,
+    content: finalContent,
     metadata: {
       requestId,
       projectFingerprint,
@@ -926,7 +966,7 @@ export function buildCurationRequestPackage(params: {
       schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
       packageVersion: RESEARCH_PACKAGE_VERSION,
       createdAt,
-      byteSize: utf8ByteSize(content),
+      byteSize: utf8ByteSize(finalContent),
       recordCount,
       parentRequestId: params.parentRequestId,
     },
@@ -981,11 +1021,7 @@ export function buildFollowupRequestPackage(params: {
     resolvedPillar: params.session.resolvedPillar,
     resolvedNarrativeMode: params.session.resolvedNarrativeMode,
   });
-  const settings = buildSafeSettingsObject(
-    params.prefs,
-    params.topic,
-    resolvedIdentity.productionLevel,
-  );
+  const settings = buildSafeSettingsObject(params.prefs, params.topic, resolvedIdentity);
   const safeTopic = sanitizeFieldForEnglishPackage(
     params.topic,
     'Non-English topic omitted — English topic required',
@@ -1266,10 +1302,12 @@ export function buildFollowupRequestPackage(params: {
     .filter((line): line is string => line !== null)
     .join('\n');
 
+  const finalContent = enforceEnglishOnlyPackageBoundary(content);
+
   return {
     fileName: `mohsen-scout-followup-r${roundIndex}-${sanitizeFileSlug(params.topic)}-${requestId.slice(-6)}.md`,
     mimeType: 'text/plain;charset=utf-8',
-    content,
+    content: finalContent,
     metadata: {
       requestId,
       projectFingerprint,
@@ -1279,7 +1317,7 @@ export function buildFollowupRequestPackage(params: {
       schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
       packageVersion: RESEARCH_PACKAGE_VERSION,
       createdAt,
-      byteSize: utf8ByteSize(content),
+      byteSize: utf8ByteSize(finalContent),
       recordCount: countSnapshotRecords(params.session.researchSnapshot),
       parentRequestId: params.session.activeRequestId,
     },
@@ -1379,11 +1417,7 @@ export function buildScriptAuditRequestPackage(params: {
     brief: params.brief,
     resolvedProductionLevel: params.resolvedProductionLevel,
   });
-  const settings = buildSafeSettingsObject(
-    params.prefs,
-    params.topic,
-    resolvedIdentity.productionLevel,
-  );
+  const settings = buildSafeSettingsObject(params.prefs, params.topic, resolvedIdentity);
   const safeTopic = sanitizeFieldForEnglishPackage(
     params.topic,
     'Non-English topic omitted — English topic required',

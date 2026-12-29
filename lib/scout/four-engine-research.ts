@@ -365,7 +365,7 @@ function mapChannelAnalyses(
         titleFormat: c.titleFormat ?? null,
         publishedAt: c.row.publishedAt || null,
       }));
-      const analyzedVideos = audit.candidates
+      const analyzedVideos = sortedCandidates
         .slice(0, MAX_CHANNEL_ANALYZED_VIDEOS_IN_SNAPSHOT)
         .map((c) => {
           const contentType: 'Long' | 'Short' = c.contentType === 'short' ? 'Short' : 'Long';
@@ -510,8 +510,17 @@ export function buildFourEngineSnapshot(
       allYtRecords.push(enriched);
     }
   }
+  const uniqueYtInputIds = new Set<string>();
+  for (const runInput of ytRunInputs) {
+    for (const v of runInput.videos ?? []) {
+      const id = (v.id ?? '').trim();
+      if (id) uniqueYtInputIds.add(id);
+    }
+  }
   const ytTotal =
-    ytRuns.reduce((sum, r) => sum + r.totalAvailable, 0) || input.youtubeVideos.length;
+    uniqueYtInputIds.size > 0
+      ? Math.max(uniqueYtInputIds.size, allYtRecords.length)
+      : Math.max(input.youtubeVideos.length, allYtRecords.length);
   const ytOmitted = Math.max(0, ytTotal - allYtRecords.length);
   const ytStatus: EngineRunStatus = ytRuns.some((r) => r.status === 'ok')
     ? 'ok'
@@ -520,7 +529,7 @@ export function buildFourEngineSnapshot(
       : ytRuns.some((r) => r.status === 'failed')
         ? 'failed'
         : 'empty';
-  const latestYtRun = ytRuns[ytRuns.length - 1];
+  const latestYtRun = findLatestOkRun(ytRuns) ?? ytRuns[ytRuns.length - 1];
 
   // ── 2. Opportunity Radar (Multi-run preserved with STRICT per-run baseline separation) ──
   const radarRunInputs: readonly RadarRunInput[] =

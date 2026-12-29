@@ -399,7 +399,7 @@ void test('V8-03 & V8-04 & V8-12: Section 5 headings, concise short/titles/audit
   assert.equal(explicitPhase1Fa.includes('[B-ROLL]'), false);
 });
 
-void test('V8-05 & V8-05b (ATK-14B & ATK-13): empty livePolicyChecks rejects pass/95 and legacy detectionRiskScore=10 warns when livePolicyChecks is present', () => {
+void test('V8-05 & V8-05b (ATK-14B & ATK-13): empty livePolicyChecks rejects pass/95 and legacy detectionRiskScore=10 with overallScore=95 is strictly rejected', () => {
   const saPkg = buildScriptAuditRequestPackage({
     projectId: 'proj-v8-audit-imp',
     topic: 'K2-18b',
@@ -424,9 +424,9 @@ void test('V8-05 & V8-05b (ATK-14B & ATK-13): empty livePolicyChecks rejects pas
       rhythmScore: 92,
       epistemicScore: 95,
       ttsScore: 96,
-      policyRiskScore: 95,
-      detectionRiskScore: 10,
-      summary: 'High score with inverted detectionRiskScore and missing livePolicyChecks.',
+      policySafetyScore: 95,
+      humanAuthenticityScore: 94,
+      summary: 'High score with missing livePolicyChecks.',
       issues: [],
       fixPromptEn: '',
     }),
@@ -440,7 +440,7 @@ void test('V8-05 & V8-05b (ATK-14B & ATK-13): empty livePolicyChecks rejects pas
     `Expected missing livePolicyChecks rejection, got ${rejectedWithoutPolicy.errors.join(' | ')}`,
   );
 
-  const importedWithPolicy = validateAndImportScriptAuditResponse({
+  const rejectedLegacyRisk = validateAndImportScriptAuditResponse({
     rawText: JSON.stringify({
       packageType: 'mohsen-scout-external-ai-response',
       schemaVersion: '2.0.0',
@@ -464,10 +464,10 @@ void test('V8-05 & V8-05b (ATK-14B & ATK-13): empty livePolicyChecks rejects pas
     expectedProjectFingerprint: saPkg.metadata.projectFingerprint,
   });
 
-  assert.equal(importedWithPolicy.ok, true);
+  assert.equal(rejectedLegacyRisk.ok, false);
   assert.ok(
-    importedWithPolicy.warnings.some((w) => w.includes('detectionRiskScore=10')),
-    `Expected scale-inversion warning for detectionRiskScore=10, got ${importedWithPolicy.warnings.join(' | ')}`,
+    rejectedLegacyRisk.errors.some((e) => e.includes('detectionRiskScore=10')),
+    `Expected rejection for ambiguous detectionRiskScore=10, got ${rejectedLegacyRisk.errors.join(' | ')}`,
   );
 });
 

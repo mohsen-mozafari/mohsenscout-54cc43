@@ -1795,7 +1795,7 @@ function evaluateChannelIdentityForBrain(params: {
       ESA_WEBB_LICENSE_RE.test(`${s.url} ${s.publisher}`),
     );
 
-  const tone = prefs?.tone ?? 'scientific';
+  const tone = prefs?.tone ?? 'casual';
   const promptMode = prefs?.mode ?? 'long';
   const recommendedCosyCodes = selectContextCosyVoiceCodes({
     tone,

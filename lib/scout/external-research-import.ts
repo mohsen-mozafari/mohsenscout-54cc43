@@ -1244,15 +1244,29 @@ function normalizeWebSources(
       snippet: src.snippet?.trim() || undefined,
       supportsClaim: src.supportsClaim?.trim() || undefined,
       caveats: src.caveats?.trim() || undefined,
-      epistemicStatus:
-        src.epistemicStatus ??
-        (cls.isPreprint
-          ? 'hypothesis'
-          : src.sourceType === 'peer_reviewed' ||
-              src.sourceType === 'primary' ||
-              src.sourceType === 'institutional'
-            ? 'measured'
-            : 'news'),
+      epistemicStatus: (() => {
+        const effectiveType = cls.normalizedSourceType ?? src.sourceType;
+        if (cls.isPreprint && (!src.epistemicStatus || src.epistemicStatus === 'measured')) {
+          return 'hypothesis';
+        }
+        if (
+          cls.adjustedReasonEn &&
+          effectiveType === 'other' &&
+          (!src.epistemicStatus || src.epistemicStatus === 'measured')
+        ) {
+          return 'news';
+        }
+        return (
+          src.epistemicStatus ??
+          (cls.isPreprint
+            ? 'hypothesis'
+            : effectiveType === 'peer_reviewed' ||
+                effectiveType === 'primary' ||
+                effectiveType === 'institutional'
+              ? 'measured'
+              : 'news')
+        );
+      })(),
       isPreprint: cls.isPreprint,
       peerReviewed: cls.peerReviewed,
       verificationStatus: 'ai_reported_unverified',
@@ -1964,9 +1978,10 @@ export function validateAndImportCurationResponse(params: {
         );
       }
       if (cov.rejectedCount > actualRejected) {
-        unaccountedRejectedCount += cov.rejectedCount - actualRejected;
+        const missingRej = cov.rejectedCount - actualRejected;
+        unaccountedRejectedCount += missingRej;
         warnings.push(
-          `هشدار پوشش ردشده‌ها برای ${cov.engineId}: rejectedCount (${cov.rejectedCount}) از تعداد rejectedRecords (${actualRejected}) بیشتر است.`,
+          `هشدار پوشش ردشده‌ها برای ${cov.engineId}: rejectedCount (${cov.rejectedCount}) از تعداد rejectedRecords (${actualRejected}) بیشتر است (${missingRej} مورد بی‌سند؛ qualityPassed به false کاهش یافت).`,
         );
       }
     }
@@ -2080,9 +2095,12 @@ export function validateAndImportCurationResponse(params: {
             '',
         }
       : undefined,
-    qualityPassed: parsed.data.qualityPassed,
+    qualityPassed: unaccountedRejectedCount > 0 ? false : parsed.data.qualityPassed,
     completenessNoteFa: parsed.data.completenessNote ?? parsed.data.completenessNoteFa ?? '',
     refinementNeeded: (() => {
+      if (unaccountedRejectedCount > 0) {
+        return true;
+      }
       if (
         parsed.data.qualityPassed &&
         parsed.data.refinementNeeded &&
@@ -2537,9 +2555,13 @@ export function validateAndImportScriptAuditResponse(params: {
       consistencyErrors.push(
         `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با policySafetyScore پایین (${parsed.data.policySafetyScore}) هم‌خوانی ندارد.`,
       );
+    } else if (effectivePolicyScore < 40) {
+      consistencyErrors.push(
+        `تناقض یا ابهام مقیاس پالیسی: امتیاز کل ${parsed.data.overallScore} است ولی policyRiskScore=${effectivePolicyScore} گزارش شده. لطفاً از فیلد صریح policySafetyScore (۱۰۰ = کاملاً ایمن، ۰ = پرخطر) استفاده کنید.`,
+      );
     } else {
       warnings.push(
-        `هشدار مقیاس امتیاز پالیسی: امتیاز کل ${parsed.data.overallScore} است ولی policyRiskScore=${effectivePolicyScore} گزارش شده (اگر AI به اشتباه مقیاس «ریسک کمتر = عدد کمتر» را نوشته، ایمنی پالیسی بالاست؛ طبق قرارداد ۱۰۰ یعنی کاملاً ایمن).`,
+        `هشدار مقیاس امتیاز پالیسی: امتیاز کل ${parsed.data.overallScore} است ولی policyRiskScore=${effectivePolicyScore} گزارش شده (طبق قرارداد ۱۰۰ یعنی کاملاً ایمن).`,
       );
     }
   }
@@ -2554,9 +2576,13 @@ export function validateAndImportScriptAuditResponse(params: {
       consistencyErrors.push(
         `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با امتیاز اصالت انسانی پایین (${effectiveDetectionScore}) و وجود خطای بحرانی هم‌خوانی ندارد.`,
       );
+    } else if (!hasExplicitHumanAuthenticityScore && effectiveDetectionScore < 40) {
+      consistencyErrors.push(
+        `تناقض یا ابهام مقیاس اصالت انسانی: امتیاز کل ${parsed.data.overallScore} است ولی detectionRiskScore=${effectiveDetectionScore} گزارش شده. لطفاً از فیلد صریح humanAuthenticityScore (۱۰۰ = کاملاً انسانی، ۰ = ماشینی) استفاده کنید.`,
+      );
     } else if (!hasExplicitHumanAuthenticityScore) {
       warnings.push(
-        `هشدار مقیاس امتیاز ضدتشخیص: امتیاز کل ${parsed.data.overallScore} است ولی detectionRiskScore=${effectiveDetectionScore} گزارش شده (اگر AI به اشتباه مقیاس «ریسک کمتر = عدد کمتر» را نوشته، اصالت انسانی بالاست؛ طبق قرارداد ۱۰۰ یعنی کاملاً انسانی).`,
+        `هشدار مقیاس امتیاز ضدتشخیص: امتیاز کل ${parsed.data.overallScore} است ولی detectionRiskScore=${effectiveDetectionScore} گزارش شده (طبق قرارداد ۱۰۰ یعنی کاملاً انسانی).`,
       );
     }
   }
