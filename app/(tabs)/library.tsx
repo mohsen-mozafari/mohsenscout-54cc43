@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState, type ComponentRef } from 'react';
 import { useFocusEffect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import {
   Check,
@@ -39,14 +39,21 @@ import { SettingsGearButton } from '@/components/scout/SettingsGearButton';
 import { useConnection } from '@/lib/scout/connection';
 import { computeResearchIdentityFingerprintFromPrefs } from '@/lib/scout/external-research-package';
 import { useNews, useSaved } from '@/lib/scout/news-store';
-import { cancelPipelineRun, usePipelineRuntime } from '@/lib/scout/pipeline-runtime-store';
+import {
+  cancelPipelineRun,
+  usePipelineRuntime,
+  type ActivePipelineRunInfo,
+} from '@/lib/scout/pipeline-runtime-store';
 import {
   assessWorkspaceBrainState,
   resolveActiveProjectTopicAndBrief,
+  type WorkspaceBrainAssessment,
 } from '@/lib/scout/research-brain';
 import { formatProjectMarkdown, useResearch } from '@/lib/scout/research-store';
+import type { ExternalResearchSession, ProjectStudioPrefs } from '@/lib/scout/research-types';
+import type { ResearchProject } from '@/lib/scout/research-utils';
 import { downloadProjectOfflinePack } from '@/lib/scout/storage-manager';
-import { faFont } from '@/lib/scout/theme';
+import { faFont, type ScoutPalette } from '@/lib/scout/theme';
 import { createThemedStyles, useScoutPalette } from '@/lib/scout/use-theme';
 
 const projectBrainCache = new Map<
@@ -67,6 +74,277 @@ const projectBrainCache = new Map<
     value: ReturnType<typeof assessWorkspaceBrainState>;
   }
 >();
+
+interface ProjectWorkspaceCardProps {
+  project: ResearchProject;
+  savedSession: ExternalResearchSession | undefined;
+  prefs: ProjectStudioPrefs | undefined;
+  brain: WorkspaceBrainAssessment | undefined;
+  activeRun: ActivePipelineRunInfo | undefined;
+  runtimeBusy: boolean;
+  runtimeProgressCompleted: number | undefined;
+  runtimeProgressTotal: number | undefined;
+  isWide: boolean;
+  isPackingThis: boolean;
+  isAnyPacking: boolean;
+  isConfirmingDelete: boolean;
+  isCopiedThis: boolean;
+  palette: ScoutPalette;
+  styles: ReturnType<typeof getStyles>;
+  onOpenProjectPrompt: (projectId: string, sourceMode?: 'research' | 'manual') => void;
+  onPackProject: (projectId: string) => void;
+  onCancelPack: () => void;
+  onExportProject: (projectId: string, share: boolean) => void;
+  onDeleteProject: (projectId: string) => void;
+  onSetConfirmDeleteProjectId: (projectId: string) => void;
+  onOpenSavedItems: (projectId: string) => void;
+}
+
+const ProjectWorkspaceCard = memo(function ProjectWorkspaceCard({
+  project,
+  savedSession,
+  prefs,
+  brain,
+  activeRun,
+  runtimeBusy,
+  runtimeProgressCompleted,
+  runtimeProgressTotal,
+  isWide,
+  isPackingThis,
+  isAnyPacking,
+  isConfirmingDelete,
+  isCopiedThis,
+  palette,
+  styles,
+  onOpenProjectPrompt,
+  onPackProject,
+  onCancelPack,
+  onExportProject,
+  onDeleteProject,
+  onSetConfirmDeleteProjectId,
+  onOpenSavedItems,
+}: ProjectWorkspaceCardProps) {
+  const storyCount = project.storyIds.length;
+  const videoCount = project.videoIds.length;
+  const linkedTotal = storyCount + videoCount;
+  const linkedLabel =
+    linkedTotal === 0
+      ? 'No linked items'
+      : `${linkedTotal} saved ${linkedTotal === 1 ? 'item' : 'items'}`;
+  const nameFa = hasPersianScript(project.name);
+  const briefFa = project.description ? hasPersianScript(project.description) : false;
+  const isManualProject = prefs?.promptSourceMode === 'manual';
+  const sessionSourceTotal = savedSession
+    ? savedSession.counts.youtubeAccepted +
+      savedSession.counts.radarAccepted +
+      savedSession.counts.pythonAccepted +
+      savedSession.counts.channelsAccepted +
+      Math.max(savedSession.counts.externalSourcesAccepted, savedSession.audit.webFindings.length)
+    : 0;
+  const hasCuratedSession = savedSession !== undefined && sessionSourceTotal > 0;
+
+  const isBackgroundRunning = Boolean(activeRun || runtimeBusy);
+  const readinessPct = Math.max(
+    0,
+    Math.min(100, brain?.readinessScore ?? (isManualProject ? 100 : 5)),
+  );
+  const statusLabel = isBackgroundRunning
+    ? activeRun?.status === 'cancelling'
+      ? 'در حال لغو…'
+      : activeRun?.status === 'queued'
+        ? `در صف همزمان (${activeRun.completedCount}/${activeRun.totalCount})`
+        : activeRun
+          ? `در حال اجرا (${activeRun.completedCount}/${activeRun.totalCount})`
+          : typeof runtimeProgressCompleted === 'number' && typeof runtimeProgressTotal === 'number'
+            ? `در حال اجرا (${runtimeProgressCompleted}/${runtimeProgressTotal})`
+            : 'در حال اجرا در پس‌زمینه…'
+    : isManualProject
+      ? 'حالت دستی'
+      : brain?.nextAction.target === 'complete_settings'
+        ? 'نیازمند تنظیمات دستی'
+        : brain?.nextAction.priority === 'ready'
+          ? `آماده پرامپت (${readinessPct}٪)`
+          : hasCuratedSession
+            ? `پژوهش · ${readinessPct}٪`
+            : savedSession
+              ? `در جریان · ${readinessPct}٪`
+              : `آماده تحقیق · ${readinessPct}٪`;
+  const statusColor = isBackgroundRunning
+    ? activeRun?.status === 'cancelling'
+      ? palette.danger
+      : activeRun?.status === 'queued'
+        ? palette.amber
+        : palette.accent
+    : isManualProject
+      ? palette.amber
+      : brain?.nextAction.priority === 'ready'
+        ? palette.live
+        : savedSession || (brain?.matchedCacheCount ?? 0) > 0
+          ? palette.amber
+          : palette.quiet;
+
+  return (
+    <View style={[styles.projectCard, isWide && styles.projectCardWide]}>
+      {/* Top Status + Quiet Utility Row */}
+      <View style={styles.projectTopRow}>
+        <View style={styles.projectStatusInline}>
+          <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
+          <Text
+            numberOfLines={1}
+            style={[styles.projectStatusText, styles.faRtlInline, { color: statusColor }]}
+          >
+            {statusLabel}
+          </Text>
+        </View>
+        <View style={styles.projectIconRow}>
+          {storyCount > 0 &&
+            (isPackingThis ? (
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel={`Cancel offline pack download for ${project.name}`}
+                hitSlop={6}
+                onPress={onCancelPack}
+                style={[styles.quietIconBtn, { borderColor: palette.dangerBorder }]}
+              >
+                <X size={14} color={palette.danger} strokeWidth={2} />
+              </PressableFeedback>
+            ) : (
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel={`Download offline pack for ${project.name}`}
+                hitSlop={6}
+                isDisabled={isAnyPacking}
+                onPress={() => onPackProject(project.id)}
+                style={styles.quietIconBtn}
+              >
+                <HardDriveDownload size={14} color={palette.secondary} strokeWidth={1.85} />
+              </PressableFeedback>
+            ))}
+          {Platform.OS !== 'web' && (
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel={`Share ${project.name}`}
+              hitSlop={6}
+              onPress={() => onExportProject(project.id, true)}
+              style={styles.quietIconBtn}
+            >
+              <Share2 size={14} color={palette.secondary} strokeWidth={1.85} />
+            </PressableFeedback>
+          )}
+          {isConfirmingDelete ? (
+            <View style={styles.confirmRow}>
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel={`Confirm delete ${project.name}`}
+                hitSlop={6}
+                onPress={() => {
+                  onSetConfirmDeleteProjectId('');
+                  onDeleteProject(project.id);
+                }}
+                style={styles.confirmDeleteBtn}
+              >
+                <Text style={styles.confirmDeleteText}>Delete</Text>
+              </PressableFeedback>
+              <PressableFeedback
+                accessibilityRole="button"
+                accessibilityLabel={`Cancel delete ${project.name}`}
+                hitSlop={6}
+                onPress={() => onSetConfirmDeleteProjectId('')}
+                style={styles.confirmCancelBtn}
+              >
+                <Text style={styles.confirmCancelText}>Cancel</Text>
+              </PressableFeedback>
+            </View>
+          ) : (
+            <PressableFeedback
+              accessibilityRole="button"
+              accessibilityLabel={`Delete ${project.name}`}
+              hitSlop={6}
+              onPress={() => onSetConfirmDeleteProjectId(project.id)}
+              style={styles.quietIconBtn}
+            >
+              <Trash2 size={14} color={palette.quiet} strokeWidth={1.85} />
+            </PressableFeedback>
+          )}
+        </View>
+      </View>
+
+      {/* Readiness Progress Hairline */}
+      {!isManualProject && (
+        <View style={styles.progressTrack}>
+          <View
+            style={[
+              styles.progressFill,
+              {
+                width: `${readinessPct}%`,
+                backgroundColor: statusColor,
+              },
+            ]}
+          />
+        </View>
+      )}
+
+      {/* Tappable Project Body */}
+      <PressableFeedback
+        accessibilityRole="button"
+        accessibilityLabel={`Open ${project.name} in prompt studio`}
+        onPress={() => onOpenProjectPrompt(project.id, isManualProject ? 'manual' : 'research')}
+        style={styles.projectBody}
+      >
+        <Text numberOfLines={2} style={[styles.projectTitle, nameFa && styles.glossaryTargetFa]}>
+          {nameFa ? displayFaText(project.name) : project.name}
+        </Text>
+        {!!project.description?.trim() && (
+          <Text numberOfLines={2} style={[styles.projectBrief, briefFa && styles.glossaryTargetFa]}>
+            {briefFa ? displayFaText(project.description.trim()) : project.description.trim()}
+          </Text>
+        )}
+        {brain && !isManualProject && (
+          <View style={styles.brainHintBar}>
+            <Text numberOfLines={1} style={[styles.projectBrainHint, styles.glossaryTargetFa]}>
+              {displayFaText(
+                `${brain.nextAction.labelFa}${brain.matchedCacheCount > 0 ? ` · ${brain.matchedCacheCount} موتور همسو` : ''}`,
+              )}
+            </Text>
+          </View>
+        )}
+      </PressableFeedback>
+
+      {/* Clean Bottom Bar */}
+      <View style={styles.projectBottomRow}>
+        <PressableFeedback
+          accessibilityRole="button"
+          accessibilityLabel={`View ${project.name} saved items`}
+          onPress={() => onOpenSavedItems(project.id)}
+          style={styles.savedLinkBtn}
+        >
+          <Text numberOfLines={1} style={styles.projectMeta}>
+            {linkedLabel}
+          </Text>
+        </PressableFeedback>
+        <View style={styles.rowActions}>
+          <Action
+            title={isCopiedThis ? 'Copied' : 'MD'}
+            onPress={() => onExportProject(project.id, false)}
+            icon={
+              isCopiedThis ? (
+                <Check size={13} color={palette.live} strokeWidth={2} />
+              ) : (
+                <Copy size={13} color={palette.secondary} strokeWidth={1.8} />
+              )
+            }
+          />
+          <Action
+            title="Open Studio"
+            primary
+            onPress={() => onOpenProjectPrompt(project.id, isManualProject ? 'manual' : 'research')}
+            icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
+          />
+        </View>
+      </View>
+    </View>
+  );
+});
 
 export default function ProjectsScreen() {
   const router = useRouter();
@@ -236,91 +514,124 @@ export default function ProjectsScreen() {
     }
   };
 
-  const handleExportProject = async (projectId: string, share = false) => {
-    const project = projects.find((p) => p.id === projectId);
-    if (!project) return;
-    const projectStories = items.filter((s) => project.storyIds.includes(s.id));
-    const projectVideos = savedVideos.filter((v) => project.videoIds.includes(v.id));
-    const md = formatProjectMarkdown({
-      project,
-      stories: projectStories,
-      videos: projectVideos,
-      annotations,
-      timestampNotes,
-      glossary,
-    });
-    setPackError('');
-    try {
-      await Clipboard.setStringAsync(md);
-      if (share && Platform.OS !== 'web') {
-        await Share.share({ message: md, title: project.name }).catch(() => undefined);
+  const handleExportProject = useCallback(
+    async (projectId: string, share = false) => {
+      const project = projects.find((p) => p.id === projectId);
+      if (!project) return;
+      const projectStories = items.filter((s) => project.storyIds.includes(s.id));
+      const projectVideos = savedVideos.filter((v) => project.videoIds.includes(v.id));
+      const md = formatProjectMarkdown({
+        project,
+        stories: projectStories,
+        videos: projectVideos,
+        annotations,
+        timestampNotes,
+        glossary,
+      });
+      setPackError('');
+      try {
+        await Clipboard.setStringAsync(md);
+        if (share && Platform.OS !== 'web') {
+          await Share.share({ message: md, title: project.name }).catch(() => undefined);
+        }
+        if (!mountedRef.current) return;
+        setCopiedProjectId(projectId);
+        if (copiedProjectTimerRef.current) clearTimeout(copiedProjectTimerRef.current);
+        copiedProjectTimerRef.current = setTimeout(() => {
+          if (mountedRef.current) setCopiedProjectId('');
+        }, 2200);
+      } catch {
+        if (mountedRef.current) setPackError('Could not copy project Markdown to clipboard.');
       }
-      if (!mountedRef.current) return;
-      setCopiedProjectId(projectId);
-      if (copiedProjectTimerRef.current) clearTimeout(copiedProjectTimerRef.current);
-      copiedProjectTimerRef.current = setTimeout(() => {
-        if (mountedRef.current) setCopiedProjectId('');
-      }, 2200);
-    } catch {
-      if (mountedRef.current) setPackError('Could not copy project Markdown to clipboard.');
-    }
-  };
+    },
+    [projects, items, savedVideos, annotations, timestampNotes, glossary],
+  );
 
-  const handleCancelPack = () => {
+  const handleCancelPack = useCallback(() => {
     packAbortRef.current?.abort();
     packAbortRef.current = null;
-  };
+  }, []);
 
-  const handlePackProject = async (projectId: string) => {
-    if (packingProjectId) return;
-    const project = projects.find((p) => p.id === projectId);
-    if (!project) return;
-    setPackError('');
-    setPackProgress('');
-    const projectStories = items.filter((s) => project.storyIds.includes(s.id));
-    if (!projectStories.length) {
-      setPackError('Link at least one story to download an offline pack.');
-      return;
-    }
-    const controller = new AbortController();
-    packAbortRef.current = controller;
-    setPackingProjectId(projectId);
-    setPackProgress(`Packing 0/${projectStories.length}...`);
-    try {
-      const result = await downloadProjectOfflinePack(
-        projectStories,
-        (progress) => {
-          if (mountedRef.current) {
-            setPackProgress(`Packing ${progress.done}/${progress.total}...`);
-          }
-        },
-        controller.signal,
-      );
-      if (!mountedRef.current) return;
-      if (result.cancelled) {
-        setPackProgress('Offline pack download cancelled.');
+  const handlePackProject = useCallback(
+    async (projectId: string) => {
+      if (packingProjectId) return;
+      const project = projects.find((p) => p.id === projectId);
+      if (!project) return;
+      setPackError('');
+      setPackProgress('');
+      const projectStories = items.filter((s) => project.storyIds.includes(s.id));
+      if (!projectStories.length) {
+        setPackError('Link at least one story to download an offline pack.');
         return;
       }
-      const ok = result.total - result.failed;
-      const transNote =
-        result.failedTranslations > 0
-          ? ` (${result.failedTranslations} ${
-              result.failedTranslations === 1 ? 'translation' : 'translations'
-            } skipped)`
-          : '';
-      setPackProgress(
-        `Offline pack ready: ${ok}/${result.total} articles cached offline${transNote}.`,
-      );
-    } catch {
-      if (mountedRef.current) {
-        setPackProgress('');
-        setPackError('Could not finish downloading the offline pack.');
+      const controller = new AbortController();
+      packAbortRef.current = controller;
+      setPackingProjectId(projectId);
+      setPackProgress(`Packing 0/${projectStories.length}...`);
+      try {
+        const result = await downloadProjectOfflinePack(
+          projectStories,
+          (progress) => {
+            if (mountedRef.current) {
+              setPackProgress(`Packing ${progress.done}/${progress.total}...`);
+            }
+          },
+          controller.signal,
+        );
+        if (!mountedRef.current) return;
+        if (result.cancelled) {
+          setPackProgress('Offline pack download cancelled.');
+          return;
+        }
+        const ok = result.total - result.failed;
+        const transNote =
+          result.failedTranslations > 0
+            ? ` (${result.failedTranslations} ${
+                result.failedTranslations === 1 ? 'translation' : 'translations'
+              } skipped)`
+            : '';
+        setPackProgress(
+          `Offline pack ready: ${ok}/${result.total} articles cached offline${transNote}.`,
+        );
+      } catch {
+        if (mountedRef.current) {
+          setPackProgress('');
+          setPackError('Could not finish downloading the offline pack.');
+        }
+      } finally {
+        if (packAbortRef.current === controller) packAbortRef.current = null;
+        if (mountedRef.current) setPackingProjectId('');
       }
-    } finally {
-      if (packAbortRef.current === controller) packAbortRef.current = null;
-      if (mountedRef.current) setPackingProjectId('');
-    }
-  };
+    },
+    [packingProjectId, projects, items],
+  );
+
+  const handleOpenSavedItems = useCallback(
+    (projectId: string) => {
+      router.push({
+        pathname: '/tools-settings',
+        params: {
+          tab: 'saved',
+          projectId,
+        },
+      });
+    },
+    [router],
+  );
+
+  const triggerExportProject = useCallback(
+    (projectId: string, share: boolean) => {
+      void handleExportProject(projectId, share);
+    },
+    [handleExportProject],
+  );
+
+  const triggerPackProject = useCallback(
+    (projectId: string) => {
+      void handlePackProject(projectId);
+    },
+    [handlePackProject],
+  );
 
   const totalSaved = items.length + savedVideos.length;
   const bottomPad = Math.max(insets.bottom, 16) + 92;
@@ -678,279 +989,33 @@ export default function ProjectsScreen() {
                 {projects.length > 0 ? (
                   <View style={[styles.projectList, isWide && styles.projectGridWide]}>
                     {projects.map((project) => {
-                      const storyCount = project.storyIds.length;
-                      const videoCount = project.videoIds.length;
-                      const linkedTotal = storyCount + videoCount;
-                      const linkedLabel =
-                        linkedTotal === 0
-                          ? 'No linked items'
-                          : `${linkedTotal} saved ${linkedTotal === 1 ? 'item' : 'items'}`;
-                      const nameFa = hasPersianScript(project.name);
-                      const briefFa = project.description
-                        ? hasPersianScript(project.description)
-                        : false;
-                      const savedSession = researchSessionsByProject[project.id];
-                      const isManualProject =
-                        projectStudioPrefsByProject[project.id]?.promptSourceMode === 'manual';
-                      const brain = projectBrains[project.id];
-                      const sessionSourceTotal = savedSession
-                        ? savedSession.counts.youtubeAccepted +
-                          savedSession.counts.radarAccepted +
-                          savedSession.counts.pythonAccepted +
-                          savedSession.counts.channelsAccepted +
-                          Math.max(
-                            savedSession.counts.externalSourcesAccepted,
-                            savedSession.audit.webFindings.length,
-                          )
-                        : 0;
-                      const hasCuratedSession =
-                        savedSession !== undefined && sessionSourceTotal > 0;
-
                       const runtime = pipelineRuntimeByProject[project.id];
-                      const activeRun = activeRunsByProject[project.id];
-                      const isBackgroundRunning = Boolean(activeRun || runtime?.busy);
-                      const readinessPct = Math.max(
-                        0,
-                        Math.min(100, brain?.readinessScore ?? (isManualProject ? 100 : 5)),
-                      );
-                      const statusLabel = isBackgroundRunning
-                        ? activeRun?.status === 'cancelling'
-                          ? 'در حال لغو…'
-                          : activeRun?.status === 'queued'
-                            ? `در صف همزمان (${activeRun.completedCount}/${activeRun.totalCount})`
-                            : activeRun
-                              ? `در حال اجرا (${activeRun.completedCount}/${activeRun.totalCount})`
-                              : runtime?.progress
-                                ? `در حال اجرا (${runtime.progress.completedCount}/${runtime.progress.totalCount})`
-                                : 'در حال اجرا در پس‌زمینه…'
-                        : isManualProject
-                          ? 'حالت دستی'
-                          : brain?.nextAction.target === 'complete_settings'
-                            ? 'نیازمند تنظیمات دستی'
-                            : brain?.nextAction.priority === 'ready'
-                              ? `آماده پرامپت (${readinessPct}٪)`
-                              : hasCuratedSession
-                                ? `پژوهش · ${readinessPct}٪`
-                                : savedSession
-                                  ? `در جریان · ${readinessPct}٪`
-                                  : `آماده تحقیق · ${readinessPct}٪`;
-                      const statusColor = isBackgroundRunning
-                        ? activeRun?.status === 'cancelling'
-                          ? palette.danger
-                          : activeRun?.status === 'queued'
-                            ? palette.amber
-                            : palette.accent
-                        : isManualProject
-                          ? palette.amber
-                          : brain?.nextAction.priority === 'ready'
-                            ? palette.live
-                            : savedSession || (brain?.matchedCacheCount ?? 0) > 0
-                              ? palette.amber
-                              : palette.quiet;
-
                       return (
-                        <View
+                        <ProjectWorkspaceCard
                           key={project.id}
-                          style={[styles.projectCard, isWide && styles.projectCardWide]}
-                        >
-                          {/* Top Status + Quiet Utility Row */}
-                          <View style={styles.projectTopRow}>
-                            <View style={styles.projectStatusInline}>
-                              <View style={[styles.statusDot, { backgroundColor: statusColor }]} />
-                              <Text
-                                numberOfLines={1}
-                                style={[
-                                  styles.projectStatusText,
-                                  styles.faRtlInline,
-                                  { color: statusColor },
-                                ]}
-                              >
-                                {statusLabel}
-                              </Text>
-                            </View>
-                            <View style={styles.projectIconRow}>
-                              {project.storyIds.length > 0 &&
-                                (packingProjectId === project.id ? (
-                                  <PressableFeedback
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Cancel offline pack download for ${project.name}`}
-                                    hitSlop={6}
-                                    onPress={handleCancelPack}
-                                    style={[
-                                      styles.quietIconBtn,
-                                      { borderColor: palette.dangerBorder },
-                                    ]}
-                                  >
-                                    <X size={14} color={palette.danger} strokeWidth={2} />
-                                  </PressableFeedback>
-                                ) : (
-                                  <PressableFeedback
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Download offline pack for ${project.name}`}
-                                    hitSlop={6}
-                                    isDisabled={Boolean(packingProjectId)}
-                                    onPress={() => void handlePackProject(project.id)}
-                                    style={styles.quietIconBtn}
-                                  >
-                                    <HardDriveDownload
-                                      size={14}
-                                      color={palette.secondary}
-                                      strokeWidth={1.85}
-                                    />
-                                  </PressableFeedback>
-                                ))}
-                              {Platform.OS !== 'web' && (
-                                <PressableFeedback
-                                  accessibilityRole="button"
-                                  accessibilityLabel={`Share ${project.name}`}
-                                  hitSlop={6}
-                                  onPress={() => void handleExportProject(project.id, true)}
-                                  style={styles.quietIconBtn}
-                                >
-                                  <Share2 size={14} color={palette.secondary} strokeWidth={1.85} />
-                                </PressableFeedback>
-                              )}
-                              {confirmDeleteProjectId === project.id ? (
-                                <View style={styles.confirmRow}>
-                                  <PressableFeedback
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Confirm delete ${project.name}`}
-                                    hitSlop={6}
-                                    onPress={() => {
-                                      setConfirmDeleteProjectId('');
-                                      deleteProject(project.id);
-                                    }}
-                                    style={styles.confirmDeleteBtn}
-                                  >
-                                    <Text style={styles.confirmDeleteText}>Delete</Text>
-                                  </PressableFeedback>
-                                  <PressableFeedback
-                                    accessibilityRole="button"
-                                    accessibilityLabel={`Cancel delete ${project.name}`}
-                                    hitSlop={6}
-                                    onPress={() => setConfirmDeleteProjectId('')}
-                                    style={styles.confirmCancelBtn}
-                                  >
-                                    <Text style={styles.confirmCancelText}>Cancel</Text>
-                                  </PressableFeedback>
-                                </View>
-                              ) : (
-                                <PressableFeedback
-                                  accessibilityRole="button"
-                                  accessibilityLabel={`Delete ${project.name}`}
-                                  hitSlop={6}
-                                  onPress={() => setConfirmDeleteProjectId(project.id)}
-                                  style={styles.quietIconBtn}
-                                >
-                                  <Trash2 size={14} color={palette.quiet} strokeWidth={1.85} />
-                                </PressableFeedback>
-                              )}
-                            </View>
-                          </View>
-
-                          {/* Readiness Progress Hairline */}
-                          {!isManualProject && (
-                            <View style={styles.progressTrack}>
-                              <View
-                                style={[
-                                  styles.progressFill,
-                                  {
-                                    width: `${readinessPct}%`,
-                                    backgroundColor: statusColor,
-                                  },
-                                ]}
-                              />
-                            </View>
-                          )}
-
-                          {/* Tappable Project Body */}
-                          <PressableFeedback
-                            accessibilityRole="button"
-                            accessibilityLabel={`Open ${project.name} in prompt studio`}
-                            onPress={() =>
-                              handleOpenProjectPrompt(
-                                project.id,
-                                isManualProject ? 'manual' : 'research',
-                              )
-                            }
-                            style={styles.projectBody}
-                          >
-                            <Text
-                              numberOfLines={2}
-                              style={[styles.projectTitle, nameFa && styles.glossaryTargetFa]}
-                            >
-                              {nameFa ? displayFaText(project.name) : project.name}
-                            </Text>
-                            {!!project.description?.trim() && (
-                              <Text
-                                numberOfLines={2}
-                                style={[styles.projectBrief, briefFa && styles.glossaryTargetFa]}
-                              >
-                                {briefFa
-                                  ? displayFaText(project.description.trim())
-                                  : project.description.trim()}
-                              </Text>
-                            )}
-                            {brain && !isManualProject && (
-                              <View style={styles.brainHintBar}>
-                                <Text
-                                  numberOfLines={1}
-                                  style={[styles.projectBrainHint, styles.glossaryTargetFa]}
-                                >
-                                  {displayFaText(
-                                    `${brain.nextAction.labelFa}${brain.matchedCacheCount > 0 ? ` · ${brain.matchedCacheCount} موتور همسو` : ''}`,
-                                  )}
-                                </Text>
-                              </View>
-                            )}
-                          </PressableFeedback>
-
-                          {/* Clean Bottom Bar */}
-                          <View style={styles.projectBottomRow}>
-                            <PressableFeedback
-                              accessibilityRole="button"
-                              accessibilityLabel={`View ${project.name} saved items`}
-                              onPress={() =>
-                                router.push({
-                                  pathname: '/tools-settings',
-                                  params: {
-                                    tab: 'saved',
-                                    projectId: project.id,
-                                  },
-                                })
-                              }
-                              style={styles.savedLinkBtn}
-                            >
-                              <Text numberOfLines={1} style={styles.projectMeta}>
-                                {linkedLabel}
-                              </Text>
-                            </PressableFeedback>
-                            <View style={styles.rowActions}>
-                              <Action
-                                title={copiedProjectId === project.id ? 'Copied' : 'MD'}
-                                onPress={() => void handleExportProject(project.id, false)}
-                                icon={
-                                  copiedProjectId === project.id ? (
-                                    <Check size={13} color={palette.live} strokeWidth={2} />
-                                  ) : (
-                                    <Copy size={13} color={palette.secondary} strokeWidth={1.8} />
-                                  )
-                                }
-                              />
-                              <Action
-                                title="Open Studio"
-                                primary
-                                onPress={() =>
-                                  handleOpenProjectPrompt(
-                                    project.id,
-                                    isManualProject ? 'manual' : 'research',
-                                  )
-                                }
-                                icon={<Sparkles size={13} color={palette.black} strokeWidth={2} />}
-                              />
-                            </View>
-                          </View>
-                        </View>
+                          project={project}
+                          savedSession={researchSessionsByProject[project.id]}
+                          prefs={projectStudioPrefsByProject[project.id]}
+                          brain={projectBrains[project.id]}
+                          activeRun={activeRunsByProject[project.id]}
+                          runtimeBusy={runtime?.busy ?? false}
+                          runtimeProgressCompleted={runtime?.progress?.completedCount}
+                          runtimeProgressTotal={runtime?.progress?.totalCount}
+                          isWide={isWide}
+                          isPackingThis={packingProjectId === project.id}
+                          isAnyPacking={Boolean(packingProjectId)}
+                          isConfirmingDelete={confirmDeleteProjectId === project.id}
+                          isCopiedThis={copiedProjectId === project.id}
+                          palette={palette}
+                          styles={styles}
+                          onOpenProjectPrompt={handleOpenProjectPrompt}
+                          onPackProject={triggerPackProject}
+                          onCancelPack={handleCancelPack}
+                          onExportProject={triggerExportProject}
+                          onDeleteProject={deleteProject}
+                          onSetConfirmDeleteProjectId={setConfirmDeleteProjectId}
+                          onOpenSavedItems={handleOpenSavedItems}
+                        />
                       );
                     })}
                   </View>

@@ -288,3 +288,44 @@ export function buildFilteredExternalFixPrompt(
 
   return headerParts.join('\n');
 }
+
+/**
+ * Splits a potentially large (40KB+) prompt into compact line-preserving chunks
+ * (~1.6KB each) so React Native/Web layouts never freeze shaping one giant <Text>.
+ * Guaranteed lossless: `chunks.join('\n') === text` when non-empty.
+ */
+export function splitPromptIntoRenderChunks(text: string, targetChunkChars = 1600): string[] {
+  if (!text) return [];
+  const safeTarget = Math.max(400, Math.round(targetChunkChars));
+  if (text.length <= safeTarget) return [text];
+
+  const lines = text.split('\n');
+  const chunks: string[] = [];
+  let bucket: string[] = [];
+  let bucketLen = 0;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    const addedLen = bucket.length > 0 ? line.length + 1 : line.length;
+    const isBlankBoundary = line.trim().length === 0;
+    const softThreshold = Math.round(safeTarget * 0.65);
+
+    if (
+      bucket.length > 0 &&
+      (bucketLen + addedLen > safeTarget || (isBlankBoundary && bucketLen >= softThreshold))
+    ) {
+      chunks.push(bucket.join('\n'));
+      bucket = [line];
+      bucketLen = line.length;
+    } else {
+      bucket.push(line);
+      bucketLen += addedLen;
+    }
+  }
+
+  if (bucket.length > 0) {
+    chunks.push(bucket.join('\n'));
+  }
+
+  return chunks;
+}

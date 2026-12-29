@@ -1084,12 +1084,23 @@ function classifyTitleArchetype(title: string): string {
   return 'Mechanism / Discovery';
 }
 
+const SYNTHESIS_BRAIN_PER_SNAPSHOT_MAX = 8;
+const synthesisBrainCache = new WeakMap<
+  FourEngineResearchSnapshot,
+  Map<string, BrainSynthesisReport>
+>();
+
 export function synthesizeFourEngineBrain(params: {
   snapshot: FourEngineResearchSnapshot;
   topic: string;
   brief?: string;
 }): BrainSynthesisReport {
   const { snapshot, topic, brief = '' } = params;
+  const cacheKey = `${topic.trim()}\u0000${brief.trim()}`;
+  const perSnapshot = synthesisBrainCache.get(snapshot);
+  const cachedReport = perSnapshot?.get(cacheKey);
+  if (cachedReport) return cachedReport;
+
   const profile = buildTopicSemanticProfile(topic, brief);
 
   const videoMap = new Map<
@@ -1510,7 +1521,7 @@ export function synthesizeFourEngineBrain(params: {
     }
   }
 
-  return {
+  const synthesisResult: BrainSynthesisReport = {
     topicProfile: profile,
     overallCoherence,
     engineMetrics,
@@ -1524,6 +1535,17 @@ export function synthesizeFourEngineBrain(params: {
     insightsFa,
     warningsFa,
   };
+  let targetMap = synthesisBrainCache.get(snapshot);
+  if (!targetMap) {
+    targetMap = new Map<string, BrainSynthesisReport>();
+    synthesisBrainCache.set(snapshot, targetMap);
+  }
+  if (targetMap.size >= SYNTHESIS_BRAIN_PER_SNAPSHOT_MAX) {
+    const oldest = targetMap.keys().next().value;
+    if (oldest !== undefined) targetMap.delete(oldest);
+  }
+  targetMap.set(cacheKey, synthesisResult);
+  return synthesisResult;
 }
 
 /**

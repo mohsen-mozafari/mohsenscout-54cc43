@@ -372,8 +372,23 @@ export function hasPersianScript(text: string): boolean {
   return PERSIAN_SCRIPT_RE.test(text);
 }
 
+const DISPLAY_FA_CACHE_MAX = 400;
+const displayFaCache = new Map<string, string>();
+
 export function displayFaText(text: string): string {
-  return Platform.OS === 'android' ? text.replace(/^./gm, (first) => `\u200F${first}`) : text;
+  if (Platform.OS !== 'android') return text;
+  if (text.length <= 600) {
+    const cached = displayFaCache.get(text);
+    if (cached !== undefined) return cached;
+    const formatted = text.replace(/^./gm, (first) => `\u200F${first}`);
+    if (displayFaCache.size >= DISPLAY_FA_CACHE_MAX) {
+      const oldestKey = displayFaCache.keys().next().value;
+      if (oldestKey !== undefined) displayFaCache.delete(oldestKey);
+    }
+    displayFaCache.set(text, formatted);
+    return formatted;
+  }
+  return text.replace(/^./gm, (first) => `\u200F${first}`);
 }
 
 export type ActionTone = 'default' | 'accent' | 'live' | 'nebula' | 'amber' | 'blue' | 'danger';

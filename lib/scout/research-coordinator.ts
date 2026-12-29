@@ -1669,6 +1669,11 @@ export async function runFourLocalEnginesFromPlan(params: {
       videoIntelRecords.length > 0 ? 'complete' : videoIntelErrors.length > 0 ? 'failed' : 'empty';
   }
 
+  // Cooperative yield before heavy snapshot consolidation so active UI transitions stay responsive.
+  await new Promise<void>((resolve) => {
+    setTimeout(resolve, 0);
+  });
+
   // Build fresh snapshot (zero 30-record truncation for manual exports via maxRecordsOverride)
   const freshSnapshot = buildFourEngineSnapshot({
     collectedAt: new Date().toISOString(),

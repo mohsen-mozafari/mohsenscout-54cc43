@@ -28,6 +28,7 @@ import {
   X,
 } from 'lucide-react-native';
 import {
+  memo,
   startTransition,
   useCallback,
   useDeferredValue,
@@ -39,15 +40,18 @@ import {
 } from 'react';
 import {
   ActivityIndicator,
+  FlatList,
   I18nManager,
   Platform,
   ScrollView,
+  type StyleProp,
   Text,
-  TextInput,
+  type TextStyle,
   useWindowDimensions,
   View,
 } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { BufferedTextInput, flushRegisteredInputs } from '@/components/scout/BufferedTextInput';
 import { Action, displayFaText, ErrorBanner, hasPersianScript } from '@/components/scout/DeskUI';
 import { ManualResearchPipelineCard } from '@/components/scout/ManualResearchPipelineCard';
 import { SettingsGearButton } from '@/components/scout/SettingsGearButton';
@@ -109,6 +113,7 @@ import {
   buildStudioMetaParts,
   resolveTwoFileAuditPair,
   resolveWorkflowCopyLabel,
+  splitPromptIntoRenderChunks,
 } from '@/lib/scout/prompt-studio';
 import {
   verifyPromptGenerationAuthorization,
@@ -208,6 +213,24 @@ function setProjectExternalAuditState(
   }));
 }
 
+const PromptChunkBlock = memo(function PromptChunkBlock({
+  chunk,
+  isPersian,
+  textStyle,
+  dirStyle,
+}: {
+  chunk: string;
+  isPersian: boolean;
+  textStyle: StyleProp<TextStyle>;
+  dirStyle: StyleProp<TextStyle>;
+}) {
+  return (
+    <Text selectable style={[textStyle, dirStyle]}>
+      {isPersian ? displayFaText(chunk) : chunk}
+    </Text>
+  );
+});
+
 export function ProjectPromptStudio({
   project,
   projects,
@@ -227,6 +250,7 @@ export function ProjectPromptStudio({
   const isWideDesktop = windowWidth >= 1020;
   const BackIcon = I18nManager.isRTL ? ArrowRight : ArrowLeft;
 
+  const [studioBodyHydrated, setStudioBodyHydrated] = useState(false);
   const [studioStep, setStudioStep] = useState<StudioStepTab>('research');
   const [projectMenuOpen, setProjectMenuOpen] = useState(false);
   const [translatingManual, setTranslatingManual] = useState(false);
@@ -420,6 +444,7 @@ export function ProjectPromptStudio({
     patchStudioRuntime(targetProjectId, { phase1ImportNotice: val });
 
   const mountedRef = useRef(true);
+  const studioInputFlushRef = useRef(new Set<() => void>());
   const latestProjectIdRef = useRef(project.id);
   const isSameActiveProject = (targetProjectId: string) =>
     mountedRef.current && latestProjectIdRef.current === targetProjectId;
@@ -429,6 +454,16 @@ export function ProjectPromptStudio({
   const researchScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const settingsScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const workspaceScrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
+
+  useEffect(() => {
+    if (studioBodyHydrated) return undefined;
+    const rafId = requestAnimationFrame(() => {
+      startTransition(() => {
+        setStudioBodyHydrated(true);
+      });
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [studioBodyHydrated]);
 
   useEffect(() => {
     latestProjectIdRef.current = project.id;
@@ -814,7 +849,8 @@ export function ProjectPromptStudio({
 
   const activeTargetLength = mode === 'short' ? shortLength : longLength;
 
-  const wantsFullPrompt = promptAuth.authorized && (isWideDesktop || studioStep === 'workspace');
+  const wantsFullPrompt =
+    studioBodyHydrated && promptAuth.authorized && (isWideDesktop || studioStep === 'workspace');
   const workspaceKey = wantsFullPrompt
     ? isWideDesktop
       ? 'desktop'
@@ -854,8 +890,7 @@ export function ProjectPromptStudio({
   const deferredSelectedOpeningCode = useDeferredValue(selectedOpeningCode);
 
   const shouldBuildPromptText =
-    promptAuth.authorized &&
-    (isWideDesktop || (wantsFullPrompt && hydratedWorkspaceKey === workspaceKey));
+    promptAuth.authorized && wantsFullPrompt && hydratedWorkspaceKey === workspaceKey;
 
   const built = useMemo(() => {
     return buildProjectPrompt({
@@ -951,6 +986,63 @@ export function ProjectPromptStudio({
     return trimmed ? trimmed.split(/\s+/).length : 0;
   }, [shouldComputePreviewWords, previewTab, built.wordCount, activePreviewText]);
 
+  const previewChunks = useMemo(() => {
+    if (!shouldBuildPromptText || previewTab === 'check') return [];
+    const rawChunks = splitPromptIntoRenderChunks(activePreviewText, 1600);
+    let offset = 0;
+    return rawChunks.map((text) => {
+      const start = offset;
+      offset += text.length + 1;
+      return {
+        key: `${previewTab}:${start}:${text.slice(0, 16)}`,
+        text,
+      };
+    });
+  }, [shouldBuildPromptText, previewTab, activePreviewText]);
+
+  const [revealedMobileChunks, setRevealedMobileChunks] = useState<{
+    key: string;
+    limit: number;
+  }>({ key: '', limit: 10 });
+  const mobileRevealKey = `${project.id}:${previewTab}:${previewChunks.length}`;
+  useEffect(() => {
+    if (
+      isWideDesktop ||
+      previewTab === 'check' ||
+      studioStep !== 'workspace' ||
+      previewChunks.length <= 10
+    ) {
+      return undefined;
+    }
+    let cancelled = false;
+    let rafId = 0;
+    const stepReveal = () => {
+      if (cancelled) return;
+      let shouldContinue = false;
+      setRevealedMobileChunks((prev) => {
+        const base = prev.key === mobileRevealKey ? prev.limit : 10;
+        const next = Math.min(previewChunks.length, base + 12);
+        shouldContinue = next < previewChunks.length;
+        return { key: mobileRevealKey, limit: next };
+      });
+      if (shouldContinue) {
+        rafId = requestAnimationFrame(stepReveal);
+      }
+    };
+    rafId = requestAnimationFrame(stepReveal);
+    return () => {
+      cancelled = true;
+      cancelAnimationFrame(rafId);
+    };
+  }, [isWideDesktop, previewTab, studioStep, previewChunks.length, mobileRevealKey]);
+
+  const visibleMobileChunkLimit =
+    previewChunks.length <= 10
+      ? previewChunks.length
+      : revealedMobileChunks.key === mobileRevealKey
+        ? revealedMobileChunks.limit
+        : 10;
+
   const cleanExtraction = useMemo(
     () =>
       previewTab === 'check' && scriptCheckInput.trim()
@@ -984,11 +1076,22 @@ export function ProjectPromptStudio({
   );
 
   const resolveActiveBuiltForExport = () => {
+    flushRegisteredInputs(studioInputFlushRef);
+    const latestPrefs = useResearch.getState().projectStudioPrefsByProject[project.id];
+    const latestCustomFocus = latestPrefs?.customFocus ?? customFocus;
+    const latestSelectedAngle = latestPrefs?.selectedAngle ?? selectedAngle;
+    const latestSelectedThumbnailText = latestPrefs?.selectedThumbnailText ?? selectedThumbnailText;
+    const latestSelectedThumbnailVisual =
+      latestPrefs?.selectedThumbnailVisual ?? selectedThumbnailVisual;
+    const latestSelectedOpeningHook = latestPrefs?.selectedOpeningHook ?? selectedOpeningHook;
+    const latestSelectedOpeningCode = latestPrefs?.selectedOpeningCode ?? selectedOpeningCode;
+    const latestManualTopic = latestPrefs?.manualTopic ?? manualTopic;
+    const latestManualBrief = latestPrefs?.manualBrief ?? manualBrief;
     const isPromptDeferredStale =
       deferredTone !== tone ||
       deferredAudienceDepth !== audienceDepth ||
       deferredActiveTargetLength !== activeTargetLength ||
-      deferredCustomFocus !== customFocus ||
+      deferredCustomFocus !== latestCustomFocus ||
       deferredWorkflow !== workflow ||
       deferredMode !== mode ||
       deferredPillar !== resolvedPillarChoice ||
@@ -996,14 +1099,14 @@ export function ProjectPromptStudio({
       deferredProductionLevel !== resolvedProductionLevel ||
       deferredPersianStyle !== persianStyle ||
       deferredPromptSourceMode !== promptSourceMode ||
-      deferredManualTopic !== manualTopic ||
-      deferredManualBrief !== manualBrief ||
+      deferredManualTopic !== latestManualTopic ||
+      deferredManualBrief !== latestManualBrief ||
       deferredIncludeProjectLinksInManual !== includeProjectLinksInManual ||
-      deferredSelectedAngle !== selectedAngle ||
-      deferredSelectedThumbnailText !== selectedThumbnailText ||
-      deferredSelectedThumbnailVisual !== selectedThumbnailVisual ||
-      deferredSelectedOpeningHook !== selectedOpeningHook ||
-      deferredSelectedOpeningCode !== selectedOpeningCode;
+      deferredSelectedAngle !== latestSelectedAngle ||
+      deferredSelectedThumbnailText !== latestSelectedThumbnailText ||
+      deferredSelectedThumbnailVisual !== latestSelectedThumbnailVisual ||
+      deferredSelectedOpeningHook !== latestSelectedOpeningHook ||
+      deferredSelectedOpeningCode !== latestSelectedOpeningCode;
     return shouldBuildPromptText && built.prompt && !isPromptDeferredStale
       ? built
       : buildProjectPrompt({
@@ -1024,18 +1127,18 @@ export function ProjectPromptStudio({
           tone,
           audienceDepth,
           targetLength: mode === 'long' || mode === 'short' ? activeTargetLength : undefined,
-          customFocus,
+          customFocus: latestCustomFocus,
           workflow,
-          selectedAngle,
-          selectedThumbnailText,
-          selectedThumbnailVisual,
-          selectedOpeningHook,
-          selectedOpeningCode,
+          selectedAngle: latestSelectedAngle,
+          selectedThumbnailText: latestSelectedThumbnailText,
+          selectedThumbnailVisual: latestSelectedThumbnailVisual,
+          selectedOpeningHook: latestSelectedOpeningHook,
+          selectedOpeningCode: latestSelectedOpeningCode,
           voiceCard,
           persianStyle,
           promptSourceMode,
-          manualTopic,
-          manualBrief,
+          manualTopic: latestManualTopic,
+          manualBrief: latestManualBrief,
           includeProjectLinksInManual,
           previousEpisodeTitles,
           currentFingerprint: researchFingerprint,
@@ -1045,6 +1148,7 @@ export function ProjectPromptStudio({
   };
 
   const handleCopyText = async (target: 'main' | 'persian' | 'fix' | 'clean' | 'cosyTimed') => {
+    flushRegisteredInputs(studioInputFlushRef);
     const targetProjectId = project.id;
     setCopyError('', targetProjectId);
     if ((target === 'main' || target === 'persian') && !promptAuth.authorized) {
@@ -1053,16 +1157,47 @@ export function ProjectPromptStudio({
     }
     const activeBuilt =
       target === 'main' || target === 'persian' ? resolveActiveBuiltForExport() : built;
+    const latestRuntime = usePipelineRuntime.getState().byProject[targetProjectId];
+    const latestMainScript = (latestRuntime?.scriptCheckInput ?? scriptCheckInput).trim();
+    const latestPairScript = effectiveIncludeCosyVoicePlan
+      ? (latestRuntime?.cosyPairInput ?? cosyPairInput).trim()
+      : '';
+    const latestCleanExtraction =
+      target === 'clean' && latestMainScript
+        ? extractCleanScriptFromAiOutput(latestMainScript)
+        : cleanExtraction;
+    const latestCosyTimedExtraction =
+      target === 'cosyTimed' && latestMainScript
+        ? extractCosyVoiceTimedScriptFromAiOutput(latestMainScript)
+        : cosyTimedExtraction;
+    const latestFilteredFix =
+      target === 'fix'
+        ? (() => {
+            const pair = latestMainScript
+              ? resolveTwoFileAuditPair(latestMainScript, latestPairScript)
+              : null;
+            return buildFilteredExternalFixPrompt(
+              activeExternalScriptAudit,
+              pair
+                ? {
+                    cleanScriptText: pair.cleanScriptText || latestMainScript,
+                    cosyVoiceScriptText: pair.cosyVoiceScriptText || undefined,
+                  }
+                : undefined,
+              { isStale: isExternalScriptAuditStale },
+            );
+          })()
+        : filteredExternalFixPrompt;
     const text =
       target === 'main'
         ? activeBuilt.prompt
         : target === 'persian'
           ? activeBuilt.persianAuditPrompt
           : target === 'clean'
-            ? cleanExtraction?.cleanText || scriptCheckInput.trim()
+            ? latestCleanExtraction?.cleanText || latestMainScript
             : target === 'cosyTimed'
-              ? (cosyTimedExtraction?.text ?? '')
-              : filteredExternalFixPrompt;
+              ? (latestCosyTimedExtraction?.text ?? '')
+              : latestFilteredFix;
     if (!text) return;
     try {
       await Clipboard.setStringAsync(text);
@@ -1100,6 +1235,7 @@ export function ProjectPromptStudio({
   const handleDownloadTxt = async (
     kind: 'prompt' | 'persian' | 'clean' | 'cosyTimed' | 'identity' | 'cosyvoice' | 'fix',
   ) => {
+    flushRegisteredInputs(studioInputFlushRef);
     const targetProjectId = project.id;
     setCopyError('', targetProjectId);
     if ((kind === 'prompt' || kind === 'persian') && !promptAuth.authorized) {
@@ -1110,6 +1246,37 @@ export function ProjectPromptStudio({
       kind === 'prompt' || kind === 'persian' || kind === 'identity' || kind === 'cosyvoice'
         ? resolveActiveBuiltForExport()
         : built;
+    const latestRuntime = usePipelineRuntime.getState().byProject[targetProjectId];
+    const latestMainScript = (latestRuntime?.scriptCheckInput ?? scriptCheckInput).trim();
+    const latestPairScript = effectiveIncludeCosyVoicePlan
+      ? (latestRuntime?.cosyPairInput ?? cosyPairInput).trim()
+      : '';
+    const latestCleanExtraction =
+      kind === 'clean' && latestMainScript
+        ? extractCleanScriptFromAiOutput(latestMainScript)
+        : cleanExtraction;
+    const latestCosyTimedExtraction =
+      kind === 'cosyTimed' && latestMainScript
+        ? extractCosyVoiceTimedScriptFromAiOutput(latestMainScript)
+        : cosyTimedExtraction;
+    const latestFilteredFix =
+      kind === 'fix'
+        ? (() => {
+            const pair = latestMainScript
+              ? resolveTwoFileAuditPair(latestMainScript, latestPairScript)
+              : null;
+            return buildFilteredExternalFixPrompt(
+              activeExternalScriptAudit,
+              pair
+                ? {
+                    cleanScriptText: pair.cleanScriptText || latestMainScript,
+                    cosyVoiceScriptText: pair.cosyVoiceScriptText || undefined,
+                  }
+                : undefined,
+              { isStale: isExternalScriptAuditStale },
+            );
+          })()
+        : filteredExternalFixPrompt;
     const content =
       kind === 'identity'
         ? buildChannelIdentityExportText({
@@ -1120,13 +1287,13 @@ export function ProjectPromptStudio({
         : kind === 'cosyvoice'
           ? buildCosyVoiceExportText(activeBuilt.embeddedCosyVoiceCodes)
           : kind === 'cosyTimed'
-            ? (cosyTimedExtraction?.text ?? '')
+            ? (latestCosyTimedExtraction?.text ?? '')
             : kind === 'clean'
-              ? cleanExtraction?.cleanText || scriptCheckInput.trim()
+              ? latestCleanExtraction?.cleanText || latestMainScript
               : kind === 'persian'
                 ? activeBuilt.persianAuditPrompt
                 : kind === 'fix'
-                  ? filteredExternalFixPrompt
+                  ? latestFilteredFix
                   : activeBuilt.prompt;
     if (!content) return;
     const slug =
@@ -1271,8 +1438,10 @@ export function ProjectPromptStudio({
   };
 
   const handleExportScriptAuditPackage = async (copyOnly = false) => {
+    flushRegisteredInputs(studioInputFlushRef);
     const targetProjectId = project.id;
-    const text = scriptCheckInput.trim();
+    const rt = usePipelineRuntime.getState().byProject[targetProjectId];
+    const text = (rt?.scriptCheckInput ?? scriptCheckInput).trim();
     if (!text) {
       setProjectExternalAuditState(targetProjectId, (prev) => ({
         result: prev?.result ?? null,
@@ -1281,7 +1450,9 @@ export function ProjectPromptStudio({
       }));
       return;
     }
-    const pairText = effectiveIncludeCosyVoicePlan ? cosyPairInput.trim() : '';
+    const pairText = effectiveIncludeCosyVoicePlan
+      ? (rt?.cosyPairInput ?? cosyPairInput).trim()
+      : '';
     const resolvedPair = resolveTwoFileAuditPair(text, pairText);
     if (resolvedPair.pairErrorFa) {
       setProjectExternalAuditState(targetProjectId, (prev) => ({
@@ -1466,6 +1637,7 @@ export function ProjectPromptStudio({
     rawOverride?: string,
     targetProjectIdOverride?: string,
   ) => {
+    flushRegisteredInputs(studioInputFlushRef);
     const targetProjectId = targetProjectIdOverride ?? project.id;
     const rt = usePipelineRuntime.getState().byProject[targetProjectId];
     const fallbackDraft = targetProjectId === project.id ? scriptAuditImportDraft : '';
@@ -1579,9 +1751,11 @@ export function ProjectPromptStudio({
 
   const handleTranslateManualToEnglish = async () => {
     if (translatingManual) return;
+    flushRegisteredInputs(studioInputFlushRef);
     const targetProjectId = project.id;
-    const topicToTranslate = manualTopic;
-    const briefToTranslate = manualBrief;
+    const latestPrefsSnapshot = useResearch.getState().projectStudioPrefsByProject[targetProjectId];
+    const topicToTranslate = latestPrefsSnapshot?.manualTopic ?? manualTopic;
+    const briefToTranslate = latestPrefsSnapshot?.manualBrief ?? manualBrief;
     setManualTranslateNote('');
     setCopyError('', targetProjectId);
     setTranslatingManual(true);
@@ -1659,6 +1833,7 @@ export function ProjectPromptStudio({
   };
 
   const handleBackNavigation = () => {
+    flushRegisteredInputs(studioInputFlushRef);
     resetFeedback();
     onBack();
   };
@@ -1752,6 +1927,7 @@ export function ProjectPromptStudio({
   }, []);
 
   const switchStudioStep = useCallback((next: StudioStepTab) => {
+    flushRegisteredInputs(studioInputFlushRef);
     setStudioStep(next);
   }, []);
 
@@ -1936,7 +2112,8 @@ export function ProjectPromptStudio({
             <Text style={[styles.groupLabel, styles.faRtl]}>
               عنوان یا موضوع دلخواه (انگلیسی یا فارسی)
             </Text>
-            <TextInput
+            <BufferedTextInput
+              flushRegistryRef={studioInputFlushRef}
               value={manualTopic}
               onChangeText={(val) => {
                 setManualTopic(val);
@@ -1956,7 +2133,8 @@ export function ProjectPromptStudio({
             <Text style={[styles.groupLabel, styles.faRtl]}>
               توضیحات، زاویه، متن خبر یا لینک یوتیوب (اختیاری)
             </Text>
-            <TextInput
+            <BufferedTextInput
+              flushRegistryRef={studioInputFlushRef}
               value={manualBrief}
               onChangeText={(val) => {
                 setManualBrief(val);
@@ -2040,6 +2218,7 @@ export function ProjectPromptStudio({
           creatorSeedReferences={creatorSeedReferences}
           session={researchSession}
           brainAssessment={brainState}
+          completenessGate={gateForStudio}
           onSaveSession={handleSaveResearchSession}
           onOpenSettings={() => switchStudioStep('settings')}
           onClearNotice={resetFeedback}
@@ -2049,7 +2228,18 @@ export function ProjectPromptStudio({
   );
 
   const handleConfirmManualSettings = () => {
-    if (!stage1SettingsGate.fieldsComplete) return;
+    flushRegisteredInputs(studioInputFlushRef);
+    const latestPrefs = useResearch.getState().projectStudioPrefsByProject[project.id];
+    const latestMergedPrefs: ProjectStudioPrefs = {
+      ...effectivePrefs,
+      ...latestPrefs,
+    };
+    const latestCopy = resolveActiveProjectTopicAndBrief(project, latestMergedPrefs);
+    const latestGate = verifyStage1SettingsGate({
+      topic: latestCopy.topic,
+      prefs: latestMergedPrefs,
+    });
+    if (!latestGate.fieldsComplete) return;
     persistPrefs({ settingsConfirmedAt: Date.now() });
     resetFeedback();
     switchStudioStep(isManualMode ? (isWideDesktop ? 'research' : 'workspace') : 'research');
@@ -2238,7 +2428,11 @@ export function ProjectPromptStudio({
                       primary
                       disabled={!phase1RawInput.trim()}
                       onPress={() => {
-                        const parsed = parsePhase1PackagingResponse(phase1RawInput);
+                        flushRegisteredInputs(studioInputFlushRef);
+                        const latestRaw =
+                          usePipelineRuntime.getState().byProject[project.id]?.phase1RawInput ??
+                          phase1RawInput;
+                        const parsed = parsePhase1PackagingResponse(latestRaw);
                         setPhase1ParsedOptions(parsed);
                         if (parsed.length === 0) {
                           setPhase1ImportNotice(
@@ -2365,7 +2559,8 @@ export function ProjectPromptStudio({
                       </View>
                     </View>
                   )}
-                  <TextInput
+                  <BufferedTextInput
+                    flushRegistryRef={studioInputFlushRef}
                     value={phase1RawInput}
                     onChangeText={(val) => {
                       setPhase1RawInput(val);
@@ -2463,7 +2658,8 @@ export function ProjectPromptStudio({
                     </View>
                   </View>
                 )}
-              <TextInput
+              <BufferedTextInput
+                flushRegistryRef={studioInputFlushRef}
                 value={selectedAngle}
                 onChangeText={(val) => {
                   setSelectedAngle(val);
@@ -2474,7 +2670,8 @@ export function ProjectPromptStudio({
                 style={[styles.focusInput, styles.faRtl]}
                 maxLength={320}
               />
-              <TextInput
+              <BufferedTextInput
+                flushRegistryRef={studioInputFlushRef}
                 value={selectedThumbnailText}
                 onChangeText={(val) => {
                   persistPrefs({ selectedThumbnailText: val });
@@ -2485,7 +2682,8 @@ export function ProjectPromptStudio({
                 style={[styles.focusInput, styles.faRtl]}
                 maxLength={120}
               />
-              <TextInput
+              <BufferedTextInput
+                flushRegistryRef={studioInputFlushRef}
                 value={selectedThumbnailVisual}
                 onChangeText={(val) => {
                   persistPrefs({ selectedThumbnailVisual: val });
@@ -2496,7 +2694,8 @@ export function ProjectPromptStudio({
                 style={[styles.focusInput, styles.faRtl]}
                 maxLength={240}
               />
-              <TextInput
+              <BufferedTextInput
+                flushRegistryRef={studioInputFlushRef}
                 value={selectedOpeningHook}
                 onChangeText={(val) => {
                   persistPrefs({ selectedOpeningHook: val });
@@ -2507,7 +2706,8 @@ export function ProjectPromptStudio({
                 style={[styles.focusInput, styles.faRtl]}
                 maxLength={360}
               />
-              <TextInput
+              <BufferedTextInput
+                flushRegistryRef={studioInputFlushRef}
                 value={selectedOpeningCode}
                 onChangeText={(val) => {
                   persistPrefs({ selectedOpeningCode: val });
@@ -2742,7 +2942,8 @@ export function ProjectPromptStudio({
 
         <View style={styles.group}>
           <Text style={[styles.groupLabel, styles.faRtl]}>زاویه یا تمرکز دلخواه (اختیاری)</Text>
-          <TextInput
+          <BufferedTextInput
+            flushRegistryRef={studioInputFlushRef}
             value={customFocus}
             onChangeText={(val) => {
               setCustomFocus(val);
@@ -3041,7 +3242,8 @@ export function ProjectPromptStudio({
                   );
                 })}
               </View>
-              <TextInput
+              <BufferedTextInput
+                flushRegistryRef={studioInputFlushRef}
                 value={voiceCard.sampleHook}
                 onChangeText={(val) => {
                   setVoiceCard((prev) => ({ ...prev, sampleHook: val }));
@@ -3054,7 +3256,8 @@ export function ProjectPromptStudio({
                 textAlignVertical="top"
                 maxLength={600}
               />
-              <TextInput
+              <BufferedTextInput
+                flushRegistryRef={studioInputFlushRef}
                 value={voiceCard.sampleVoice}
                 onChangeText={(val) => {
                   setVoiceCard((prev) => ({ ...prev, sampleVoice: val }));
@@ -3067,7 +3270,8 @@ export function ProjectPromptStudio({
                 textAlignVertical="top"
                 maxLength={1200}
               />
-              <TextInput
+              <BufferedTextInput
+                flushRegistryRef={studioInputFlushRef}
                 value={voiceCard.avoidPhrases}
                 onChangeText={(val) => {
                   setVoiceCard((prev) => ({ ...prev, avoidPhrases: val }));
@@ -3101,6 +3305,7 @@ export function ProjectPromptStudio({
                 <FastPressable
                   accessibilityRole="button"
                   onPress={() => {
+                    flushRegisteredInputs(studioInputFlushRef);
                     setCopyError('');
                     void saveCreatorVoiceCard(voiceCard).then((ok) => {
                       if (!mountedRef.current) return;
@@ -3541,7 +3746,9 @@ export function ProjectPromptStudio({
                     ? isManualMode
                       ? 'قفل تا انتخاب و ثبت تنظیمات'
                       : 'قفل تا تکمیل مراحل تحقیق'
-                    : `${researchSession && !isManualMode ? 'پژوهش متصل · ' : ''}${activePreviewWords.toLocaleString()}w · ${activePreviewChars.toLocaleString()}c`}
+                    : !shouldBuildPromptText
+                      ? 'در حال آماده‌سازی پیش‌نمایش پرامپت…'
+                      : `${researchSession && !isManualMode ? 'پژوهش متصل · ' : ''}${activePreviewWords.toLocaleString()}w · ${activePreviewChars.toLocaleString()}c`}
                 </Text>
               ) : (
                 <Text style={[styles.previewCount, styles.faRtl]}>
@@ -3733,7 +3940,8 @@ export function ProjectPromptStudio({
                           </View>
                         </View>
                       )}
-                    <TextInput
+                    <BufferedTextInput
+                      flushRegistryRef={studioInputFlushRef}
                       value={scriptCheckInput}
                       onChangeText={(val) => {
                         setScriptCheckInput(val);
@@ -3845,7 +4053,8 @@ export function ProjectPromptStudio({
                             </View>
                           )}
                         {(showCosyPairInput || cosyPairInput.trim().length > 0) && (
-                          <TextInput
+                          <BufferedTextInput
+                            flushRegistryRef={studioInputFlushRef}
                             value={cosyPairInput}
                             onChangeText={(val) => {
                               setCosyPairInput(val);
@@ -3985,7 +4194,8 @@ export function ProjectPromptStudio({
                             </View>
                           </View>
                         )}
-                        <TextInput
+                        <BufferedTextInput
+                          flushRegistryRef={studioInputFlushRef}
                           value={scriptAuditImportDraft}
                           onChangeText={setScriptAuditImportDraft}
                           placeholder="Paste script_audit JSON response from your external AI here..."
@@ -4274,32 +4484,45 @@ export function ProjectPromptStudio({
                   )}
                 </View>
               </View>
-            ) : isWideDesktop ? (
-              <ScrollView
-                style={styles.desktopOutputScroll}
-                contentContainerStyle={styles.previewContent}
-              >
-                <Text
-                  selectable
-                  style={[
-                    styles.previewText,
-                    previewTab === 'persian' ? styles.faRtl : styles.enLtr,
-                  ]}
-                >
-                  {previewTab === 'persian' ? displayFaText(activePreviewText) : activePreviewText}
-                </Text>
-              </ScrollView>
-            ) : (
+            ) : !shouldBuildPromptText ? (
               <View style={styles.previewContent}>
-                <Text
-                  selectable
-                  style={[
-                    styles.previewText,
-                    previewTab === 'persian' ? styles.faRtl : styles.enLtr,
-                  ]}
-                >
-                  {previewTab === 'persian' ? displayFaText(activePreviewText) : activePreviewText}
-                </Text>
+                <View style={styles.studioHydratingCard}>
+                  <ActivityIndicator size="small" color={palette.accent} />
+                  <Text style={[styles.toneHint, styles.faRtl]}>
+                    در حال آماده‌سازی پیش‌نمایش پرامپت…
+                  </Text>
+                </View>
+              </View>
+            ) : isWideDesktop ? (
+              <FlatList
+                data={previewChunks}
+                keyExtractor={(item) => item.key}
+                style={styles.desktopOutputScroll}
+                contentContainerStyle={[styles.previewContent, styles.previewChunksWrap]}
+                initialNumToRender={8}
+                maxToRenderPerBatch={8}
+                windowSize={5}
+                removeClippedSubviews={Platform.OS === 'android'}
+                renderItem={({ item }) => (
+                  <PromptChunkBlock
+                    chunk={item.text}
+                    isPersian={previewTab === 'persian'}
+                    textStyle={styles.previewText}
+                    dirStyle={previewTab === 'persian' ? styles.faRtl : styles.enLtr}
+                  />
+                )}
+              />
+            ) : (
+              <View style={[styles.previewContent, styles.previewChunksWrap]}>
+                {previewChunks.slice(0, visibleMobileChunkLimit).map((item) => (
+                  <PromptChunkBlock
+                    key={item.key}
+                    chunk={item.text}
+                    isPersian={previewTab === 'persian'}
+                    textStyle={styles.previewText}
+                    dirStyle={previewTab === 'persian' ? styles.faRtl : styles.enLtr}
+                  />
+                ))}
               </View>
             )}
           </View>
@@ -4396,6 +4619,7 @@ export function ProjectPromptStudio({
                   accessibilityRole="button"
                   accessibilityState={{ selected }}
                   onPress={() => {
+                    flushRegisteredInputs(studioInputFlushRef);
                     setProjectMenuOpen(false);
                     if (!selected) {
                       resetFeedback();
@@ -4655,77 +4879,98 @@ export function ProjectPromptStudio({
       <View style={styles.screenRoot}>
         <View style={styles.desktopContainer}>
           {renderTopChrome()}
-          <View
-            style={[styles.desktopSplit, styles.studioFrameWide, { height: desktopColumnsHeight }]}
-          >
-            <View style={styles.desktopControlsColumn}>
-              <View style={styles.desktopControlsTabs}>
-                <FastPressable
-                  accessibilityRole="tab"
-                  accessibilityState={{
-                    selected: activeDesktopTab === 'research',
-                  }}
-                  onPress={() => switchStudioStep('research')}
-                  style={[
-                    styles.mobileSegmentBtn,
-                    activeDesktopTab === 'research' && styles.mobileSegmentBtnActive,
-                  ]}
-                >
-                  <Search
-                    size={13}
-                    color={activeDesktopTab === 'research' ? palette.accent : palette.quiet}
-                    strokeWidth={2}
-                  />
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.mobileSegmentLabel,
-                      styles.faRtl,
-                      activeDesktopTab === 'research' && styles.mobileSegmentLabelActive,
-                    ]}
-                  >
-                    ۱. تحقیق و موضوع
-                  </Text>
-                </FastPressable>
-                <FastPressable
-                  accessibilityRole="tab"
-                  accessibilityState={{
-                    selected: activeDesktopTab === 'settings',
-                  }}
-                  onPress={() => switchStudioStep('settings')}
-                  style={[
-                    styles.mobileSegmentBtn,
-                    activeDesktopTab === 'settings' && styles.mobileSegmentBtnActive,
-                  ]}
-                >
-                  <SlidersHorizontal
-                    size={13}
-                    color={activeDesktopTab === 'settings' ? palette.accent : palette.quiet}
-                    strokeWidth={2}
-                  />
-                  <Text
-                    numberOfLines={1}
-                    style={[
-                      styles.mobileSegmentLabel,
-                      styles.faRtl,
-                      activeDesktopTab === 'settings' && styles.mobileSegmentLabelActive,
-                    ]}
-                  >
-                    ۲. تنظیمات سناریو و صدا
-                  </Text>
-                </FastPressable>
+          {!studioBodyHydrated ? (
+            <View
+              style={[
+                styles.desktopSplit,
+                styles.studioFrameWide,
+                { height: desktopColumnsHeight },
+              ]}
+            >
+              <View style={styles.studioHydratingCard}>
+                <ActivityIndicator size="small" color={palette.accent} />
+                <Text style={[styles.toneHint, styles.faRtl]}>
+                  در حال آماده‌سازی میز کار استودیو…
+                </Text>
               </View>
-              <ScrollView
-                style={styles.desktopControlsScroll}
-                contentContainerStyle={styles.desktopControlsContent}
-                keyboardShouldPersistTaps="handled"
-                showsVerticalScrollIndicator={false}
-              >
-                {activeDesktopTab === 'research' ? renderResearchStep() : renderSettingsStep()}
-              </ScrollView>
             </View>
-            <View style={styles.desktopWorkspaceColumn}>{renderWorkspacePane()}</View>
-          </View>
+          ) : (
+            <View
+              style={[
+                styles.desktopSplit,
+                styles.studioFrameWide,
+                { height: desktopColumnsHeight },
+              ]}
+            >
+              <View style={styles.desktopControlsColumn}>
+                <View style={styles.desktopControlsTabs}>
+                  <FastPressable
+                    accessibilityRole="tab"
+                    accessibilityState={{
+                      selected: activeDesktopTab === 'research',
+                    }}
+                    onPress={() => switchStudioStep('research')}
+                    style={[
+                      styles.mobileSegmentBtn,
+                      activeDesktopTab === 'research' && styles.mobileSegmentBtnActive,
+                    ]}
+                  >
+                    <Search
+                      size={13}
+                      color={activeDesktopTab === 'research' ? palette.accent : palette.quiet}
+                      strokeWidth={2}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.mobileSegmentLabel,
+                        styles.faRtl,
+                        activeDesktopTab === 'research' && styles.mobileSegmentLabelActive,
+                      ]}
+                    >
+                      ۱. تحقیق و موضوع
+                    </Text>
+                  </FastPressable>
+                  <FastPressable
+                    accessibilityRole="tab"
+                    accessibilityState={{
+                      selected: activeDesktopTab === 'settings',
+                    }}
+                    onPress={() => switchStudioStep('settings')}
+                    style={[
+                      styles.mobileSegmentBtn,
+                      activeDesktopTab === 'settings' && styles.mobileSegmentBtnActive,
+                    ]}
+                  >
+                    <SlidersHorizontal
+                      size={13}
+                      color={activeDesktopTab === 'settings' ? palette.accent : palette.quiet}
+                      strokeWidth={2}
+                    />
+                    <Text
+                      numberOfLines={1}
+                      style={[
+                        styles.mobileSegmentLabel,
+                        styles.faRtl,
+                        activeDesktopTab === 'settings' && styles.mobileSegmentLabelActive,
+                      ]}
+                    >
+                      ۲. تنظیمات سناریو و صدا
+                    </Text>
+                  </FastPressable>
+                </View>
+                <ScrollView
+                  style={styles.desktopControlsScroll}
+                  contentContainerStyle={styles.desktopControlsContent}
+                  keyboardShouldPersistTaps="handled"
+                  showsVerticalScrollIndicator={false}
+                >
+                  {activeDesktopTab === 'research' ? renderResearchStep() : renderSettingsStep()}
+                </ScrollView>
+              </View>
+              <View style={styles.desktopWorkspaceColumn}>{renderWorkspacePane()}</View>
+            </View>
+          )}
         </View>
       </View>
     );
@@ -4738,40 +4983,60 @@ export function ProjectPromptStudio({
       <View style={styles.mobileHeaderWrap}>{renderTopChrome()}</View>
 
       <View style={styles.mobileBodyWrap}>
-        {studioStep === 'research' && (
-          <ScrollView
-            ref={researchScrollRef}
-            style={styles.mobileScroll}
-            contentContainerStyle={[styles.mobileScrollContent, { paddingBottom: mobileBottomPad }]}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            <View>{renderResearchStep()}</View>
-          </ScrollView>
-        )}
+        {!studioBodyHydrated ? (
+          <View style={[styles.mobileScrollContent, { paddingBottom: mobileBottomPad }]}>
+            <View style={styles.studioHydratingCard}>
+              <ActivityIndicator size="small" color={palette.accent} />
+              <Text style={[styles.toneHint, styles.faRtl]}>در حال آماده‌سازی میز کار استودیو…</Text>
+            </View>
+          </View>
+        ) : (
+          <>
+            {studioStep === 'research' && (
+              <ScrollView
+                ref={researchScrollRef}
+                style={styles.mobileScroll}
+                contentContainerStyle={[
+                  styles.mobileScrollContent,
+                  { paddingBottom: mobileBottomPad },
+                ]}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
+                <View>{renderResearchStep()}</View>
+              </ScrollView>
+            )}
 
-        {studioStep === 'settings' && (
-          <ScrollView
-            ref={settingsScrollRef}
-            style={styles.mobileScroll}
-            contentContainerStyle={[styles.mobileScrollContent, { paddingBottom: mobileBottomPad }]}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            <View>{renderSettingsStep()}</View>
-          </ScrollView>
-        )}
+            {studioStep === 'settings' && (
+              <ScrollView
+                ref={settingsScrollRef}
+                style={styles.mobileScroll}
+                contentContainerStyle={[
+                  styles.mobileScrollContent,
+                  { paddingBottom: mobileBottomPad },
+                ]}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
+                <View>{renderSettingsStep()}</View>
+              </ScrollView>
+            )}
 
-        {studioStep === 'workspace' && (
-          <ScrollView
-            ref={workspaceScrollRef}
-            style={styles.mobileScroll}
-            contentContainerStyle={[styles.mobileScrollContent, { paddingBottom: mobileBottomPad }]}
-            keyboardShouldPersistTaps="handled"
-            showsVerticalScrollIndicator={false}
-          >
-            <View>{renderWorkspacePane()}</View>
-          </ScrollView>
+            {studioStep === 'workspace' && (
+              <ScrollView
+                ref={workspaceScrollRef}
+                style={styles.mobileScroll}
+                contentContainerStyle={[
+                  styles.mobileScrollContent,
+                  { paddingBottom: mobileBottomPad },
+                ]}
+                keyboardShouldPersistTaps="handled"
+                showsVerticalScrollIndicator={false}
+              >
+                <View>{renderWorkspacePane()}</View>
+              </ScrollView>
+            )}
+          </>
         )}
       </View>
     </View>
@@ -5608,6 +5873,21 @@ const getStyles = createThemedStyles((palette: ScoutPalette) => {
     },
     previewContent: {
       padding: 16,
+    },
+    previewChunksWrap: {
+      gap: 4,
+    },
+    studioHydratingCard: {
+      flex: 1,
+      minHeight: 120,
+      borderRadius: 16,
+      borderWidth: 1,
+      borderColor: palette.line,
+      backgroundColor: glassSurface,
+      alignItems: 'center',
+      justifyContent: 'center',
+      padding: 20,
+      gap: 10,
     },
     previewText: {
       color: palette.faText,

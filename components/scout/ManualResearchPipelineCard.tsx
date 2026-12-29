@@ -20,7 +20,7 @@ import {
   Wrench,
   X,
 } from 'lucide-react-native';
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   I18nManager,
@@ -30,6 +30,11 @@ import {
   TextInput,
   View,
 } from 'react-native';
+import {
+  BufferedTextInput,
+  flushRegisteredInputs,
+  useBufferedDraftValue,
+} from '@/components/scout/BufferedTextInput';
 import { Action, displayFaText, ErrorBanner } from '@/components/scout/DeskUI';
 import {
   type CosyVoiceInstructionCode,
@@ -88,6 +93,7 @@ import type {
   EngineId,
   EngineRunStatus,
   ExternalResearchSession,
+  LocalCompletenessGateResult,
   ManualPipelineWorkflowState,
   ProjectStudioPrefs,
   ResearchImportRecord,
@@ -127,6 +133,7 @@ export interface ManualResearchPipelineCardProps {
   creatorSeedReferences?: readonly CreatorSeedReference[];
   session: ExternalResearchSession | null;
   brainAssessment?: WorkspaceBrainAssessment;
+  completenessGate?: LocalCompletenessGateResult | null;
   onSaveSession: (session: ExternalResearchSession) => void;
   onOpenSettings?: () => void;
   onClearNotice?: () => void;
@@ -363,6 +370,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
   creatorSeedReferences,
   session,
   brainAssessment: brainAssessmentProp,
+  completenessGate: completenessGateProp,
   onSaveSession,
   onOpenSettings,
   onClearNotice,
@@ -384,6 +392,18 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     [projectId, topic, brief, prefs],
   );
 
+  const [hasYtKey, setHasYtKey] = useState(true);
+  const [brainDetailsOpen, setBrainDetailsOpen] = useState(false);
+  const [secondaryAnalyticsReady, setSecondaryAnalyticsReady] = useState(false);
+  const inputFlushRegistryRef = useRef(new Set<() => void>());
+
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setSecondaryAnalyticsReady(true);
+    }, 120);
+    return () => clearTimeout(timer);
+  }, []);
+
   const otherSessionsSignature = useResearch((s) =>
     Object.entries(s.researchSessionsByProject)
       .filter(([pid, sess]) => pid !== projectId && Boolean(sess?.topic?.trim()))
@@ -404,7 +424,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       })
       .join('\u0003'),
   );
-  const crossEpisodeMemory = useMemo(() => {
+  const computeCrossEpisodeMemory = useCallback(() => {
     const reconstructed: Record<string, ExternalResearchSession> = {};
     if (otherSessionsSignature) {
       for (const entry of otherSessionsSignature.split('\u0003')) {
@@ -527,15 +547,26 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     resolvedNarrativeMode,
     selectedCosyCodes,
   ]);
-  const claimMatrix = useMemo(() => buildClaimEvidenceMatrix(session), [session]);
-  const hookCommentClusters = useMemo(
-    () => clusterHookAndCommentGaps(session?.researchSnapshot),
-    [session?.researchSnapshot],
+  const shouldComputeSecondaryAnalytics =
+    secondaryAnalyticsReady || brainDetailsOpen || Boolean(brainAssessmentProp?.topicDriftDetected);
+  const crossEpisodeMemory = useMemo(
+    () => (shouldComputeSecondaryAnalytics ? computeCrossEpisodeMemory() : null),
+    [shouldComputeSecondaryAnalytics, computeCrossEpisodeMemory],
   );
-  const epistemicHealth = useMemo(() => evaluateEpistemicHealth(session), [session]);
+  const claimMatrix = useMemo(
+    () => (shouldComputeSecondaryAnalytics ? buildClaimEvidenceMatrix(session) : null),
+    [shouldComputeSecondaryAnalytics, session],
+  );
+  const hookCommentClusters = useMemo(
+    () =>
+      shouldComputeSecondaryAnalytics ? clusterHookAndCommentGaps(session?.researchSnapshot) : null,
+    [shouldComputeSecondaryAnalytics, session?.researchSnapshot],
+  );
+  const epistemicHealth = useMemo(
+    () => (shouldComputeSecondaryAnalytics ? evaluateEpistemicHealth(session) : null),
+    [shouldComputeSecondaryAnalytics, session],
+  );
 
-  const [hasYtKey, setHasYtKey] = useState(true);
-  const [brainDetailsOpen, setBrainDetailsOpen] = useState(false);
   const runtime = usePipelineRuntime((s) => s.byProject[projectId] ?? EMPTY_PIPELINE_RUNTIME);
   const otherActiveRunCount = usePipelineRuntime((s) => {
     let count = 0;
@@ -619,10 +650,11 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     };
   }, []);
 
-  const lastSearch = useResearch((s) => s.lastSearch);
-  const lastRadarSearch = useResearch((s) => s.lastRadarSearch);
-  const lastPythonScout = useResearch((s) => s.lastPythonScout);
-  const lastChannelAnalysis = useResearch((s) => s.lastChannelAnalysis);
+  const hasBrainProp = Boolean(brainAssessmentProp);
+  const lastSearch = useResearch((s) => (hasBrainProp ? null : s.lastSearch));
+  const lastRadarSearch = useResearch((s) => (hasBrainProp ? null : s.lastRadarSearch));
+  const lastPythonScout = useResearch((s) => (hasBrainProp ? null : s.lastPythonScout));
+  const lastChannelAnalysis = useResearch((s) => (hasBrainProp ? null : s.lastChannelAnalysis));
 
   const stage1SettingsGate = useMemo(
     () => verifyStage1SettingsGate({ topic, prefs }),
@@ -652,18 +684,20 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
   );
   const gate = useMemo(
     () =>
-      session
-        ? evaluateLocalCompletenessGate({
-            snapshot: session.researchSnapshot,
-            session,
-            isAndroid,
-            hasYouTubeApiKey: hasYtKey,
-            quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
-            userOverride: session.completenessOverride,
-            currentFingerprint: fingerprint,
-          })
-        : null,
-    [session, isAndroid, hasYtKey, fingerprint],
+      completenessGateProp !== undefined
+        ? completenessGateProp
+        : session
+          ? evaluateLocalCompletenessGate({
+              snapshot: session.researchSnapshot,
+              session,
+              isAndroid,
+              hasYouTubeApiKey: hasYtKey,
+              quotaLimited: isSnapshotQuotaLimited(session.researchSnapshot),
+              userOverride: session.completenessOverride,
+              currentFingerprint: fingerprint,
+            })
+          : null,
+    [completenessGateProp, session, isAndroid, hasYtKey, fingerprint],
   );
   const stepper = useMemo(
     () =>
@@ -855,28 +889,49 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
 
   const buildEditedPlanFromInputs = (): EngineExecutionPlan => {
     const base = session?.plan ?? buildDefaultPlan(topic, prefs, isAndroid);
-    const parsedTargets = draftChannels
+    const liveEdit = usePipelineRuntime.getState().byProject[projectId]?.draftPlanEdit;
+    const effectiveDraft = liveEdit?.syncKey === planSyncKey ? liveEdit : activeDraft;
+    const curYtQuery = effectiveDraft?.ytQuery ?? activePlan.youtubeSearch.query;
+    const curYtCount = effectiveDraft?.ytCount ?? String(activePlan.youtubeSearch.count ?? 30);
+    const curRadarQuery = effectiveDraft?.radarQuery ?? activePlan.opportunityRadar.query;
+    const curRadarCount =
+      effectiveDraft?.radarCount ?? String(activePlan.opportunityRadar.count ?? 30);
+    const curPythonTopic = effectiveDraft?.pythonTopic ?? activePlan.pythonScout.topic;
+    const curPythonEnabled = effectiveDraft?.pythonEnabled ?? activePlan.pythonScout.enabled;
+    const curPythonMaxResults =
+      effectiveDraft?.pythonMaxResults ?? String(activePlan.pythonScout.maxResults ?? 30);
+    const curChannels = effectiveDraft?.channels ?? activePlan.channelAnalyzerTargets.join(', ');
+    const curChannelMaxTargets =
+      effectiveDraft?.channelMaxTargets ??
+      (activePlan.channelAnalyzerMaxTargets !== undefined
+        ? String(activePlan.channelAnalyzerMaxTargets)
+        : '');
+    const curChannelMaxVideos =
+      effectiveDraft?.channelMaxVideos ??
+      String(activePlan.channelAnalyzerMaxVideosPerChannel ?? 200);
+
+    const parsedTargets = curChannels
       .split(/[\n,;]+/)
       .map((s) => s.trim())
       .filter(Boolean);
-    const nextYtQuery = draftYtQuery.trim();
-    const nextYtCount = clampInt(draftYtCount, 5, 50, base.youtubeSearch.count ?? 30);
-    const nextRadarQuery = draftRadarQuery.trim();
-    const nextRadarCount = clampInt(draftRadarCount, 5, 50, base.opportunityRadar.count ?? 30);
-    const nextPythonEnabled = isAndroid && draftPythonEnabled;
-    const nextPythonTopic = draftPythonTopic.trim();
+    const nextYtQuery = curYtQuery.trim();
+    const nextYtCount = clampInt(curYtCount, 5, 50, base.youtubeSearch.count ?? 30);
+    const nextRadarQuery = curRadarQuery.trim();
+    const nextRadarCount = clampInt(curRadarCount, 5, 50, base.opportunityRadar.count ?? 30);
+    const nextPythonEnabled = isAndroid && curPythonEnabled;
+    const nextPythonTopic = curPythonTopic.trim();
     const nextPythonMaxResults = clampInt(
-      draftPythonMaxResults,
+      curPythonMaxResults,
       5,
       50,
       base.pythonScout.maxResults ?? 30,
     );
-    const trimmedMaxTargets = draftChannelMaxTargets.trim();
+    const trimmedMaxTargets = curChannelMaxTargets.trim();
     const nextChannelMaxTargets = trimmedMaxTargets
       ? clampInt(trimmedMaxTargets, 1, 10, base.channelAnalyzerMaxTargets ?? 3)
       : undefined;
     const nextChannelMaxVideos = clampInt(
-      draftChannelMaxVideos,
+      curChannelMaxVideos,
       20,
       200,
       base.channelAnalyzerMaxVideosPerChannel ?? 200,
@@ -1004,7 +1059,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
             isAndroid,
             hasYouTubeApiKey: Boolean(ytKey),
             creatorSeedReferences,
-            previousEpisodes: crossEpisodeMemory,
+            previousEpisodes: crossEpisodeMemory ?? computeCrossEpisodeMemory(),
             useResearchIdentityFingerprint: true,
             requestId: reuseId,
           });
@@ -1060,9 +1115,9 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
             roundIndex,
             parentRequestId: findLatestPackage(session, 'discovery')?.requestId,
             negativeConstraints: session.negativeConstraints,
-            previousEpisodes: crossEpisodeMemory,
-            claimMatrix,
-            hookCommentClusters,
+            previousEpisodes: crossEpisodeMemory ?? computeCrossEpisodeMemory(),
+            claimMatrix: claimMatrix ?? buildClaimEvidenceMatrix(session),
+            hookCommentClusters: hookCommentClusters ?? clusterHookAndCommentGaps(snapshot),
             useResearchIdentityFingerprint: true,
             requestId: reuseId,
           });
@@ -1128,9 +1183,10 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
             session,
             gaps,
             negativeConstraints: session.negativeConstraints,
-            previousEpisodes: crossEpisodeMemory,
-            claimMatrix,
-            hookCommentClusters,
+            previousEpisodes: crossEpisodeMemory ?? computeCrossEpisodeMemory(),
+            claimMatrix: claimMatrix ?? buildClaimEvidenceMatrix(session),
+            hookCommentClusters:
+              hookCommentClusters ?? clusterHookAndCommentGaps(session.researchSnapshot),
             useResearchIdentityFingerprint: true,
             requestId: reuseId,
           });
@@ -2104,6 +2160,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
 
   const handleRunEngines = async (onlyEngines?: EngineId[], fromFollowup = false) => {
     if (busy) return;
+    flushRegisteredInputs(inputFlushRegistryRef);
     if (!stage1Auth.authorized) {
       setErrorMsg(stage1Auth.reasonFa);
       return;
@@ -2328,11 +2385,15 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
 
   const handleApplyCompletenessOverride = () => {
     if (!session || !gate) return;
+    flushRegisteredInputs(inputFlushRegistryRef);
     if (!stage4Auth.authorized) {
       setErrorMsg(stage4Auth.reasonFa);
       return;
     }
-    const reason = overrideReasonDraft.trim();
+    const latestReason =
+      usePipelineRuntime.getState().byProject[projectId]?.overrideReasonDraft ??
+      overrideReasonDraft;
+    const reason = latestReason.trim();
     if (reason.length < 8) {
       setErrorMsg('برای عبور استثنایی از دروازه تکمیل، دلیل شفاف (حداقل ۸ کاراکتر) بنویسید.');
       return;
@@ -2395,9 +2456,30 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
     flashNotice('تایید استثنایی حذف شد؛ دروازه تکمیل دوباره سخت‌گیرانه اعمال می‌شود.');
   };
 
+  const activeExternalImportDraft = activeImportStage
+    ? (importDrafts[activeImportStage] ?? '')
+    : '';
+  const commitActiveImportDraft = useCallback(
+    (nextVal: string) => {
+      if (!activeImportStage) return;
+      usePipelineRuntime.getState().setImportDraft(projectId, activeImportStage, nextVal);
+    },
+    [activeImportStage, projectId],
+  );
+  const {
+    value: bufferedStageDraft,
+    handleChangeText: handleChangeStageDraft,
+    flushNow: flushStageDraftNow,
+  } = useBufferedDraftValue({
+    externalValue: activeExternalImportDraft,
+    onCommit: commitActiveImportDraft,
+    delayMs: 180,
+    flushRegistryRef: inputFlushRegistryRef,
+  });
+
   const renderInlineImportDrawer = (stage: ImportStage) => {
     if (activeImportStage !== stage) return null;
-    const stageDraft = importDrafts[stage] ?? '';
+    const stageDraft = bufferedStageDraft;
     const pickedMeta = lastPickedFiles[stage];
     return (
       <View style={styles.importBox}>
@@ -2412,7 +2494,10 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           <FastPressable
             accessibilityRole="button"
             accessibilityLabel="بستن کادر وارد کردن پاسخ"
-            onPress={() => setActiveImportStage(null)}
+            onPress={() => {
+              flushStageDraftNow();
+              setActiveImportStage(null);
+            }}
             hitSlop={8}
           >
             <X size={16} color={palette.quiet} />
@@ -2424,13 +2509,17 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
             title="اعتبارسنجی و Import"
             primary
             disabled={!stageDraft.trim()}
-            onPress={() => void applyImportedText(stage, stageDraft)}
+            onPress={() => {
+              flushStageDraftNow();
+              void applyImportedText(stage, stageDraft);
+            }}
             icon={<ShieldCheck size={14} color={palette.black} strokeWidth={2} />}
           />
           {stageDraft.length > 0 && (
             <Action
               title="پاک کردن"
               onPress={() => {
+                handleChangeStageDraft('');
                 setImportDraftForStage(stage, '');
                 setLastPickedFileForStage(stage, null);
                 setErrorMsg('');
@@ -2494,7 +2583,8 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
         )}
         <TextInput
           value={stageDraft}
-          onChangeText={(val) => setImportDraftForStage(stage, val)}
+          onChangeText={handleChangeStageDraft}
+          onBlur={flushStageDraftNow}
           placeholder="پاسخ JSON یا خروجی ```json ... ``` را اینجا بچسبانید..."
           placeholderTextColor={palette.quiet}
           multiline
@@ -2675,13 +2765,13 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                 : (() => {
                     const warningCount =
                       brainAssessment.diagnosticsFa.slice(0, 3).length +
-                      epistemicHealth.issuesFa.slice(0, 2).length +
-                      crossEpisodeMemory.overlapWarningsFa.slice(0, 2).length;
+                      (epistemicHealth?.issuesFa.slice(0, 2).length ?? 0) +
+                      (crossEpisodeMemory?.overlapWarningsFa.slice(0, 2).length ?? 0);
                     const detailsCount =
                       warningCount +
                       brainAssessment.insightsFa.slice(0, 4).length +
-                      (claimMatrix.totalClaims > 0 ? 1 : 0) +
-                      (hookCommentClusters.analyzedVideosCount > 0 ? 1 : 0) +
+                      ((claimMatrix?.totalClaims ?? 0) > 0 ? 1 : 0) +
+                      ((hookCommentClusters?.analyzedVideosCount ?? 0) > 0 ? 1 : 0) +
                       ((session?.negativeConstraints?.length ?? 0) > 0 ? 1 : 0) +
                       ((lastImportDiff ?? session?.lastImportDiff) ? 1 : 0);
                     return `جزئیات و پیام‌های مغز داخلی (${detailsCount})${warningCount > 0 ? ` · ${warningCount} هشدار` : ''}`;
@@ -2715,17 +2805,17 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                 {displayFaText(`• ${ins}`)}
               </Text>
             ))}
-            {epistemicHealth.issuesFa.slice(0, 2).map((iss) => (
+            {(epistemicHealth?.issuesFa ?? []).slice(0, 2).map((iss) => (
               <Text key={iss} style={[styles.warnLine, styles.faRtl]}>
                 {displayFaText(`• ${iss}`)}
               </Text>
             ))}
-            {claimMatrix.totalClaims > 0 && (
+            {claimMatrix && claimMatrix.totalClaims > 0 && (
               <Text style={[styles.brainInsightLine, styles.faRtl]}>
                 {displayFaText(`• ${claimMatrix.summaryFa}`)}
               </Text>
             )}
-            {hookCommentClusters.analyzedVideosCount > 0 && (
+            {hookCommentClusters && hookCommentClusters.analyzedVideosCount > 0 && (
               <Text style={[styles.brainInsightLine, styles.faRtl]}>
                 {displayFaText(`• ${hookCommentClusters.summaryFa}`)}
               </Text>
@@ -2737,7 +2827,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                 )}
               </Text>
             )}
-            {crossEpisodeMemory.overlapWarningsFa.slice(0, 2).map((warn) => (
+            {(crossEpisodeMemory?.overlapWarningsFa ?? []).slice(0, 2).map((warn) => (
               <Text key={warn} style={[styles.warnLine, styles.faRtl]}>
                 {displayFaText(`• ${warn}`)}
               </Text>
@@ -3005,18 +3095,20 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                     کوئری و تعداد نتایج YouTube Search (۵–۵۰)
                   </Text>
                   <View style={styles.planFieldRow}>
-                    <TextInput
+                    <BufferedTextInput
                       value={draftYtQuery}
                       onChangeText={(val) => updateDraftPlan({ ytQuery: val })}
+                      flushRegistryRef={inputFlushRegistryRef}
                       placeholder="e.g. Webb telescope dark matter explained"
                       placeholderTextColor={palette.quiet}
                       style={[styles.input, styles.enLtr, styles.planQueryInput]}
                     />
-                    <TextInput
+                    <BufferedTextInput
                       value={draftYtCount}
                       onChangeText={(val) =>
                         updateDraftPlan({ ytCount: val.replace(/[^0-9]/g, '') })
                       }
+                      flushRegistryRef={inputFlushRegistryRef}
                       keyboardType="number-pad"
                       placeholder="30"
                       placeholderTextColor={palette.quiet}
@@ -3027,18 +3119,20 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                     کوئری و تعداد نتایج Opportunity Radar (۵–۵۰)
                   </Text>
                   <View style={styles.planFieldRow}>
-                    <TextInput
+                    <BufferedTextInput
                       value={draftRadarQuery}
                       onChangeText={(val) => updateDraftPlan({ radarQuery: val })}
+                      flushRegistryRef={inputFlushRegistryRef}
                       placeholder="e.g. black hole breakthrough"
                       placeholderTextColor={palette.quiet}
                       style={[styles.input, styles.enLtr, styles.planQueryInput]}
                     />
-                    <TextInput
+                    <BufferedTextInput
                       value={draftRadarCount}
                       onChangeText={(val) =>
                         updateDraftPlan({ radarCount: val.replace(/[^0-9]/g, '') })
                       }
+                      flushRegistryRef={inputFlushRegistryRef}
                       keyboardType="number-pad"
                       placeholder="30"
                       placeholderTextColor={palette.quiet}
@@ -3061,18 +3155,20 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                         </FastPressable>
                       </View>
                       <View style={styles.planFieldRow}>
-                        <TextInput
+                        <BufferedTextInput
                           value={draftPythonTopic}
                           onChangeText={(val) => updateDraftPlan({ pythonTopic: val })}
+                          flushRegistryRef={inputFlushRegistryRef}
                           placeholder="Python Scout breakout topic"
                           placeholderTextColor={palette.quiet}
                           style={[styles.input, styles.enLtr, styles.planQueryInput]}
                         />
-                        <TextInput
+                        <BufferedTextInput
                           value={draftPythonMaxResults}
                           onChangeText={(val) =>
                             updateDraftPlan({ pythonMaxResults: val.replace(/[^0-9]/g, '') })
                           }
+                          flushRegistryRef={inputFlushRegistryRef}
                           keyboardType="number-pad"
                           placeholder="30"
                           placeholderTextColor={palette.quiet}
@@ -3084,9 +3180,10 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                   <Text style={[styles.inputLabel, styles.faRtl]}>
                     کانال‌های مرجع Channel Analyzer (با کاما جدا کنید)
                   </Text>
-                  <TextInput
+                  <BufferedTextInput
                     value={draftChannels}
                     onChangeText={(val) => updateDraftPlan({ channels: val })}
+                    flushRegistryRef={inputFlushRegistryRef}
                     placeholder="@pbsspacetime, @astrumspace"
                     placeholderTextColor={palette.quiet}
                     style={[styles.input, styles.enLtr]}
@@ -3094,11 +3191,12 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                   <View style={styles.planFieldRow}>
                     <View style={styles.flex1}>
                       <Text style={[styles.inputLabel, styles.faRtl]}>سقف کانال (۱–۱۰)</Text>
-                      <TextInput
+                      <BufferedTextInput
                         value={draftChannelMaxTargets}
                         onChangeText={(val) =>
                           updateDraftPlan({ channelMaxTargets: val.replace(/[^0-9]/g, '') })
                         }
+                        flushRegistryRef={inputFlushRegistryRef}
                         keyboardType="number-pad"
                         placeholder="auto (3)"
                         placeholderTextColor={palette.quiet}
@@ -3107,11 +3205,12 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                     </View>
                     <View style={styles.flex1}>
                       <Text style={[styles.inputLabel, styles.faRtl]}>ویدئو/کانال (۲۰–۲۰۰)</Text>
-                      <TextInput
+                      <BufferedTextInput
                         value={draftChannelMaxVideos}
                         onChangeText={(val) =>
                           updateDraftPlan({ channelMaxVideos: val.replace(/[^0-9]/g, '') })
                         }
+                        flushRegistryRef={inputFlushRegistryRef}
                         keyboardType="number-pad"
                         placeholder="200"
                         placeholderTextColor={palette.quiet}
@@ -3402,16 +3501,20 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                     دلیل علمی یا اجرایی برای ساخت پرامپت بدون رفع کامل شکاف‌ها (داخل پرامپت درج
                     می‌شود):
                   </Text>
-                  <TextInput
+                  <BufferedTextInput
                     value={overrideReasonDraft}
                     onChangeText={setOverrideReasonDraft}
+                    flushRegistryRef={inputFlushRegistryRef}
                     placeholder="مثلاً: کلید YouTube سهمیه ندارد / داده‌های موجود کافی است..."
                     placeholderTextColor={palette.quiet}
                     style={[styles.input, styles.faRtl]}
                   />
                   <Action
                     title="ثبت تایید استثنایی و آماده‌سازی پرامپت"
-                    onPress={handleApplyCompletenessOverride}
+                    onPress={() => {
+                      flushRegisteredInputs(inputFlushRegistryRef);
+                      handleApplyCompletenessOverride();
+                    }}
                     icon={<ShieldCheck size={13} color={palette.amber} strokeWidth={2} />}
                   />
                 </View>

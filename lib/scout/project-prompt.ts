@@ -1344,7 +1344,115 @@ function normalizeDiagnosticForEnglishPrompt(raw?: string | null): string {
   return toEnglishPromptDiagnostic(s);
 }
 
+interface EnrichedDataPacketCacheEntry {
+  projectId: string;
+  projectName: string;
+  projectDesc: string;
+  stories: Story[];
+  videos: Video[];
+  annotations: Record<string, ItemAnnotation>;
+  timestampNotes: Record<string, TimestampNote[]>;
+  cachedArticles: Record<string, CachedArticleSnippet | undefined> | undefined;
+  videoTranscripts: Record<string, VideoTranscriptBundle | undefined> | undefined;
+  liveResearchSummary: LiveResearchSummary | null | undefined;
+  researchSession: ExternalResearchSession | null;
+  glossaryKey: string;
+  isManualMode: boolean;
+  workflow: PromptWorkflow;
+  mode: ProjectPromptMode;
+  compactBudgetLevel: 0 | 1 | 2;
+  capturedAtIso: string;
+  capturedAtBucket: number;
+  result: string;
+}
+
+const ENRICHED_PACKET_CACHE_MAX = 12;
+const enrichedDataPacketCache: EnrichedDataPacketCacheEntry[] = [];
+
 function formatEnrichedDataPacket(params: {
+  project: ResearchProject;
+  stories: Story[];
+  videos: Video[];
+  annotations: Record<string, ItemAnnotation>;
+  timestampNotes: Record<string, TimestampNote[]>;
+  cachedArticles?: Record<string, CachedArticleSnippet | undefined>;
+  videoTranscripts?: Record<string, VideoTranscriptBundle | undefined>;
+  liveResearchSummary?: LiveResearchSummary | null;
+  researchSession?: ExternalResearchSession | null;
+  matchedGlossary: GlossaryEntry[];
+  isManualMode?: boolean;
+  workflow?: PromptWorkflow;
+  mode?: ProjectPromptMode;
+  capturedAtMs: number;
+  capturedAtIso: string;
+  compactBudgetLevel?: 0 | 1 | 2;
+}): string {
+  const cacheProjectId = params.project.id;
+  const cacheProjectName = params.project.name;
+  const cacheProjectDesc = params.project.description ?? '';
+  const cacheIsManual = Boolean(params.isManualMode);
+  const cacheWorkflow = params.workflow ?? 'single';
+  const cacheMode = params.mode ?? 'long';
+  const cacheBudget = params.compactBudgetLevel ?? 0;
+  const cacheSession = params.researchSession ?? null;
+  const cacheCapturedBucket =
+    params.videos.length === 0 ? 0 : Math.floor(params.capturedAtMs / 60_000);
+  const cacheGlossaryKey = params.matchedGlossary.map((g) => `${g.id}:${g.source}`).join('\u0001');
+
+  for (let i = enrichedDataPacketCache.length - 1; i >= 0; i -= 1) {
+    const entry = enrichedDataPacketCache[i];
+    if (
+      entry.compactBudgetLevel === cacheBudget &&
+      entry.projectId === cacheProjectId &&
+      entry.projectName === cacheProjectName &&
+      entry.projectDesc === cacheProjectDesc &&
+      entry.isManualMode === cacheIsManual &&
+      entry.workflow === cacheWorkflow &&
+      entry.mode === cacheMode &&
+      entry.capturedAtIso === params.capturedAtIso &&
+      entry.capturedAtBucket === cacheCapturedBucket &&
+      entry.researchSession === cacheSession &&
+      entry.stories === params.stories &&
+      entry.videos === params.videos &&
+      entry.annotations === params.annotations &&
+      entry.timestampNotes === params.timestampNotes &&
+      entry.cachedArticles === params.cachedArticles &&
+      entry.videoTranscripts === params.videoTranscripts &&
+      entry.liveResearchSummary === params.liveResearchSummary &&
+      entry.glossaryKey === cacheGlossaryKey
+    ) {
+      return entry.result;
+    }
+  }
+  const result = formatEnrichedDataPacketUncached(params);
+  if (enrichedDataPacketCache.length >= ENRICHED_PACKET_CACHE_MAX) {
+    enrichedDataPacketCache.shift();
+  }
+  enrichedDataPacketCache.push({
+    projectId: cacheProjectId,
+    projectName: cacheProjectName,
+    projectDesc: cacheProjectDesc,
+    stories: params.stories,
+    videos: params.videos,
+    annotations: params.annotations,
+    timestampNotes: params.timestampNotes,
+    cachedArticles: params.cachedArticles,
+    videoTranscripts: params.videoTranscripts,
+    liveResearchSummary: params.liveResearchSummary,
+    researchSession: cacheSession,
+    glossaryKey: cacheGlossaryKey,
+    isManualMode: cacheIsManual,
+    workflow: cacheWorkflow,
+    mode: cacheMode,
+    compactBudgetLevel: cacheBudget,
+    capturedAtIso: params.capturedAtIso,
+    capturedAtBucket: cacheCapturedBucket,
+    result,
+  });
+  return result;
+}
+
+function formatEnrichedDataPacketUncached(params: {
   project: ResearchProject;
   stories: Story[];
   videos: Video[];
