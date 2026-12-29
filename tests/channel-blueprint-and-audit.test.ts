@@ -411,8 +411,8 @@ void test('Compound/plural/Persian pillar detection, manual topic-only mode, and
   });
   assert.equal(manualBuilt.sourceMode, 'manual');
   assert.equal(manualBuilt.audit.isManualMode, true);
-  assert.equal(manualBuilt.audit.readinessScore, 100);
-  assert.equal(manualBuilt.audit.readinessLevel, 'strong');
+  assert.equal(manualBuilt.audit.readinessScore, 25);
+  assert.equal(manualBuilt.audit.readinessLevel, 'weak');
   assert.equal(manualBuilt.isLarge, false);
   assert.ok(manualBuilt.charCount < 48_000);
   assert.ok(manualBuilt.prompt.includes('Manual Topic-Only'));

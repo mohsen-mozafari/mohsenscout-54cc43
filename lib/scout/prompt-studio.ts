@@ -102,6 +102,8 @@ export interface ResolvedTwoFileAuditPair {
     | 'missing_cosy_headers_in_box2'
     | 'primary_already_combined';
   pairErrorFa?: string;
+  wasAutoSwapped?: boolean;
+  swappedNoticeFa?: string;
 }
 
 /**
@@ -164,6 +166,9 @@ export function resolveTwoFileAuditPair(
         cleanScriptText: cleanFromPair.cleanText || pairTrim,
         cosyVoiceScriptText: cosyPrimary.text || primaryTrim,
         hasBothFiles: true,
+        wasAutoSwapped: true,
+        swappedNoticeFa:
+          'کادر اول (CosyVoice) و کادر دوم (Clean TTS) جابه‌جا وارد شده بودند و به‌صورت خودکار جابه‌جا شدند؛ لطفاً پیش از تأیید نهایی صحت دو فایل را بررسی کنید.',
       };
     }
     if (!pairIsCosy) {

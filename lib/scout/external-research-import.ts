@@ -2595,7 +2595,7 @@ export function validateAndImportScriptAuditResponse(params: {
       `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با humanAuthenticityScore پایین (${parsed.data.humanAuthenticityScore}) هم‌خوانی ندارد.`,
     );
   }
-  if (criticalIssuesCount >= 2 && parsed.data.overallScore >= 90) {
+  if (criticalIssuesCount >= 1 && parsed.data.overallScore >= 90) {
     consistencyErrors.push(
       `تناقض ممیزی: با وجود ${criticalIssuesCount} خطای بحرانی، امتیاز کل ${parsed.data.overallScore} نمی‌تواند ۹۰ یا بالاتر باشد.`,
     );
@@ -2663,7 +2663,7 @@ export function validateAndImportScriptAuditResponse(params: {
     (i) =>
       i.severity === 'critical' &&
       i.category === 'cosyvoice' &&
-      /parity|mismatch|missing|extra|\[PAUSE\]|هم[‌\s]?ترازی|عدم تطابق|جا ?افتاده|اضافه/i.test(
+      /parity|mismatch|missing|extra|\[PAUSE\]|\[breath\]|\[quick_breath\]|\[sigh\]|\[laughter\]|<\/?strong>|tag\s+leak|metadata\s+leak|leaked?\s+into|هم[‌\s]?ترازی|عدم تطابق|جا ?افتاده|اضافه|نشت\s*(?:تگ|متادیتا)/i.test(
         `${i.title ?? ''} ${i.titleFa ?? ''} ${i.detail ?? ''} ${i.detailFa ?? ''}`,
       ),
   );

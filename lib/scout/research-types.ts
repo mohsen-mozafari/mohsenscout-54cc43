@@ -579,10 +579,10 @@ export interface ChannelAnalyzedVideoSummary {
   videoId: string;
   title: string;
   publishedAt: string;
-  durationSeconds: number;
-  viewCount: number;
-  viewsPerDay: number;
-  outlierRatio: number;
+  durationSeconds: number | null;
+  viewCount: number | null;
+  viewsPerDay: number | null;
+  outlierRatio: number | null;
   contentType: 'Long' | 'Short';
 }
 

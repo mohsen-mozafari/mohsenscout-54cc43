@@ -1306,6 +1306,12 @@ export function synthesizeFourEngineBrain(params: {
   }
 
   // 4. Channel Analyzer metrics
+  const relevantChannelIds = new Set<string>();
+  for (const v of videoMap.values()) {
+    if (v.channelId && v.coherenceScore >= 25) {
+      relevantChannelIds.add(v.channelId.trim().toLowerCase());
+    }
+  }
   const chList = snapshot.channelAnalyzer.channels;
   let chRel = 0;
   let chNoise = 0;
@@ -1318,13 +1324,17 @@ export function synthesizeFourEngineBrain(params: {
       channel: ch.title,
       views: ch.medianViews,
     });
-    const isUnpopulatedChannelRecord =
-      safeOutliers.length === 0 && !sc.reasons.includes('off_topic_or_shorts_noise');
-    const adjustedScore = isUnpopulatedChannelRecord ? Math.max(sc.score, 45) : sc.score;
-    chScoreSum += adjustedScore;
-    if (sc.isRelevant || adjustedScore >= 25) chRel += 1;
-    else if (sc.isNoise && !isUnpopulatedChannelRecord) chNoise += 1;
-    recordChannelAppearance(ch.channelId, ch.title, 'channelAnalyzer', adjustedScore + 15);
+    const hasCorroboratedRelevantVideo =
+      safeOutliers.length === 0 &&
+      relevantChannelIds.has((ch.channelId ?? '').trim().toLowerCase());
+    const effectiveScore = hasCorroboratedRelevantVideo ? Math.max(sc.score, 45) : sc.score;
+    chScoreSum += effectiveScore;
+    if (sc.isRelevant || effectiveScore >= 25) {
+      chRel += 1;
+      recordChannelAppearance(ch.channelId, ch.title, 'channelAnalyzer', effectiveScore + 15);
+    } else if (sc.isNoise && !hasCorroboratedRelevantVideo) {
+      chNoise += 1;
+    }
     for (const o of safeOutliers.slice(0, 5)) {
       const osc = scoreCandidateCoherence(profile, {
         title: o.title,

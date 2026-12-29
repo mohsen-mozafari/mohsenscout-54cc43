@@ -516,10 +516,10 @@ export interface ScientificSourceClassification {
 }
 
 const VERIFIED_INSTITUTIONAL_HOST_RE =
-  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|caltech\.edu|mit\.edu|harvard\.edu|stanford\.edu|cam\.ac\.uk|ox\.ac\.uk|ethz\.ch|mpg\.de|csiro\.au|seti\.org|bigear\.org|iau\.org|noaa\.gov|jaxa\.jp|asc-csa\.gc\.ca|nist\.gov|almaobservatory\.org|nature\.com|science\.org|aaas\.org|iop\.org|iopscience\.iop\.org|oup\.com|academic\.oup\.com|springer\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org)$/i;
+  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|caltech\.edu|mit\.edu|harvard\.edu|stanford\.edu|cam\.ac\.uk|ox\.ac\.uk|ethz\.ch|mpg\.de|csiro\.au|seti\.org|bigear\.org|iau\.org|noaa\.gov|jaxa\.jp|asc-csa\.gc\.ca|nist\.gov|almaobservatory\.org|nature\.com|science\.org|aaas\.org|iop\.org|iopscience\.iop\.org|oup\.com|academic\.oup\.com|springer\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org|royalsocietypublishing\.org|onlinelibrary\.wiley\.com|cell\.com|sciencedirect\.com|annualreviews\.org)$/i;
 
 const PEER_REVIEWED_JOURNAL_HOST_RE =
-  /(?:^|\.)(?:nature\.com|science\.org|aaas\.org|iop\.org|iopscience\.iop\.org|aps\.org|springer\.com|oup\.com|academic\.oup\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|agu\.org|pnas\.org)$/i;
+  /(?:^|\.)(?:nature\.com|science\.org|aaas\.org|iop\.org|iopscience\.iop\.org|aps\.org|springer\.com|oup\.com|academic\.oup\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|agu\.org|pnas\.org|royalsocietypublishing\.org|onlinelibrary\.wiley\.com|cell\.com|sciencedirect\.com|annualreviews\.org)$/i;
 
 export function isVerifiedInstitutionalHost(host: string): boolean {
   const clean = host
@@ -617,9 +617,13 @@ export function classifyScientificWebSource(src: {
     }
   }
 
+  const isVerifiedJournalHost = isPeerReviewedJournalHost(host);
   if (
-    (normalizedSourceType === 'institutional' || normalizedSourceType === 'primary') &&
+    (normalizedSourceType === 'institutional' ||
+      normalizedSourceType === 'primary' ||
+      normalizedSourceType === 'peer_reviewed') &&
     !hasVerifiedInstitutionalHost &&
+    !isVerifiedJournalHost &&
     !hasJournalDoi
   ) {
     const prevType = normalizedSourceType;
@@ -627,6 +631,12 @@ export function classifyScientificWebSource(src: {
     peerReviewed = false;
     const downgradeFa = `دامنه (${host || label}) در فهرست مراجع نهادی/علمی تأییدشده نیست و از «${prevType}» به «${normalizedSourceType}» تنزل داده شد.`;
     const downgradeEn = `Host (${host || label}) is not a verified institutional/academic domain and was downgraded from "${prevType}" to "${normalizedSourceType}".`;
+    adjustedReasonFa = adjustedReasonFa ? `${adjustedReasonFa} ${downgradeFa}` : downgradeFa;
+    adjustedReasonEn = adjustedReasonEn ? `${adjustedReasonEn} ${downgradeEn}` : downgradeEn;
+  } else if (peerReviewed && !isVerifiedJournalHost && !hasJournalDoi) {
+    peerReviewed = false;
+    const downgradeFa = `دامنه (${host || label}) ژورنال داوری‌شده تأییدشده نیست و فاقد DOI معتبر است؛ به‌صورت peerReviewed: false اصلاح شد.`;
+    const downgradeEn = `Host (${host || label}) is not a verified peer-reviewed journal host and lacks a valid journal DOI; normalized to peerReviewed: false.`;
     adjustedReasonFa = adjustedReasonFa ? `${adjustedReasonFa} ${downgradeFa}` : downgradeFa;
     adjustedReasonEn = adjustedReasonEn ? `${adjustedReasonEn} ${downgradeEn}` : downgradeEn;
   }

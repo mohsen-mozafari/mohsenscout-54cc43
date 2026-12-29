@@ -781,6 +781,8 @@ void test('Prompt Builder — supports all 3 modes, 4 tones, anti-hallucination 
       assert.ok(
         built.prompt.includes('single sharpest paradox, anomaly, or counterintuitive visual fact'),
       );
+    } else if (modeEntry.id === 'titles') {
+      assert.ok(built.prompt.includes('PACKAGING & VIRAL SUB-TOPIC PROTOCOL (NO FULL SCRIPT)'));
     } else {
       assert.ok(
         built.prompt.includes(

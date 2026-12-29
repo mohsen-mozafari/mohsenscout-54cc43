@@ -439,8 +439,8 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
  * Performs zero quality scoring or script auditing.
  */
 const CLEAN_TTS_INLINE_TAG_RE =
-  /\*{0,2}\[(?:B-ROLL|ON-SCREEN\s*TEXT|SFX|PAUSE|MUSIC\s*SHIFT|PATTERN\s*INTERRUPT|EVIDENCE\s*OVERLAY|COSYVOICE|INSTRUCTION|OBSERVED\s*IMAGE|MEASURED\s*DATA|MODEL\s*\/?\s*SIMULATION|ARTIST'?S?\s*CONCEPT|RECONSTRUCTION|CUT|VISUAL|CHAPTER|SCENE|NOTE|BREATH|QUICK_BREATH|SIGH|COUGH|HISSING|VOCALIZED-NOISE|LIPSMACK|CLUCKING|NOISE|LAUGHTER)(?:[:\s][^\]]*)?\]\*{0,2}/gi;
-const CLEAN_TTS_HTML_TAG_RE = /<\/?(?:strong|em|b|i|laughter|span|div|br)\b[^>]*>/gi;
+  /\*{0,2}\[(?:B-ROLL|ON-SCREEN\s*TEXT|SFX|PAUSE|MUSIC\s*SHIFT|PATTERN\s*INTERRUPT|EVIDENCE\s*OVERLAY|COSYVOICE|INSTRUCTION|OBSERVED\s*IMAGE|MEASURED\s*DATA|MODEL\s*\/?\s*SIMULATION|ARTIST'?S?\s*CONCEPT|RECONSTRUCTION|CUT|VISUAL|CHAPTER|SCENE|NOTE|BREATH|QUICK_BREATH|SIGH|LAUGHTER|COUGH|HISSING|VOCALIZED-NOISE|LIPSMACK|CLUCKING|NOISE)(?:[:\s][^\]]*)?\]\*{0,2}/gi;
+const CLEAN_TTS_HTML_TAG_RE = /<\/?(?:strong|laughter|em|b|i|span|div|br)\b[^>]*>/gi;
 
 function sanitizeCleanTtsText(raw: string): { text: string; strippedCount: number } {
   const originalLen = raw.length;
@@ -651,12 +651,14 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
     .trim();
 
   if (!didStrip || !candidate) {
+    const rawSanitized = sanitizeCleanTtsText(normalized);
     return {
-      cleanText: normalized,
-      extracted: false,
-      extractionMode: 'raw',
-      strippedReasonsFa: [],
-      strippedChars: 0,
+      cleanText: rawSanitized.text || normalized,
+      extracted: rawSanitized.strippedCount > 0,
+      extractionMode: rawSanitized.strippedCount > 0 ? 'stripped_meta' : 'raw',
+      strippedReasonsFa:
+        rawSanitized.strippedCount > 0 ? ['تگ‌های تولیدی/غیرگفتاری از فایل تمیز TTS پاک شدند'] : [],
+      strippedChars: rawSanitized.strippedCount,
     };
   }
 

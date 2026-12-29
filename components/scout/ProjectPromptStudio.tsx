@@ -1573,11 +1573,13 @@ export function ProjectPromptStudio({
     const persianSourceNotice = hasPersianSourcesInAudit
       ? ' · توجه: بخشی از منابع/ادعاها فارسی بود و با برچسب مرجع غیرانگلیسی ارسال شد'
       : '';
+    const swapNotice = resolvedPair.swappedNoticeFa ? ` · ${resolvedPair.swappedNoticeFa}` : '';
     const bundleDesc =
       (hasBothFiles
         ? 'هر ۲ فایل خام (Clean TTS + CosyVoice) + ممیزی ۱۲بعدی با جستجوی زنده AI خارجی (بدون بررسی آفلاین)'
         : 'اسکریپت خام + ممیزی ۱۲بعدی با جستجوی زنده AI خارجی (بدون بررسی آفلاین)') +
-      persianSourceNotice;
+      persianSourceNotice +
+      swapNotice;
     patchStudioRuntime(targetProjectId, { scriptAuditImportOpen: true });
     try {
       await runStudioConcurrentTask({
@@ -1707,11 +1709,10 @@ export function ProjectPromptStudio({
           return;
         }
         const hashFallbackNote =
-          stampedHash && !reportedHash ? ' · هش توسط AI اعلام نشده (به‌صورت مرجع ثبت شد)' : '';
-        const importedResult = {
-          ...res.result,
-          ...(!reportedHash && stampedHash ? { auditedContentHash: stampedHash } : {}),
-        };
+          stampedHash && !reportedHash
+            ? ' · هش توسط AI اعلام نشده (پیش از اعمال اصلاحات، نسخه فایل را دستی بررسی کنید)'
+            : '';
+        const importedResult = { ...res.result };
         const staleImportWarning = isOlderRequest
           ? ' · توجه: این پاسخ مربوط به بسته requestId قدیمی‌تر است و ممکن است منقضی (Stale) باشد'
           : '';
@@ -2739,6 +2740,12 @@ export function ProjectPromptStudio({
                   accessibilityState={{ selected }}
                   onPress={() => {
                     setMode(entry.id);
+                    if (
+                      (entry.id === 'titles' || entry.id === 'audit') &&
+                      (workflowChoice === 'phase1' || workflowChoice === 'phase2')
+                    ) {
+                      setWorkflow('single');
+                    }
                     resetFeedback();
                   }}
                   style={[styles.modeTile, selected && styles.modeTileActive]}

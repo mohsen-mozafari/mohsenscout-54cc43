@@ -1,0 +1,403 @@
+================================================================================
+گزارش حمله و ممیزی انتها به انتهای تیم قرمز (Red-Team Research & Prompt Audit)
+پروژه: mohsenscout-54cc43 (بخش تحقیق، پرامپت نهایی، سناریو، وایرالیتی، هیومنایز و TTS)
+تاریخ گزارش: 2026-12-25
+وضعیت اعمال اصلاحات: فقط گزارش (هیچ‌یک از باگ‌های تیم قرمز در کد اصلاح نشده‌اند)
+تذکر: تغییرات UI بخش اول (حذف دکمه‌های «ادامه به تنظیمات پرامپت» و «مشاهده خروجی و تست» + دکمه کپی جفت آن) قبلاً اعمال و راستی‌آزمایی شده‌اند (Lint: 0 خطا، TypeScript: 0 خطا، Test: 293/294 پاس).
+================================================================================
+
+۱. خلاصه مدیریتی و آمار یافته‌ها
+--------------------------------------------------------------------------------
+در این حمله شبیه‌سازی‌شده انتها به انتها، یک موضوع دلخواه (مثال: «sun» و سپس تغییر نام به «Europa») از مرحله ۱ (Discovery) تا مرحله ۲ (۴ موتور محلی)، مرحله ۳ (Stage B Curation)، مرحله ۴ (دروازه تکمیل / Follow-up)، ساخت پرامپت نهایی، تولید سناریو و ممیزی کیفیت از نظر وایرال شدن، هیومنایز، دقت علمی و سازگاری دوفایلی CosyVoice 3 به چالش کشیده شد.
+
+مجموع یافته‌های تأییدشده در کد واقعی: ۵۱ باگ
+- بحرانی (CRITICAL): 7
+- بالا (HIGH): 25
+- متوسط (MEDIUM): 16
+- پایین (LOW): 3
+
+موارد امن و درست پیاده‌سازی‌شده (برای جلوگیری از خطای مثبت کاذب):
+- قواعد WP:AISIGNS puffery و تضاد فرمولی (negative parallelism) در SHARED_AI_CLICHE_RULES داخل فایل lib/scout/channel-blueprint.ts (خطوط 960، 1050، 1057، 1079، 1099) وجود دارند و فعال‌اند.
+- buildProjectPrompt در مسیر کامل هویت کانال و قواعد CosyVoice را قفل می‌کند.
+- Stage B در صورت qualityPassed: true مقدار relevantCount را تطبیق می‌دهد.
+
+
+۲. شبیه‌سازی حمله انتها به انتها (Walkthrough)
+--------------------------------------------------------------------------------
+1) ایجاد پروژه «sun» (خالی: 0 خبر، 0 ویدئو) و صدور بسته Stage 1:
+   - حتی روی پروژه کاملاً خالی، پرامپت خروجی همین حالا 6,248 کلمه / 45,111 کاراکتر (94 درصد سقف 48,000 کاراکتر) را مصرف کرده است (باگ #39).
+   - اگر کاربر موضوع را به «Europa» تغییر نام دهد و بسته Stage 1 جدید بسازد، ensureBaseSession اثر انگشت جدید را روی نشست قدیمی «sun» می‌چسباند و داده‌های قدیمی (plan، snapshot، audit، externalSources) را نگه می‌دارد (باگ #1).
+
+2) وارد کردن پاسخ JSON مرحله ۱ (Discovery):
+   - با دستکاری یا خطای ساختاری در کلیدهای اثر انگشت ذخیره‌شده، fingerprintMatches به‌صورت fail-open مقدار true برمی‌گرداند (باگ #2).
+   - اگر pythonScout حذف شده باشد، topic فارسی خام کاربر بدون اعتبارسنجی انگلیسی وارد پلن می‌شود (باگ #24).
+   - opportunityRadar قید hardConstraints.maxDays را نادیده می‌گیرد (باگ #23).
+   - آدرس یک ویدئو (watch?v=...) به‌عنوان هدف کانال پذیرفته می‌شود (باگ #29).
+
+3) اجرای ۴ موتور محلی (Stage 2) و چندوظیفگی (Multitasking):
+   - اگر کلید YouTube API وجود نداشته باشد، Override باز هم می‌تواند دروازه را عبور داده و sufficiencyMet = true بسازد (باگ #9).
+   - یک خطای 403 غیرمربوط به سهمیه (مثلاً کانال خصوصی) تمام تحلیل کانال‌های سالم بعدی را متوقف می‌کند (باگ #14).
+   - خطای کوئری‌های fan-out در سکوت با وضعیت complete پنهان می‌شود (باگ #15).
+   - در حین اجرای پس‌زمینه (30 تا 90 ثانیه)، تغییر Override یا یادداشت کاربر با closure قدیمی بازنویسی و گم می‌شود (باگ #12).
+
+4) ممیزی Stage B (مرحله ۳) و Follow-up (مرحله ۴):
+   - در Python Scout می‌توان یک ویدئو را با py_row_1 رد کرد و همزمان با videoId آن را انتخاب نمود و در پوشش موتورها دوبار شمرد (باگ #22).
+   - اجرای Follow-up با onlyEngines: ['youtubeSearch'] کل آرایه قبلی YouTube Search را به‌جای ادغام پاک می‌کند؛ و بازممیزی (pendingRecuration) تمام منابع وب و ادعاهای اضافه‌شده توسط Follow-up را کامل می‌شوید (باگ #11).
+   - پاسخ Stage C Follow-up اصلاً بدون دریافت snapshot اعتبارسنجی می‌شود؛ پس ارجاعات جعلی factClaims[].evidenceRefs و شناسه‌های غیرواقعی rejectedRecords بدون خطا عبور می‌کنند (باگ #21).
+   - منابع تکراری با پارامتر utm_source جداگانه شمرده می‌شوند (باگ #27) و یادداشت انگلیسی completenessNote نادیده گرفته می‌شود (باگ #28).
+
+5) ساخت پرامپت نهایی:
+   - با داده واقعی ۴ موتور + ترانسکریپت + منابع Stage B، حجم پرامپت به‌راحتی به 80k تا 150k+ کاراکتر می‌رسد و هشدار LARGE_PROMPT_CHAR_LIMIT فقط یک پرچم boolean است و هیچ هرس/بودجه‌بندی انجام نمی‌دهد -> خطر شدید Lost-in-the-Middle و حذف قواعد TTS توسط AI (باگ #39).
+   - liveGateBanner در buildProjectPrompt بدون currentFingerprint صدا زده می‌شود، پس هیچ‌وقت ناهماهنگی اثر انگشت را هشدار نمی‌دهد (باگ #40).
+
+6) ممیزی سناریو، وایرالیتی، هیومنایز و دوفایلی CosyVoice 3:
+   - کلیک‌بیت کلاسیک «scientists don't want you to know» به‌دلیل تایپوی تکراری want در regex اصلاً کشف نمی‌شود (باگ #44).
+   - یک فایل با بیش از ۶۰ هشتگ (که یوتیوب تمام هشتگ‌هایش را باطل می‌کند!) همچنان ok: true می‌گیرد (باگ #45).
+   - آوردن فقط یک کلمه مثل «measured» یا «telescope» در یک سناریوی ۲۰۰۰ کلمه‌ای، بررسی احتیاط علمی (hedging) کل سناریو را از کار می‌اندازد (باگ #46).
+   - استفاده از تگ‌های استاندارد [quick_breath] یا [sigh] باعث خطای کاذب بحرانی exact-text-mismatch می‌شود (باگ #47).
+   - شروع شدن یک خط نریشن با ساعت مثل «12:00 midnight arrived...» ادامه متن گویندگی را قطع می‌کند (باگ #48).
+
+
+۳. فهرست کامل باگ‌های تأییدشده (بخش A تا F)
+--------------------------------------------------------------------------------
+
+=== بخش A: گاردهای خط لوله، ماشین وضعیت و داده‌های کهنه ===
+
+[CRITICAL] #1 — Cross-Topic Fingerprint Hijack / Data Contamination
+- محل: components/scout/ManualResearchPipelineCard.tsx:572-582, 681-686 (ensureBaseSession)
+- سازوکار: هنگام تغییر نام پروژه (مثلاً sun به Europa) و صدور بسته جدید Stage 1، تابع ensureBaseSession مقدار projectFingerprint و researchFingerprint جدید را روی نشست قدیمی sun می‌زند اما plan، researchSnapshot، audit و externalSources قبلی را پاک نمی‌کند.
+- اثر: آلودگی کامل موضوع و فریب دادن گاردهایی که به session.researchFingerprint اعتماد می‌کنند.
+- اصلاح پیشنهادی (اعمال نشده): ریست یا ایزوله‌سازی کامل نشست جدید هنگام تغییر researchFingerprint.
+
+[CRITICAL] #2 — Fail-Open on Missing Fingerprints
+- محل: lib/scout/pipeline-guard.ts:109-120 (fingerprintMatches)
+- سازوکار: خط 114 می‌گوید if (!storedProjectFp && !storedResearchFp) return true; — اگر هر دو اثر انگشت ذخیره‌شده خالی، خراب یا حذف شده باشند، بررسی کهنگی با موفقیت کاذب عبور می‌کند.
+- اثر: دور زدن محافظت داده کهنه و عبور داده بدون هویت معتبر.
+- اصلاح پیشنهادی (اعمال نشده): در حالت missing هر دو fingerprint مقدار false برگردانده شود (fail-closed).
+
+[HIGH] #3 — Cross-Field Fingerprint Leak
+- محل: lib/scout/pipeline-guard.ts:220-225 (verifyStage1Authorization)
+- سازوکار: plan.approvedFingerprint را با session.researchFingerprint مقایسه می‌کند (نه اثر انگشت خود plan). پس از بازنویسی ensureBaseSession، یک plan کهنه مربوط به موضوع قبلی به‌دلیل تطابق session.researchFingerprint معتبر تشخیص داده می‌شود.
+- اثر: مجوز اجرای ۴ موتور با پلن موضوع اشتباه.
+- اصلاح پیشنهادی (اعمال نشده): مقایسه مستقیم اثر انگشت خود plan با currentFingerprint.
+
+[HIGH] #4 — Clock-Skew / Same-Millisecond Bypass
+- محل: lib/scout/pipeline-guard.ts:238-253 (verifyStage1Authorization)
+- سازوکار: تنها از مقایسه زمانی Date.parse(latestPkg.createdAt) > Date.parse(latestImport.importedAt) استفاده می‌کند.
+- اثر: عملیات‌های هم‌میلی‌ثانیه یا عقب‌رفتن ساعت دستگاه باعث ابطال نشدن Import قدیمی Stage 1 پس از صدور بسته Discovery جدید می‌شود.
+- اصلاح پیشنهادی (اعمال نشده): مقایسه requestId/شماره توالی یکنواخت علاوه بر timestamp.
+
+[HIGH] #5 — Unchecked Follow-up Package Linkage
+- محل: lib/scout/pipeline-guard.ts:315-324 (verifySnapshotLinkage)
+- سازوکار: snapshot.planRequestId را با هر import قدیمی معتبر followup مطابقت می‌دهد، بدون اینکه چک کند آخرین import باشد یا رکورد package متناظر در session.packages داشته باشد.
+- اثر: اتصال snapshot به یک درخواست منقضی یا یتیم.
+- اصلاح پیشنهادی (اعمال نشده): الزامی کردن تطابق با آخرین بسته و آخرین import معتبر followup.
+
+[HIGH] #6 — Curation Provenance Missing Snapshot Binding
+- محل: lib/scout/pipeline-guard.ts:477-486 vs 426-437
+- سازوکار: اعتبار ممیزی Stage 3 فقط requestId و fingerprint را بررسی می‌کند و وابستگی به snapshot.planRequestId یا snapshot.capturedAt جاری را چک نمی‌کند.
+- اثر: یک پاسخ Stage B قدیمی برای همان fingerprint می‌تواند روی یک snapshot جدیدتر قفل مرحله 3/4 را باز کند (اگر pendingRecuration ست نشده باشد).
+- اصلاح پیشنهادی (اعمال نشده): قفل کردن بسته ممیزی به snapshotId/capturedAt/planRequestId جاری.
+
+[HIGH] #7 — curationRound Counts Imports Across All Fingerprints
+- محل: components/scout/ManualResearchPipelineCard.tsx:700, 876
+- سازوکار: شمارش importهای معتبر curation بدون فیلتر کردن fingerprint انجام می‌شود.
+- اثر: در موضوع جدید/تغییرنام‌یافته، شمارنده curationRound از 1 شروع نمی‌شود و دائماً به 2، 3 و بالاتر شیفت می‌خورد.
+- اصلاح پیشنهادی (اعمال نشده): فیلتر بر اساس fingerprint جاری پیش از محاسبه round.
+
+[HIGH] #8 — evaluateLocalCompletenessGate Ignores researchFingerprint
+- محل: lib/scout/research-coordinator.ts:1561-1572
+- سازوکار: مقایسه مستقیم session.projectFingerprint !== params.currentFingerprint و session.plan.approvedFingerprint !== params.currentFingerprint بدون در نظر گرفتن تفاوت نسخه r1 و v2.
+- اثر: خطای کاذب fingerprintMismatch = true و stage1Unapproved = true در تنظیمات غیرمرتبط با تحقیق.
+- اصلاح پیشنهادی (اعمال نشده): استفاده از helper مشترک fingerprintMatches با تفکیک researchFingerprint.
+
+[HIGH] #9 — Override Bypasses Missing YouTube API Key
+- محل: lib/scout/research-coordinator.ts:1875-1882, 1939
+- سازوکار: در حالت !hasApiKey وضعیت incomplete و پیام خطای نبود کلید نمایش داده می‌شود، اما چون nonOverridableBlocker فعال نشده، hasValidOverride = true می‌تواند sufficiencyMet = true را با 0 رکورد محلی تحمیل کند.
+- اثر: عبور از دروازه تکمیل و تولید پرامپت نهایی بدون هیچ داده واقعی یوتیوب.
+- اصلاح پیشنهادی (اعمال نشده): غیرقابل‌دورزدن (non-overridable) کردن نبود کلید API یا ثبت صریح هشدار صفر رکورد.
+
+[MEDIUM] #10 — Heuristic isAndroid False-Positive on Web
+- محل: lib/scout/research-coordinator.ts:1459-1468
+- سازوکار: وقتی params.isAndroid ارسال نشده، شرط session?.plan.pythonScout.enabled === true را معادل اندروید می‌گیرد.
+- اثر: اگر AI خارجی به‌اشتباه در نسخه وب pythonScout.enabled: true برگرداند، دروازه به‌غلط خطای gap_python_android می‌دهد.
+- اصلاح پیشنهادی (اعمال نشده): تشخیص پلتفرم صرفاً از Platform.OS یا ورودی صریح caller.
+
+
+=== بخش B: از دست رفتن چرخه‌ای داده در Follow-up/Re-Curation و Multitasking ===
+
+[CRITICAL] #11 — Catastrophic Follow-up Data-Loss Loop
+- محل: lib/scout/research-coordinator.ts:1416-1426 + components/scout/ManualResearchPipelineCard.tsx:899, 945, 1383
+- سازوکار:
+  1) اجرای Stage C Follow-up با onlyEngines: ['youtubeSearch'] (یا Radar/Python) کل آرایه قبلی همان موتور را جایگزین می‌کند نه ادغام (فقط channelAnalyzer ادغام می‌شود).
+  2) videoIntelligence هر زمان خروجی غیرخالی داشت، کل prev.videoIntelligence را پاک می‌کند.
+  3) در بازممیزی (pendingRecuration)، خط 899 مقدار mergedExternal = [...res.externalSources] تمام منابع وب اضافه‌شده در Follow-up را می‌شوید و خط 945 مقدار audit: res.audit تمام factClaims، gapProgress و اصلاحات episodeBrief مربوط به Follow-up را پاک می‌کند.
+- اثر: از دست رفتن واقعی و برگشت‌ناپذیر داده‌های تحقیق هنگام تلاش برای تکمیل شکاف‌ها.
+- اصلاح پیشنهادی (اعمال نشده): ادغام dedup-محور برای تمام موتورها و نگهداری منابع/ادعاهای معتبر Follow-up هنگام بازممیزی.
+
+[HIGH] #12 — Stale Closure Overwrites During Background Runs
+- محل: components/scout/ManualResearchPipelineCard.tsx:1349-1364, 1408-1443
+- سازوکار: handleRunEngines مقادیر baseSnapshotAtStart، baseAuditAtStart، baseExternalAtStart، baseOverrideAtStart و... را در لحظه شروع قفل می‌کند و در پایان اجرای 30 تا 90 ثانیه‌ای همان مقادیر را روی state جدید بازنویسی می‌کند.
+- اثر: تغییرات کاربر در حین اجرای پس‌زمینه (Override، یادداشت و تغییر وضعیت) بی‌سروصدا پاک می‌شوند.
+- اصلاح پیشنهادی (اعمال نشده): خواندن آخرین وضعیت نشست از ref/store در لحظه commit و merge میدانی.
+
+[MEDIUM] #13 — Channel Analyzer maxTotal & hasNewFollowupTargets Edge Case
+- محل: lib/scout/research-coordinator.ts:1106-1118
+- سازوکار: سقف maxTotal را روی Math.min(10, plan.channelAnalyzerTargets.length) می‌بندد و ادغام در خطوط 1392-1396 به slice(0, 10) محدود است.
+- اثر: احتمال حذف خاموش کانال‌های قدیمی با ارزش وقتی کانال‌های جدید Follow-up اضافه می‌شوند.
+- اصلاح پیشنهادی (اعمال نشده): اولویت‌بندی صریح یا افزایش کنترل‌شده سقف با اطلاع‌رسانی در گزارش.
+
+[HIGH] #14 — Broad /quota|daily limit|403/i Aborts All Channels
+- محل: lib/scout/research-coordinator.ts:1160-1163
+- سازوکار: هر خطای حاوی 403 (حتی دسترسی غیرمجاز یا کانال خصوصی یک کانال خاص) پرچم quotaStopped = true را روشن می‌کند و حلقه تحلیل تمام کانال‌های سالم و پشتیبان را می‌شکند.
+- اثر: از دست رفتن بخش بزرگی از داده تحلیل کانال‌ها به‌خاطر یک کانال خطادار.
+- اصلاح پیشنهادی (اعمال نشده): تفکیک reason خطای quotaExceeded در پاسخ YouTube API از 403 عمومی.
+
+[MEDIUM] #15 — Fan-Out Failures Silently Marked complete
+- محل: lib/scout/research-coordinator.ts:696-705, 859-865
+- سازوکار: کوئری‌های fan-out با maxRetries: 0 اجرا می‌شوند؛ اگر روی 429/500 یا پایان سهمیه شکست بخورند و فقط کوئری اصلی >=1 نتیجه دهد، وضعیت موتور همچنان complete گزارش می‌شود.
+- اثر: پنهان ماندن شکست جزئی و خطای پوشش در Stage B و دروازه تکمیل.
+- اصلاح پیشنهادی (اعمال نشده): ثبت صریح partial و فهرست کوئری‌های ناموفق در executionLog و وضعیت موتور.
+
+[MEDIUM] #16 — Radar Recovery Wipes Merged Fan-Out Candidates
+- محل: lib/scout/research-coordinator.ts:915-936
+- سازوکار: در حالت radarNoiseOnly، مقدار asyncResults.radarAnalysis = recovered.value کل کاندیداها و سیگنال‌های ادغام‌شده fan-out قبلی را پاک می‌کند (برخلاف YouTube Search که در خطوط 764-768 حفظ/prepend می‌کند).
+- اثر: کاهش کیفیت و تنوع سیگنال‌های وایرال رادار فرصت.
+- اصلاح پیشنهادی (اعمال نشده): ادغام نتیجه بازیابی با کاندیداهای قبلی به‌جای جایگزینی کامل.
+
+[MEDIUM] #17 — Blind Persian Regex Stripping
+- محل: lib/scout/research-coordinator.ts:567-597, 676-680, 838-841
+- سازوکار: حروف فارسی را با فاصله جایگزین می‌کند و عملگرها/گیومه‌های یتیم (" ", OR, ()) باقی می‌گذارد، بدون اینکه adjusted: true یا هشداری ثبت کند.
+- اثر: خراب شدن کوئری‌های ارسالی به YouTube API و نتایج بی‌ربط یا صفر.
+- اصلاح پیشنهادی (اعمال نشده): پاک‌سازی ساختاری عملگرهای معلق و اعلام صریح adjusted: true.
+
+[MEDIUM] #18 — Quota Undercounting & Silent Subscriber Failures
+- محل: lib/scout/research-coordinator.ts:399-405, 431-442, 518-526
+- سازوکار: هزینه سهمیه فقط روی promiseهای موفق ثبت می‌شود؛ timeout بعد از دریافت درخواست توسط گوگل باعث آزادسازی رزرو با هزینه 0 می‌شود. همچنین خطای fetchChannelSubscribers بی‌سروصدا بلعیده می‌شود و viewsPerSub بدون هشدار به null می‌افتد.
+- اثر: تخمین غلط سهمیه مصرفی و نبود امتیاز outlier واقعی در رادار فرصت.
+- اصلاح پیشنهادی (اعمال نشده): ثبت محافظه‌کارانه سهمیه روی timeout پس از ارسال و لاگ کردن خطاهای subscriber fetch.
+
+[MEDIUM] #19 — Inline Plan Edit Skips English Check & Silently Falls Back
+- محل: components/scout/ManualResearchPipelineCard.tsx:585-629, 1334
+- سازوکار: خالی بودن opportunityRadar.query یا pythonScout.topic بی‌صدا youtubeSearch.query را کپی می‌کند (تخریب تنوع موتورها) و تایپ کوئری فارسی در ویرایش درون‌خطی از hasValidEnglishSearchQuery عبور می‌کند.
+- اثر: سوزاندن سهمیه YouTube API و کاهش کیفیت پوشش چندموتوره.
+- اصلاح پیشنهادی (اعمال نشده): اعمال همان اعتبارسنجی سخت‌گیرانه Stage 1 در ویرایش درون‌خطی.
+
+[LOW] #20 — enableEmptyQueryRecovery: false Without Inline Retry Query Hints
+- محل: components/scout/ManualResearchPipelineCard.tsx:1387
+- سازوکار: وقتی کوئری AI صفر نتیجه برمی‌گرداند، کاربر فقط عدد 0 می‌بیند و هیچ پیشنهاد اصلاح کوئری درون‌خطی نمایش داده نمی‌شود.
+- اثر: افت UX و سردرگمی در اصلاح جستجو.
+- اصلاح پیشنهادی (اعمال نشده): نمایش کلیدواژه‌های جایگزین یا دلیل کوتاه نتیجه صفر.
+
+
+=== بخش C: صدور بسته و اعتبارسنجی JSON بدون اعتماد (Zero-Trust Import) ===
+
+[CRITICAL] #21 — Stage C Follow-up Bypasses ALL Evidence & ID Validation
+- محل: lib/scout/external-research-import.ts:1963-2090 + components/scout/ManualResearchPipelineCard.tsx:1074-1092
+- سازوکار: تابع validateAndImportFollowupResponse اصلاً پارامتر snapshot را نمی‌گیرد! ارجاعات factClaims[].evidenceRefs هیچ‌وقت در برابر knownEvidenceIds و externalSources چک نمی‌شوند و unresolvedClaimRefsCount افزایش نمی‌یابد. شناسه‌های rejectedRecords[].recordId نیز با snapshot تطبیق داده نمی‌شوند.
+- اثر: توهمات علمی AI خارجی و شناسه‌های ساختگی مستقیماً وارد بسته تحقیق نهایی و پرامپت سناریو می‌شوند.
+- اصلاح پیشنهادی (اعمال نشده): تزریق snapshot و اجرای کامل راستی‌آزمایی evidenceRef و recordId مشابه Stage B.
+
+[HIGH] #22 — Dual-ID Bypass in Python Scout (py_row_1 vs videoId)
+- محل: lib/scout/external-research-import.ts:1646-1651, 1693, 1710
+- سازوکار: pyMap یک رکورد را هم با کلید py_row_1 و هم با videoId نمایه می‌کند. AI می‌تواند py_row_1 را در rejectedRecords و videoId همان ویدئو را در selectedRecords بگذارد.
+- اثر: دور زدن کشف تعارض rejectedKeySet، انتخاب و رد همزمان یک ویدئو، و دوبارشمارش در engineCoverage.
+- اصلاح پیشنهادی (اعمال نشده): نگاشت تمام شناسه‌ها به یک کلید کانونی یکتا پیش از کشف تعارض و شمارش.
+
+[HIGH] #23 — Opportunity Radar Drops hardConstraints.maxDays
+- محل: lib/scout/external-research-import.ts:1431-1437
+- سازوکار: ytPlan.days به Math.min(..., maxDays) محدود می‌شود اما radarPlan.days قید hardConstraints.maxDays را کاملاً نادیده می‌گیرد.
+- اثر: وارد شدن ویدئوهای قدیمی خارج از بازه پروژه در رادار فرصت.
+- اصلاح پیشنهادی (اعمال نشده): clamp کردن radarPlan.days با maxDays.
+
+[HIGH] #24 — pythonScout Fallback Uses Raw Persian params.topic
+- محل: lib/scout/external-research-import.ts:1438-1445
+- سازوکار: در صورت نبود pythonScout در JSON خروجی Discovery، مقدار pythonPlan.topic به params.topic (حتی اگر فارسی باشد) برمی‌گردد و hasValidEnglishSearchQuery را دور می‌زند.
+- اثر: اجرای کوئری فارسی و افت شدید کیفیت Python Scout.
+- اصلاح پیشنهادی (اعمال نشده): اعتبارسنجی یا اجباری کردن topic انگلیسی در fallback.
+
+[HIGH] #25 — Optional engineCoverage on Empty Snapshot
+- محل: lib/scout/external-research-import.ts:1597-1605
+- سازوکار: وقتی totalSnapshotRecords === 0 است، ارائه engineCoverage حتی برای qualityPassed: true اجباری نیست.
+- اثر: عبور ممیزی «پاس‌شده» بدون گزارش شفاف پوشش صفر موتورها.
+- اصلاح پیشنهادی (اعمال نشده): اجباری کردن engineCoverage صرف‌نظر از تعداد رکوردها.
+
+[HIGH] #26 — Follow-up mergedPlan Ignores hardConstraints
+- محل: components/scout/ManualResearchPipelineCard.tsx:1046-1060
+- سازوکار: مقادیر خام res.data.youtubeSearch و res.data.opportunityRadar را مستقیم روی session.plan می‌ریزد و duration، maxDays، language و regionCode را دوباره clamp نمی‌کند.
+- اثر: نقض محدودیت‌های سخت پروژه در دورهای Follow-up.
+- اصلاح پیشنهادی (اعمال نشده): اعمال همان تابع clamp محدودیت‌های سخت Stage 1 در Follow-up.
+
+[HIGH] #27 — Follow-up Dedups Sources by Raw URL (Not canonicalUrl)
+- محل: components/scout/ManualResearchPipelineCard.tsx:1012-1014
+- سازوکار: حذف تکراری بر اساس URL خام انجام می‌شود؛ پس https://nasa.gov/article?utm_source=x و https://nasa.gov/article به‌صورت دو منبع مستقل در externalSources و webFindings ثبت می‌شوند.
+- اثر: تورم کاذب تعداد منابع علمی و شلوغی پرامپت نهایی.
+- اصلاح پیشنهادی (اعمال نشده): حذف تکراری با canonicalUrl (پاک‌سازی پارامترهای ردیابی).
+
+[HIGH] #28 — Drops English completenessNote in Follow-up
+- محل: components/scout/ManualResearchPipelineCard.tsx:1143 (و project-prompt.ts:2974)
+- سازوکار: فقط res.data.completenessNoteFa || session.audit.completenessNoteFa را می‌خواند و res.data.completenessNote انگلیسی را نادیده می‌گیرد (در حالی که پرامپت Stage C پاسخ فقط-انگلیسی می‌خواهد). مشابه همین مشکل در project-prompt.ts:2974 برای persianSummaryFa در برابر executiveSummary رخ می‌دهد.
+- اثر: گم شدن تحلیل تکمیلی و خلاصه اجرایی بعد از Follow-up.
+- اصلاح پیشنهادی (اعمال نشده): افزودن fallback دوطرفه انگلیسی/فارسی در نمایش و پرامپت.
+
+[MEDIUM] #29 — normalizeChannelTargets Accepts Any youtube.com/ URL
+- محل: lib/scout/external-research-import.ts:1150-1156
+- سازوکار: هر لینک حاوی youtube.com/ (مثل لینک یک ویدئو watch?v=... یا صفحه نتایج جستجو) را به‌عنوان هدف کانال معتبر قبول می‌کند.
+- اثر: خطای تحلیل کانال و مصرف بی‌حاصل سهمیه API.
+- اصلاح پیشنهادی (اعمال نشده): تطابق دقیق با الگوهای کانال (@handle، /channel/UC...، /c/...، /user/...).
+
+[MEDIUM] #30 — Weak hasValidEnglishSearchQuery
+- محل: lib/scout/external-research-import.ts:109-114
+- سازوکار: الگوی /[A-Za-z0-9]{2,}/ عباراتی مثل «خورشید 2026» یا «a1» را کوئری انگلیسی معتبر تشخیص می‌دهد.
+- اثر: ورود کوئری فارسی یا بی‌معنی به موتورهای جستجو.
+- اصلاح پیشنهادی (اعمال نشده): بررسی نبود کاراکتر فارسی و وجود حداقل یک واژه معنادار انگلیسی (حداقل ۳ حرف الفبایی).
+
+[MEDIUM] #31 — Incomplete & Substring-Prone Preprint Detection
+- محل: lib/scout/external-research-import.ts:1184-1192
+- سازوکار: دامنه‌های chemrxiv.org، ssrn.com، osf.io/preprints، researchsquare.com، eartharxiv.org، preprints.org و zenodo.org پوشش داده نشده‌اند؛ همچنین تست روی کل URL باعث می‌شود لینک nature.com با query param حاوی arxiv.org به‌غلط پیش‌چاپ (غیر داوری‌شده) شناخته شود.
+- اثر: خطای طبقه‌بندی دقت علمی منابع در دو جهت (مثبت و منفی کاذب).
+- اصلاح پیشنهادی (اعمال نشده): تطابق دقیق hostname و تکمیل فهرست سرورهای پیش‌چاپ.
+
+[MEDIUM] #32 — Prototype-Pollution Regex False Positive
+- محل: lib/scout/external-research-import.ts:151
+- سازوکار: الگوی /"(?:__proto__|constructor|prototype)"\s*:/i روی متن خام JSON (به‌صورت غیرحساس به حروف) اجرا می‌شود.
+- اثر: رد شدن کاذب یک پاسخ علمی مشروع که در متن نقل‌قول‌اش عبارت "prototype": آمده است.
+- اصلاح پیشنهادی (اعمال نشده): بررسی کلیدهای parse‌شده شیء JSON به‌جای regex روی رشته خام.
+
+[MEDIUM] #33 — Stage D Script Audit Accepts Contradictory Scores
+- محل: lib/scout/external-research-import.ts:2125-2168
+- سازوکار: هیچ بررسی سازگاری بین overallScore، زیرنمره‌ها، policyRiskScore و issues وجود ندارد؛ مثلاً overallScore: 99 با policyRiskScore: 0 (خطر شدید دی‌مانتایز)، وجود issueهای بحرانی و fixPromptEn خالی همه قبول می‌شوند. چک roundIndex برای جلوگیری از ورود ممیزی کهنه هم وجود ندارد.
+- اثر: دریافت امتیاز عالی کاذب روی سناریوی پرخطر.
+- اصلاح پیشنهادی (اعمال نشده): اعمال قاعده تطابق امتیاز کل با شدت issues، policyRiskScore و roundIndex.
+
+[MEDIUM] #34 — Auto-Variant Misclassification & Blank Stripped Findings
+- محل: lib/scout/external-research-package.ts:1275, 1326-1341
+- سازوکار: هر خط فایل clean_tts که با Section: یا Instruction: شروع شود به‌اشتباه cosyvoice_timed تشخیص داده می‌شود؛ همچنین stripPersianForEnglishLine در یافته‌های فارسی بولت‌های خالی تولید می‌کند.
+- اثر: ممیزی اشتباه حالت TTS و نویز در پرامپت‌های انگلیسی خروجی.
+- اصلاح پیشنهادی (اعمال نشده): شرط ترکیبی دقیق‌تر برای تشخیص حالت TTS و فیلتر کردن بولت‌های خالی پس از پاک‌سازی.
+
+[LOW] #35 — Weak Draft Validator
+- محل: lib/scout/research-brain-agent.ts:325-369 (summarizeLocalJsonDraft)
+- سازوکار: فیلدهای schemaVersion، packageType، roundIndex، channelCandidates و pythonScout را بررسی نمی‌کند.
+- اثر: هشدار ندادن پیش‌نیاز به کاربر پیش از کلیک Import.
+- اصلاح پیشنهادی (اعمال نشده): همگام‌سازی خلاصه پیش‌نمایش محلی با validator اصلی.
+
+
+=== بخش D: مغز داخلی و دقت معرفتی (Epistemic Health) ===
+
+[HIGH] #36 — Institutional Domain Regex False Positive & Missing Labs
+- محل: lib/scout/research-brain-agent.ts:58-64
+- سازوکار: /nasa\.gov|...|edu$/i روی dom || s.url اجرا می‌شود؛ پس example.com/edu و blog.com/nasa.gov-news به‌عنوان منبع معتبر NASA/آکادمیک امتیاز می‌گیرند. همزمان دامنه‌های mpg.de، cern.ch، jaxa.jp، csiro.au، springer.com، aaas.org، aps.org، cam.ac.uk، ox.ac.uk و ethz.ch پوشش ندارند.
+- اثر: وزن‌دهی غلط به منابع وبلاگی و کم‌ارزش دیدن مؤسسات معتبر جهانی.
+- اصلاح پیشنهادی (اعمال نشده): تطابق دقیق hostname با لیست به‌روز مؤسسات علمی.
+
+[HIGH] #37 — Self-Reported Epistemic Health Easily Gamed
+- محل: lib/scout/research-brain-agent.ts:76-112
+- سازوکار: به ادعای خود AI درباره peerReviewed: true، publishedAt و caveats (فقط length >= 8، پس "TBD soon" قبول است!) بدون هیچ راستی‌آزمایی مستقل DOI/URL اعتماد می‌کند. حتی اگر 100 درصد منابع پیش‌چاپ باشند فقط -10 امتیاز کسر می‌شود.
+- اثر: نمره بالای کاذب دقت علمی برای منابع ضعیف یا بررسی‌نشده.
+- اصلاح پیشنهادی (اعمال نشده): اعتبارسنجی ساختار DOI، تطابق با لیست ژورنال‌ها و جریمه متناسب با درصد پیش‌چاپ.
+
+[MEDIUM] #38 — Hardcoded Fake Scores & Broken Sum in proposeViralAnglesFromSnapshot
+- محل: lib/scout/research-brain-agent.ts:159-190
+- سازوکار: مقادیر ثابت angleScore = 9، visual2D = 8، evergreen = 8 و solo = 4 (جمعاً 29 امتیاز ثابت) به هر ویدئو داده می‌شود و breakdownFa مقادیر evergreen و solo را نمایش نمی‌دهد.
+- اثر: جمع اجزای نمایش‌داده‌شده با امتیاز کل نمی‌خواند (12 امتیاز کم در ویدئوها و 13 امتیاز در پرسش‌های مخاطب).
+- اصلاح پیشنهادی (اعمال نشده): محاسبه پویا بر اساس داده واقعی و تطابق کامل اجزای breakdown با total.
+
+
+=== بخش E: تولید پرامپت نهایی، بودجه توکن و نشت تکمیل ===
+
+[CRITICAL] #39 — Prompt Bloat / Lost-in-the-Middle
+- محل: lib/scout/project-prompt.ts:199, 3550 (به‌همراه شواهد اسکرین‌شات: 6,248w · 45,111c روی پروژه خالی!)
+- سازوکار: LARGE_PROMPT_CHAR_LIMIT = 48_000 فقط یک پرچم boolean (isLarge) است و هیچ هرس یا بودجه‌بندی توکن انجام نمی‌دهد. حتی روی پروژه خالی «sun»، متن ثابت پرامپت 94 درصد این سقف را پر کرده است. با داده ۴ موتور + ترانسکریپت + منابع Stage B حجم به 80k تا 150k+ کاراکتر می‌رسد.
+- اثر: افت شدید پیروی مدل‌های خارجی از دستورالعمل‌های حیاتی (قواعد A–Q در CosyVoice، ممنوعیت [PAUSE]، همگام‌سازی دقیق دوفایلی، کنترل ضدکلیشه).
+- اصلاح پیشنهادی (اعمال نشده): پیاده‌سازی بودجه کاراکتر بخش‌به‌بخش، فشرده‌سازی ترانسکریپت/داده‌های کم‌ارزش و نگه داشتن قواعد کلیدی در ابتدا و انتها.
+
+[HIGH] #40 — liveGateBanner Calls Gate Without currentFingerprint
+- محل: lib/scout/project-prompt.ts:3400-3406
+- سازوکار: در buildProjectPrompt، تابع evaluateLocalCompletenessGate بدون پاس دادن currentFingerprint فراخوانی می‌شود.
+- اثر: بنر هشدار داخل پرامپت نهایی هیچ‌گاه کهنگی یا عدم تطابق اثر انگشت پروژه را کشف و اعلام نمی‌کند.
+- اصلاح پیشنهادی (اعمال نشده): پاس دادن صریح currentFingerprint جاری به دروازه.
+
+[HIGH] #41 — inferredAndroid Misses Persian skippedReason
+- محل: lib/scout/project-prompt.ts:3388-3392
+- سازوکار: فقط /android build/i را تست می‌کند و عبارت فارسی «فقط روی نسخه اندروید» (که در research-coordinator.ts:1463 بررسی می‌شود) را جا می‌اندازد.
+- اثر: در نسخه وب با دلیل فارسی، پرامپت نهایی به‌غلط هشدار کاذب LIVE COMPLETENESS GATE WARNING تزریق می‌کند.
+- اصلاح پیشنهادی (اعمال نشده): همگام‌سازی بررسی دلیل skippedReason با research-coordinator.ts.
+
+[MEDIUM] #42 — Empty Failed Snapshot Suppresses Offline/Live Intel
+- محل: lib/scout/project-prompt.ts:3103-3122
+- سازوکار: شرط Boolean(researchSession?.researchSnapshot) حتی وقتی snapshot با 0 رکورد شکست خورده، تزریق offlineIntel و liveResearchSummary را خاموش می‌کند.
+- اثر: خالی‌تر شدن بی‌مورد پرامپت نهایی در شکست‌های موقت موتورها.
+- اصلاح پیشنهادی (اعمال نشده): بررسی داشتن حداقل یک رکورد معتبر علاوه بر وجود شیء snapshot.
+
+[MEDIUM] #43 — Persian previousEpisodeTitles Silently Dropped
+- محل: lib/scout/project-prompt.ts:3468-3484
+- سازوکار: regex فارسی را پاک می‌کند و هر عنوانی بدون [A-Za-z0-9]{2,} را حذف می‌نماید.
+- اثر: خاموش شدن بی‌صدای محافظت از تکرار زاویه (duplicate-angle) برای پروژه‌هایی با عنوان فارسی.
+- اصلاح پیشنهادی (اعمال نشده): حفظ عناوین فارسی یا نگهداری نگاشت انگلیسی/کلید موضوعی برای مقایسه.
+
+
+=== بخش F: ممیزی سناریو، وایرالیتی، هیومنایز و همگام‌سازی دوفایلی CosyVoice 3 ===
+
+[CRITICAL] #44 — Typo Breaks EMPTY_CLICKBAIT_RE
+- محل: lib/scout/humanizer-audit.ts:1162
+- سازوکار: regex به‌صورت scientists\s+(?:don't|do\s+not|are\s+hiding|never\s+want)\s+want\s+you\s+to\s+know نوشته شده — کلمه want دوبار تکرار شده است!
+- اثر: کلیک‌بیت‌های واقعی مثل "scientists don't want you to know" و "scientists are hiding" هیچ‌وقت تشخیص داده نمی‌شوند.
+- اصلاح پیشنهادی (اعمال نشده): اصلاح regex با حذف want تکراری و تست واحد برای تمام الگوها.
+
+[CRITICAL] #45 — validateTwoFileNarrationConsistency Returns ok: true Even With >60 Hashtags
+- محل: lib/scout/humanizer-audit.ts:2108-2121
+- سازوکار: محاسبه فیلد ok خطاهای seo-tags-cap-exceeded (>5 تگ)، seo-hashtags-cap-exceeded (حتی severity: 'critical' در >60 هشتگ که یوتیوب تمام هشتگ‌ها را بی‌اعتبار می‌کند) و missing-top-or-bottom-layout را در نظر نمی‌گیرد.
+- اثر: تأیید ظاهری بسته‌ای که از نظر SEO یوتیوب و قالب دوفایلی خراب است.
+- اصلاح پیشنهادی (اعمال نشده): گنجاندن تمام خطاهای critical/blocking سئو و چیدمان در شرط ok.
+
+[HIGH] #46 — Single-Word Bypass Disables Epistemic Hedging Audit
+- محل: lib/scout/humanizer-audit.ts:1263
+- سازوکار: شرط if (assertiveClaimHits.length >= 3 && hedgingHits.length === 0) — آوردن فقط یک کلمه مثل «telescope»، «measured» یا «unknown» در یک سناریوی ۲۰۰۰ کلمه‌ای، بررسی احتیاط علمی کل متن را غیرفعال می‌کند حتی اگر ۴۰ ادعای مطلق بدون پشتوانه وجود داشته باشد.
+- اثر: عبور سناریوهای اغراق‌شده و غیردقیق از ممیزی علمی.
+- اصلاح پیشنهادی (اعمال نشده): محاسبه نسبت ادعای قاطع به نشانه‌های احتیاط (یا بررسی در سطح پاراگراف).
+
+[HIGH] #47 — Tag Allowlist Mismatch Breaks Exact Parity
+- محل: lib/scout/humanizer-audit.ts:430-433 vs 1740-1747
+- سازوکار: stripCueAndCosyTagsForProse تگ‌های [quick_breath]، [sigh]، [cough]، [hissing]، [vocalized-noise]، [lipsmack]، [clucking] و [noise] را حذف می‌کند، اما normalizeForExactSpokenComparison فقط [breath] و [laughter] را پاک می‌کند.
+- اثر: استفاده از [quick_breath] یا [sigh] با 0 اختلاف جمله، باعث شکست بحرانی exact-text-mismatch می‌شود.
+- اصلاح پیشنهادی (اعمال نشده): یکسان‌سازی کامل فهرست تگ‌های مجاز بین هر دو تابع.
+
+[HIGH] #48 — Spoken Time Lines Truncate Text to synthesize:
+- محل: lib/scout/humanizer-audit.ts:86, 1594
+- سازوکار: الگوی COSY_CHAPTER_TIMESTAMP_STOP_RE = /^\d{1,2}:\d{2}(?::\d{2})?\s+\S+/ هر خطی از متن گویندگی که با ساعت شروع شود (مثلاً "12:00 midnight arrived..." یا "03:15 AM in Pasadena...") را اشتباهاً فصل‌بندی یوتیوب می‌پندارد و متن را قطع می‌کند.
+- اثر: برش خاموش نریشن و خراب شدن استخراج و مقایسه دوفایلی.
+- اصلاح پیشنهادی (اعمال نشده): بررسی زمینه‌دار بخش‌بندی پایانی یا ساختار چپترلیست واقعی.
+
+[HIGH] #49 — Inconsistent Section: Handling
+- محل: lib/scout/humanizer-audit.ts:191-222 vs 1547
+- سازوکار: extractSpokenLinesFromRawCosyFile با دیدن Section:، Code:، Speaker: یا Speed: درون Text to synthesize: متوقف می‌شود، در حالی که parseCosyVoiceSections در mode === 'text' از Section: رد می‌شود.
+- اثر: واگرایی بین پارسر و بررسی‌کننده همگام‌سازی دوفایلی روی یک فایل واحد.
+- اصلاح پیشنهادی (اعمال نشده): استفاده از یک پارسر مرجع واحد برای تمام مسیرهای ممیزی.
+
+[HIGH] #50 — Humanizer & Virality Audit Blindspots (False 100/100 Risk)
+- محل: lib/scout/humanizer-audit.ts (معماری کلی)
+- سازوکار: پنج کنترل وعده‌داده‌شده در پرامپت و Stage D در ممیزی محلی اصلاً پیاده‌سازی نشده‌اند:
+  1) تکرار شروع پاراگراف (>35%)
+  2) خوشه‌های سوت‌دار خشن برای TTS (/s/، /sh/، /z/)
+  3) سرواژه‌های علمی OOV در تلفظ TTS (مثل JWST، TRAPPIST-1، CMB، Sgr A*، K2-18b، EHT)
+  4) قفل عدم هم‌پوشانی واژه‌های محتوایی بین Title، Thumbnail و Hook (تابع حتی این ورودی‌ها را نمی‌گیرد)
+  5) نشت گسترده Markdown (خط 1484 فقط **bold** با طول 2..80 را چک می‌کند؛ **bold** بلندتر، *italic* تک‌ستاره، `code`، لیست بولت و ** باز/بسته‌نشده بدون هشدار عبور می‌کنند)
+- اثر: ریسک دریافت نمره 100/100 کاذب روی سناریوی نامناسب برای وایرال شدن یا تلفظ TTS.
+- اصلاح پیشنهادی (اعمال نشده): افزودن ماژول‌های ارزیابی این پنج شاخص و دریافت title/thumbnail در ورودی audit.
+
+[LOW] #51 — Narrow ±140 Char Window for [laughter] in Tragic Context
+- محل: lib/scout/humanizer-audit.ts:1100-1109
+- سازوکار: پنجره جستجوی ±140 کاراکتر برای کشف تگ [laughter] در فضای تراژیک بیش از حد کوچک است و زمینه غمگین/حساسِ کمی بالاتر در همان پاراگراف را از دست می‌دهد.
+- اثر: عبور لحن نامتناسب در پاراگراف‌های بلند.
+- اصلاح پیشنهادی (اعمال نشده): گسترش محدوده به مرز پاراگراف جاری (یا حداقل ±350 کاراکتر).
+
+
+۴. اولویت‌بندی پیشنهادی برای اصلاحات آینده (صرفاً جهت تصمیم‌گیری — اعمال نشده)
+--------------------------------------------------------------------------------
+- فاز ۱ (جلوی خراب شدن داده و باگ‌های بحرانی): #1، #2، #11، #21، #44، #45
+- فاز ۲ (سلامت گاردها، سهمیه و اعتبارسنجی ورودی): #3، #4، #5، #6، #8، #9، #12، #14، #22، #23، #24، #26، #27، #28
+- فاز ۳ (دقت علمی، کنترل توکن پرامپت و همگام‌سازی TTS): #36، #37، #39، #40، #41، #46، #47، #48، #49، #50
+- فاز ۴ (بهبودهای تکمیلی و UX): باقی موارد MEDIUM و LOW
+
+پایان گزارش.

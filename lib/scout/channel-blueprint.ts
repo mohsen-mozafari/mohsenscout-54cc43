@@ -482,10 +482,24 @@ function escapeRegExp(text: string): string {
   return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
+const AMBIGUOUS_PLANET_NOISE_RE: Readonly<Record<string, RegExp>> = {
+  mars: /\b(?:mars\s+bars?|mars\s+inc|mars\s+chocolate|mars\s+candy|mars\s+wrigley|bruno\s+mars|mars\s+food)\b/i,
+  saturn:
+    /\b(?:saturn\s+(?:car|cars|sedan|suv|vue|ion|aura|sky|dealer|dealership|motor|motors|corporation|auto|gm|used))\b/i,
+  jupiter:
+    /\b(?:jupiter\s+(?:florida|fl|beach|inlet|island|real\s+estate|homes?|resort|golf|restaurant|clinic|hotel))\b/i,
+};
+const PLANET_SPACE_CONTEXT_RE =
+  /\b(?:planet|moon|orbit|rover|mission|nasa|esa|jwst|telescope|space|solar|atmosphere|ocean|europa|titan|enceladus|ganymede|gas\s+giant|red\s+planet|rings?|spacecraft|probe|flyby|astro|cosmos|galaxy|star)\b/i;
+
 function keywordMatchesText(normalizedText: string, kw: string): boolean {
   const clean = kw.trim().toLowerCase().replace(/-/g, ' ');
   if (!clean) return false;
   if (ASCII_TOKEN_RE.test(clean)) {
+    const noiseRe = AMBIGUOUS_PLANET_NOISE_RE[clean];
+    if (noiseRe && noiseRe.test(normalizedText) && !PLANET_SPACE_CONTEXT_RE.test(normalizedText)) {
+      return false;
+    }
     const escaped = escapeRegExp(clean);
     const pluralSuffix =
       clean.length >= 4 && /[a-z]$/.test(clean) && !clean.endsWith('s')
@@ -502,10 +516,17 @@ function keywordMatchesText(normalizedText: string, kw: string): boolean {
     return pattern.test(normalizedText);
   }
   if (PERSIAN_CHAR_RE.test(clean)) {
-    const escaped = escapeRegExp(clean.replace(/ي/g, 'ی').replace(/ك/g, 'ک'));
+    const normalizedKw = clean.replace(/ي/g, 'ی').replace(/ك/g, 'ک');
+    const escaped = escapeRegExp(normalizedKw);
+    // Guard Persian homonyms: "اروپا" (Europa) must not match "اروپایی" (European),
+    // and "مشتری" (Jupiter) must not match "مشتریان"/"مشتری‌ها" (customers).
+    const suffixPattern =
+      normalizedKw === 'اروپا' || normalizedKw === 'مشتری'
+        ? `(?:$|[\\s.,;:!?()\\[\\]"'«»\\-_/\\u200c])`
+        : `(?:$|[\\s.,;:!?()\\[\\]"'«»\\-_/\\u200c]|ها|های|هایی|ی|ای|ان|ات)`;
     // Prevent short Persian words like "جو" (atmosphere) from matching inside "نجوم", "وجود", "جستجو".
     const pattern = new RegExp(
-      `(?:^|[\\s.,;:!?()\\[\\]"'«»\\-_/\\u200c])${escaped}(?:$|[\\s.,;:!?()\\[\\]"'«»\\-_/\\u200c]|ها|های|هایی|ی|ای|ان|ات)`,
+      `(?:^|[\\s.,;:!?()\\[\\]"'«»\\-_/\\u200c])${escaped}${suffixPattern}`,
     );
     return pattern.test(normalizedText);
   }
@@ -917,16 +938,25 @@ export function selectContextCosyVoiceCodes(params: {
 }): CosyVoiceInstructionCode[] {
   const rawBase = TONE_TO_COSYVOICE_CODES[params.tone] ?? TONE_TO_COSYVOICE_CODES.casual;
   if (params.mode === 'short') {
-    const shortList: CosyVoiceInstructionCode[] = [
-      params.tone === 'mindblowing' ? 'C' : 'B',
+    const hookCode: CosyVoiceInstructionCode =
+      params.tone === 'mindblowing' || rawBase.includes('C')
+        ? 'C'
+        : params.tone === 'scientific' || params.tone === 'casual' || params.tone === 'calm'
+          ? 'A'
+          : params.tone === 'news'
+            ? 'L'
+            : params.tone === 'debunk'
+              ? 'K'
+              : 'B';
+    const toneCore: CosyVoiceInstructionCode =
+      rawBase.find((c) => c !== hookCode && c !== 'F' && c !== 'P' && c !== 'Q') ?? 'E';
+    const contextCore: CosyVoiceInstructionCode =
       params.pillar === 'worlds_beyond_earth'
         ? 'N'
         : params.narrativeMode === 'investigation'
           ? 'G'
-          : 'E',
-      'F',
-    ];
-    return Array.from(new Set(shortList));
+          : toneCore;
+    return Array.from(new Set<CosyVoiceInstructionCode>([hookCode, toneCore, contextCore, 'F']));
   }
 
   // Long-form videos ALWAYS preserve a complete vocal arc so Hook (B/C),
@@ -1220,7 +1250,7 @@ export const INFLATED_ING_TAIL_RE =
   /,\s+(?:highlighting|underscoring|marking|showcasing|revealing|signaling|cementing|illustrating|emphasizing)\s+(?:a|an|the|its|their|our)\s+(?:pivotal|crucial|major|new|remarkable|profound|fundamental|groundbreaking|historic|key|broader)\b/gi;
 
 export const EPISTEMIC_OVERCLAIM_RE =
-  /\b(?:100%\s+(?:certain|confirmed|proven|sure)|proves?\s+beyond\s+(?:a|any)\s+(?:shadow\s+of\s+a\s+)?doubt|definitely\s+(?:aliens?|life|caused\s+by\s+aliens?|proves?)|confirmed\s+(?:extraterrestrial\s+)?aliens?|every\s+scientist\s+agrees|undeniably\s+proves?|conclusively\s+proves?|irrefutable\s+proof|scientifically\s+proven\s+fact\s+that|know\s+for\s+sure|zero\s+doubts?\s+left|no\s+doubt(?:s)?\s+(?:at\s+all|anywhere)|there\s+(?:is|are)\s+no\s+doubts?\b|undoubtedly\s+(?:proves?|confirms?|means?|aliens?|life)|proves?\s+(?:that\s+)?(?:alien\s+)?life\s+exists|proves?\s+once\s+and\s+for\s+all|undisputed\s+fact|settled\s+science|case\s+closed|impossible\s+to\s+be\s+wrong|completely\s+disproven|debunked\s+forever|guaranteed\s+to\s+(?:be|happen|mean|prove))\b|,\s*period\./gi;
+  /\b(?:(?:100%|100\s+percent|one\s+hundred\s+percent)\s+(?:certain|confirmed|proven|sure)|proves?\s+beyond\s+(?:a|any)\s+(?:shadow\s+of\s+a\s+)?doubt|definitely\s+(?:aliens?|life|caused\s+by\s+aliens?|proves?)|confirmed\s+(?:extraterrestrial\s+)?aliens?|every\s+scientist\s+agrees|undeniably\s+proves?|conclusively\s+proves?|irrefutable\s+proof|scientifically\s+proven\s+fact\s+that|know\s+for\s+sure|zero\s+doubts?\s+left|no\s+doubt(?:s)?\s+(?:at\s+all|anywhere)|there\s+(?:is|are)\s+no\s+doubts?\b|undoubtedly\s+(?:proves?|confirms?|means?|aliens?|life)|proves?\s+(?:that\s+)?(?:alien\s+)?life\s+exists|proves?\s+once\s+and\s+for\s+all|undisputed\s+fact|settled\s+science|case\s+closed|impossible\s+to\s+be\s+wrong|completely\s+disproven|debunked\s+forever|guaranteed\s+to\s+(?:be|happen|mean|prove))\b|,\s*period\./gi;
 
 export const STAGING_AND_VAGUE_ATTRIBUTION_RE =
   /\b(?:experts?\s+agree|many\s+scientists\s+believe|some\s+scientists\s+say|it\s+is\s+widely\s+believed|i(?:'m|’m|\s+am)\s+not\s+saying\s+[^.!?\n]{2,50}\bbut\b)\b/gi;
@@ -1231,7 +1261,7 @@ export const BOW_TIE_CLOSER_RE =
 export const FILLER_DISFLUENCY_RE = /\b(?:um+|uh+|er+|ah+|hmm+)\b/gi;
 
 export const CONTRACTION_RE =
-  /\b(?:it's|it’s|don't|don’t|doesn't|doesn’t|didn't|didn’t|we're|we’re|they're|they’re|you're|you’re|that's|that’s|what's|what’s|here's|here’s|there's|there’s|can't|can’t|won't|won’t|couldn't|couldn’t|wouldn't|wouldn’t|shouldn't|shouldn’t|isn't|isn’t|aren't|aren’t|wasn't|wasn’t|weren't|weren’t|haven't|haven’t|hasn't|hasn’t|i'm|i’m|i've|i’ve|we've|we’ve|you've|you’ve|you'd|you’d|we'd|we’d|they'll|they’ll|we'll|we’ll|you'll|you’ll|it'll|it’ll)\b/gi;
+  /\b(?:it's|it’s|don't|don’t|doesn't|doesn’t|didn't|didn’t|we're|we’re|they're|they’re|you're|you’re|there're|there’re|that's|that’s|what's|what’s|who's|who’s|here's|here’s|there's|there’s|can't|can’t|won't|won’t|couldn't|couldn’t|wouldn't|wouldn’t|shouldn't|shouldn’t|isn't|isn’t|aren't|aren’t|wasn't|wasn’t|weren't|weren’t|haven't|haven’t|hasn't|hasn’t|i'm|i’m|i've|i’ve|we've|we’ve|you've|you’ve|i'd|i’d|it'd|it’d|he'd|he’d|she'd|she’d|they'd|they’d|you'd|you’d|we'd|we’d|that'll|that’ll|there'll|there’ll|they'll|they’ll|we'll|we’ll|you'll|you’ll|it'll|it’ll)\b/gi;
 
 export function buildOptimizedChannelIdentityMasterText(params: {
   pillar: ResolvedChannelPillarId;
@@ -1279,7 +1309,7 @@ export function buildOptimizedCosyVoiceMasterText(): string {
     `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
     '- **Narrator Signature:** One calm, curious off-camera science-documentary guide speaking naturally to one viewer.',
     '- **Cliché Swaps:** *"This changes everything"* -> *"The new measurements narrow the possibilities, but do not settle the question."* | *"Biggest mystery ahead"* -> name the question | *"Universe has a secret"* -> name the observation.',
-    '- **Inline Tags (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Pre-verified: `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: `[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`.',
+    '- **Inline Tags (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Respect the **3-layer compatibility gap** (research paper vs. Python tokenizer vs. quantized GGUF/C++ `cosyvoice.cpp v0.2.1` runtime). Baseline-tested (verify locally on your GGUF build): `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: `[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`. Do NOT concatenate the 35 supplementary style notes into `Instruction:` — use one verbatim A–Q directive only.',
     '',
     '### Section-to-Code Map',
     ...COSYVOICE_SECTION_MAP_EN.map((line) => `- ${line}`),
@@ -1340,7 +1370,7 @@ export function buildCompactCosyVoiceMasterText(
     `**HOW TO USE:** Pick the single best instruction per semantic section inside \`cosyvoice_production_script.txt\` and copy it **VERBATIM** into \`Instruction:\` (never letter alone; never concatenate two).`,
     `- **Runtime:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\` | ${COSYVOICE_META.settingsNote}`,
     `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
-    `- **Hard TTS Rules (\`Text to synthesize\` ONLY):** **NEVER write \`[PAUSE]\`**. Pre-verified: \`[breath]\`, \`[laughter]\` (never tragedy), balanced \`<strong>2–5 words</strong>\` (max 1–2 per ~300w). Test locally before prod: ${COSYVOICE_META.testRequiredTokenizerTags.map((t) => `\`${t}\``).join(', ')}. Natural contractions, one-breath sentences, zero fillers (\`um\`/\`uh\`), zero raw symbols (\`~\`, \`10^\`, \`km/s\`, \`%\`, \`vs.\`), NEVER alter words. **Disclosure Note:** Live-check YouTube Studio Altered/Synthetic Content before upload.`,
+    `- **Hard TTS Rules (\`Text to synthesize\` ONLY):** **NEVER write \`[PAUSE]\`**. Respect the 3-layer gap (paper vs. tokenizer vs. quantized GGUF/C++ \`cosyvoice.cpp v0.2.1\`). Baseline-tested (verify locally on your GGUF build): \`[breath]\`, \`[laughter]\` (never tragedy), balanced \`<strong>2–5 words</strong>\` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: ${COSYVOICE_META.testRequiredTokenizerTags.map((t) => `\`${t}\``).join(', ')}. Never concatenate supplementary styles into \`Instruction:\`. Natural contractions, one-breath sentences, zero fillers (\`um\`/\`uh\`), zero raw symbols (\`~\`, \`10^\`, \`km/s\`, \`%\`, \`vs.\`), NEVER alter words. **Disclosure Note:** Live-check YouTube Studio Altered/Synthetic Content before upload.`,
     '',
     `### Active Ready-to-Copy Instructions (${fallback.map((e) => e.code).join(', ')})`,
     ...fallback.map((e) => `- **[COSYVOICE ${e.code} — ${e.useForEn}]:** ${e.enInstruction}`),

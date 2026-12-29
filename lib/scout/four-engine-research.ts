@@ -53,6 +53,7 @@ function parseNumericStat(raw: string | number | undefined | null): number | nul
 }
 
 function readVideoStatOrNull(video: Video, label: string): number | null {
+  if (!Array.isArray(video.stats)) return null;
   const hit = video.stats.find((s) => s.label.toLowerCase() === label.toLowerCase());
   return hit ? parseNumericStat(hit.count) : null;
 }
@@ -373,10 +374,10 @@ function mapChannelAnalyses(
             videoId: c.row.videoId,
             title: c.row.title,
             publishedAt: c.row.publishedAt || '',
-            durationSeconds: finiteOrNull(c.row.durationSeconds) ?? 0,
-            viewCount: finiteOrNull(c.row.viewCount) ?? 0,
-            viewsPerDay: roundOrNull(c.row.viewsPerDay, 1) ?? 0,
-            outlierRatio: roundOrNull(c.row.peerOutlierScore ?? c.row.outlierScore, 2) ?? 0,
+            durationSeconds: finiteOrNull(c.row.durationSeconds),
+            viewCount: c.row.viewsAvailable === false ? null : finiteOrNull(c.row.viewCount),
+            viewsPerDay: roundOrNull(c.row.viewsPerDay, 1),
+            outlierRatio: roundOrNull(c.row.peerOutlierScore ?? c.row.outlierScore, 2),
             contentType,
           };
         });
@@ -595,8 +596,8 @@ export function buildFourEngineSnapshot(
       allRadarRecords.push(r);
     }
   }
-  const radarTotal = radarRuns.reduce((sum, r) => sum + r.totalAvailable, 0);
   const radarOmitted = radarRuns.reduce((sum, r) => sum + r.omittedCount, 0);
+  const radarTotal = Math.max(allRadarRecords.length, allRadarRecords.length + radarOmitted);
   const radarStatus: EngineRunStatus = radarRuns.some((r) => r.status === 'ok')
     ? 'ok'
     : radarRuns.every((r) => r.status === 'skipped')
@@ -676,8 +677,20 @@ export function buildFourEngineSnapshot(
       combinedPyRecords.push({ ...row });
     }
   }
-  const pyTotal = pyRuns.reduce((sum, r) => sum + r.totalAvailable, 0);
-  const pyOmitted = pyRuns.reduce((sum, r) => sum + r.omittedCount, 0);
+  const uniquePyInputKeys = new Set<string>();
+  for (const runInput of pyRunInputs) {
+    for (const row of runInput.response?.rows ?? []) {
+      const id = strCell(row['Video ID'] ?? row.video_id ?? row.videoId ?? row.id);
+      const title = strCell(row['Title'] ?? row.title);
+      const k = id ? `id:${id}` : title ? `t:${title}` : JSON.stringify(row);
+      uniquePyInputKeys.add(k);
+    }
+  }
+  const pyTotal =
+    uniquePyInputKeys.size > 0
+      ? Math.max(uniquePyInputKeys.size, combinedPyRecords.length)
+      : combinedPyRecords.length;
+  const pyOmitted = Math.max(0, pyTotal - combinedPyRecords.length);
   const pyStatus: EngineRunStatus = pyRuns.some((r) => r.status === 'ok')
     ? 'ok'
     : pyRuns.every((r) => r.status === 'skipped')
