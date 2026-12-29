@@ -22,7 +22,8 @@ import {
 import { classifyScientificWebSource } from '../lib/scout/research-quality-helpers';
 import { extractCleanScriptFromAiOutput } from '../lib/scout/script-extraction';
 import { OUTPUT_DELIMITERS } from '../lib/scout/channel-blueprint';
-import type { ChannelAnalysis } from '../lib/scout/channel-analysis';
+import type { ChannelAnalysis, RankedChannelVideo } from '../lib/scout/channel-analysis';
+import { projectStudioPrefsSchema } from '../lib/scout/research-store';
 import type { ResearchProject } from '../lib/scout/research-utils';
 import type { Video } from '../lib/scout/youtube';
 import type {
@@ -266,7 +267,7 @@ function makeBaseSession(snapshot: FourEngineResearchSnapshot): ExternalResearch
   };
 }
 
-test('Bug 1: buildProjectPrompt enforces zero Persian characters across video fields, phase2 handoff, and boundary', () => {
+void test('Bug 1: buildProjectPrompt enforces zero Persian characters across video fields, phase2 handoff, and boundary', () => {
   const video = makeVideo('vid_1', 'JWST Red Dots Deep Dive', 180_000);
   const built = buildProjectPrompt({
     project: makeProject({ name: 'JWST Little Red Dots موضوع فارسی' }),
@@ -323,7 +324,7 @@ test('Bug 1: buildProjectPrompt enforces zero Persian characters across video fi
   assert.match(built.prompt, /ARTIST'S CONCEPT \/ RECONSTRUCTION/);
 });
 
-test('Bug 1 (Package Boundary): Stage A, B, and C packages contain zero Persian chars', () => {
+void test('Bug 1 (Package Boundary): Stage A, B, and C packages contain zero Persian chars', () => {
   const prefs = makePrefs({
     customFocus: 'Focus on spectroscopy تمرکز فارسی',
     selectedAngle: 'Impossible dust زاویه فارسی',
@@ -369,7 +370,7 @@ test('Bug 1 (Package Boundary): Stage A, B, and C packages contain zero Persian 
   assert.equal(PERSIAN_RE.test(fup.content), false, 'Stage C must contain zero Persian chars');
 });
 
-test('Bug 2: extractCleanScriptFromAiOutput strips inline tags, HTML tags, and Markdown tables inside delimiters while keeping clock time', () => {
+void test('Bug 2: extractCleanScriptFromAiOutput strips inline tags, HTML tags, and Markdown tables inside delimiters while keeping clock time', () => {
   const aiOut = [
     'Intro text ignored',
     OUTPUT_DELIMITERS.cleanScriptStart,
@@ -393,7 +394,7 @@ test('Bug 2: extractCleanScriptFromAiOutput strips inline tags, HTML tags, and M
   );
 });
 
-test('Bug 3: evaluateLocalCompletenessGate returns incomplete when Stage B curation has never been run', () => {
+void test('Bug 3: evaluateLocalCompletenessGate returns incomplete when Stage B curation has never been run', () => {
   const snap = makeSnapshot(1);
   const res = evaluateLocalCompletenessGate({
     snapshot: snap,
@@ -404,7 +405,7 @@ test('Bug 3: evaluateLocalCompletenessGate returns incomplete when Stage B curat
   assert.equal(res.sufficiencyMet, false);
 });
 
-test('Bug 4: Stage B downgrades qualityPassed=false on undocumented rejections, and completeness gate catches empty rejectedItems', () => {
+void test('Bug 4: Stage B downgrades qualityPassed=false on undocumented rejections, and completeness gate catches empty rejectedItems', () => {
   const snap = makeSnapshot(2);
   const pkg = buildCurationRequestPackage({
     projectId: 'p9',
@@ -507,7 +508,7 @@ test('Bug 4: Stage B downgrades qualityPassed=false on undocumented rejections, 
   assert.equal(gate.sufficiencyMet, false);
 });
 
-test('Bug 5: Stage D rejects contradictory overallScore >= 80 with legacy low policyRiskScore or detectionRiskScore', () => {
+void test('Bug 5: Stage D rejects contradictory overallScore >= 80 with legacy low policyRiskScore or detectionRiskScore', () => {
   const pkg = buildScriptAuditRequestPackage({
     projectId: 'p9',
     topic: 'JWST Little Red Dots',
@@ -549,7 +550,7 @@ test('Bug 5: Stage D rejects contradictory overallScore >= 80 with legacy low po
   );
 });
 
-test('Bug 6: Fake .gov spoof with isPreprint=true is downgraded to preprint/hypothesis, and non-preprint fake .gov to other/news', () => {
+void test('Bug 6: Fake .gov spoof with isPreprint=true is downgraded to preprint/hypothesis, and non-preprint fake .gov to other/news', () => {
   const spoofPreprint = classifyScientificWebSource({
     url: 'https://definitely-not-nasa-scam.gov/article',
     sourceType: 'institutional',
@@ -665,7 +666,7 @@ test('Bug 6: Fake .gov spoof with isPreprint=true is downgraded to preprint/hypo
   assert.equal(srcPlain?.peerReviewed, false);
 });
 
-test('Bug 7: Overlapping multi-run YouTube snapshot deduplicates totalAvailable and picks latest ok query', () => {
+void test('Bug 7: Overlapping multi-run YouTube snapshot deduplicates totalAvailable and picks latest ok query', () => {
   const shared = makeVideo('shared_1', 'Shared JWST Video', 90_000);
   const v2 = makeVideo('only_2', 'Second Run Video', 120_000);
   const snap = buildFourEngineSnapshot({
@@ -687,8 +688,8 @@ test('Bug 7: Overlapping multi-run YouTube snapshot deduplicates totalAvailable 
   assert.equal(snap.youtubeSearch.query, 'JWST red dots primary');
 });
 
-test('Bug 8: Channel Analyzer analyzedVideos preserves viral outlier ranked past #200', () => {
-  const candidates = Array.from({ length: 210 }, (_, i) => ({
+void test('Bug 8: Channel Analyzer analyzedVideos preserves viral outlier ranked past #200', () => {
+  const candidates: RankedChannelVideo[] = Array.from({ length: 210 }, (_, i) => ({
     row: {
       videoId: `cv_${i + 1}`,
       title: i === 208 ? 'MEGA VIRAL OUTLIER' : `Regular Upload ${i + 1}`,
@@ -700,33 +701,53 @@ test('Bug 8: Channel Analyzer analyzedVideos preserves viral outlier ranked past
       likesAvailable: true,
       commentCount: 10,
       commentsAvailable: true,
+      definition: 'hd',
+      caption: true,
+      tags: [],
+      categoryId: '28',
+      thumbnail: '',
+      ageDays: i + 1,
       viewsPerDay: i === 208 ? 500_000 : 10,
+      engagementRate: 0.05,
+      likeRatio: 0.04,
       outlierScore: i === 208 ? 50_000 : 1,
       peerOutlierScore: i === 208 ? 50_000 : 1,
-      peerBaselineKind: 'long_median',
+      peerBaselineKind: 'long',
     },
     contentType: 'long',
-    baselineKind: 'long_median',
+    baselineKind: 'long',
+    titleFormat: 'statement',
     momentumScore: i === 208 ? 99 : 1,
-    band: i === 208 ? 'breakout' : 'average',
+    band: i === 208 ? 'fire' : 'warm',
   }));
-  const analysis = {
+  const analysis: ChannelAnalysis = {
     channelId: 'UC_big',
     dataset: {
       channel: {
         id: 'UC_big',
         title: 'Big Space',
+        description: 'Space deep dives',
+        publishedAt: '2020-01-01T00:00:00.000Z',
         subscriberCount: 1_000_000,
-        subscriberCountHidden: false,
-        viewCount: 100_000_000,
+        subscriberCountAvailable: true,
+        totalViewCount: 100_000_000,
         videoCount: 210,
+        uploadsPlaylistId: 'UU_big',
+        thumbnail: '',
       },
       summary: {
-        sampleSize: 210,
+        videoCount: 210,
+        totalViews: 100_000_000,
         medianViews: 1_000,
         meanViews: 50_000,
+        avgUploadGapDays: 7,
+        bestDayOfWeek: 'Friday',
+        bestHourUTC: 18,
+        topPerformers: [],
+        bottomPerformers: [],
       },
       videos: [],
+      generatedAt: NOW,
     },
     windowDays: 365,
     candidates,
@@ -734,8 +755,8 @@ test('Bug 8: Channel Analyzer analyzedVideos preserves viral outlier ranked past
     consistencyCV: 1,
     uploadsPerMonth: 4,
     durationSplit: {
-      shorts: { count: 0, medianViews: null },
-      long: { count: 210, medianViews: 1000 },
+      shorts: { count: 0, medianViews: 0, measurableCount: 0 },
+      long: { count: 210, medianViews: 1000, measurableCount: 210 },
     },
     distribution: [],
     uploadHeatmap: [],
@@ -749,7 +770,7 @@ test('Bug 8: Channel Analyzer analyzedVideos preserves viral outlier ranked past
     velocityLeaders: [],
     relatedTitlePairs: [],
     sampleConfidence: 'high',
-  } as unknown as ChannelAnalysis;
+  };
 
   const snap = buildFourEngineSnapshot({
     collectedAt: NOW,
@@ -760,16 +781,30 @@ test('Bug 8: Channel Analyzer analyzedVideos preserves viral outlier ranked past
   assert.ok(analyzedIds.includes('cv_209'), 'Outlier #209 must be retained in analyzedVideos');
 });
 
-test('Bug 10: Package settings resolve auto pillar/narrativeMode and omit targetLength in titles/audit mode', () => {
-  const autoPrefs = makePrefs({
-    mode: 'titles',
-    pillar: 'auto' as unknown as ProjectStudioPrefs['pillar'],
-    narrativeMode: 'auto' as unknown as ProjectStudioPrefs['narrativeMode'],
+function isLegacyPrefsLike(value: unknown): value is ProjectStudioPrefs {
+  return typeof value === 'object' && value !== null && 'updatedAt' in value;
+}
+
+void test('Bug 10: Package settings resolve auto pillar/narrativeMode and omit targetLength in titles/audit mode', () => {
+  const parsedLegacy = projectStudioPrefsSchema.parse({
+    ...makePrefs({ mode: 'titles' }),
+    pillar: 'auto',
+    narrativeMode: 'auto',
   });
+  assert.equal(parsedLegacy.pillar, undefined);
+  assert.equal(parsedLegacy.narrativeMode, undefined);
+
+  const rawLegacy: unknown = {
+    ...makePrefs({ mode: 'titles' }),
+    pillar: 'auto',
+    narrativeMode: 'auto',
+  };
+  assert.ok(isLegacyPrefsLike(rawLegacy));
+
   const disc = buildDiscoveryRequestPackage({
     projectId: 'p9',
     topic: 'JWST Little Red Dots',
-    prefs: autoPrefs,
+    prefs: rawLegacy,
     requestId: 'disc_v9_set',
     createdAt: NOW,
   });
@@ -795,7 +830,7 @@ test('Bug 10: Package settings resolve auto pillar/narrativeMode and omit target
   assert.equal('targetLength' in audEnv.settings, false);
 });
 
-test('Bug 12 & 13: discoverTopChannelsFromLocalData clamps maxTotal at 10 and shared curation guard works', () => {
+void test('Bug 12 & 13: discoverTopChannelsFromLocalData clamps maxTotal at 10 and shared curation guard works', () => {
   const videos = Array.from({ length: 15 }, (_, i) =>
     makeVideo(`c_${i}`, `Space Video ${i}`, 10_000 + i * 1000),
   );
