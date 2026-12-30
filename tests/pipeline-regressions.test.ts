@@ -2217,7 +2217,9 @@ import type { Video } from '../lib/scout/youtube';
     assert.equal(PERSIAN_CHAR_RE.test(built.prompt), false);
     assert.equal(built.isLarge, false);
     assert.ok(built.prompt.includes(idNoGate));
-    assert.ok(built.prompt.includes(cv));
+    assert.ok(
+      built.prompt.includes(buildOptimizedCosyVoiceMasterText(built.embeddedCosyVoiceCodes)),
+    );
   });
 
   void test('Background multitasking runtime store isolates drafts, finishes after unmount, and cancels cleanly', async () => {

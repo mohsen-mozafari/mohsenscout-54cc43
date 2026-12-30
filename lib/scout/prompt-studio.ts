@@ -1,6 +1,7 @@
 import {
   extractCleanScriptFromAiOutput,
   extractCosyVoiceTimedScriptFromAiOutput,
+  hydrateCosyVoiceInstructions,
   isLikelyCosyVoiceProductionScript,
 } from './script-extraction';
 import type { PromptWorkflow } from './project-prompt';
@@ -183,7 +184,7 @@ export function resolveTwoFileAuditPair(
     }
     return {
       cleanScriptText: cleanPrimary.cleanText || primaryTrim,
-      cosyVoiceScriptText: pairTrim,
+      cosyVoiceScriptText: hydrateCosyVoiceInstructions(pairTrim).text,
       hasBothFiles: true,
     };
   }

@@ -5491,4 +5491,97 @@ import type { Video } from '../lib/scout/youtube';
     assert.match(stageD.content, /Click Confirmation/);
     assert.match(stageD.content, /topic-matched arc variety/i);
   });
+
+  void test('CosyVoice A–Q active slimming + safe auto-hydration + Short/Titles/Phase 1/Phase 2/Stage D consistency', async () => {
+    const { buildOptimizedCosyVoiceMasterText, buildCosyVoiceExportText, COSYVOICE_INSTRUCTIONS } =
+      await import('../lib/scout/channel-blueprint');
+    const { hydrateCosyVoiceInstructions, extractCosyVoiceTimedScriptFromAiOutput } =
+      await import('../lib/scout/script-extraction');
+    const { resolveTwoFileAuditPair } = await import('../lib/scout/prompt-studio');
+    const { buildProjectPrompt } = await import('../lib/scout/project-prompt');
+    const { buildScriptAuditRequestPackage } =
+      await import('../lib/scout/external-research-package');
+    const persianRe = /[\u0600-\u06FF]/;
+
+    // 1. Active-code MR2 saves substantial chars while preserving all 17 headers & verbatim active codes
+    const fullMr2 = buildOptimizedCosyVoiceMasterText();
+    const slimMr2 = buildOptimizedCosyVoiceMasterText(['A', 'B', 'D', 'F', 'P']);
+    assert.equal((slimMr2.match(/\[COSYVOICE [A-Q] —/g) ?? []).length, 17);
+    assert.ok(
+      slimMr2.length < fullMr2.length - 3000,
+      `Expected slimmed MR2 (${slimMr2.length}) vs full (${fullMr2.length})`,
+    );
+    const instB = COSYVOICE_INSTRUCTIONS.find((e) => e.code === 'B')!.enInstruction;
+    const instK = COSYVOICE_INSTRUCTIONS.find((e) => e.code === 'K')!.enInstruction;
+    assert.ok(slimMr2.includes(instB));
+    assert.ok(slimMr2.includes('Instruction: [COSYVOICE X]'));
+    assert.ok(slimMr2.includes('[COSYVOICE K —'));
+    assert.equal(slimMr2.includes(instK), false);
+    assert.ok(buildCosyVoiceExportText().includes(instK));
+
+    // 2. Auto-hydration expands shorthand codes (with/without header), skips full prose & spoken narration
+    const rawShorthand = [
+      '[00:00–00:30] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
+      'Instruction: [COSYVOICE B]',
+      'Text to synthesize: Enceladus hides a warm ocean.',
+      'Instruction: B', // inside spoken block without blank line -> MUST NOT expand
+      '',
+      'Instruction: [COSYVOICE K — Correction]',
+      'Text to synthesize: Most people picture solid ice.',
+    ].join('\n');
+    const hydrated = hydrateCosyVoiceInstructions(rawShorthand);
+    assert.equal(hydrated.expandedCount, 2);
+    assert.ok(hydrated.text.includes(`Instruction: ${instB}`));
+    assert.ok(hydrated.text.includes(`Instruction: ${instK}`));
+    assert.ok(hydrated.text.includes('Instruction: B')); // untouched inside spoken text
+    // Idempotent second pass
+    assert.equal(hydrateCosyVoiceInstructions(hydrated.text).expandedCount, 0);
+
+    // 3. Extraction + resolveTwoFileAuditPair box-2 both hydrate automatically
+    const extracted = extractCosyVoiceTimedScriptFromAiOutput(rawShorthand);
+    assert.ok(extracted.text.includes(`Instruction: ${instB}`));
+    const pair = resolveTwoFileAuditPair(
+      'Enceladus hides a warm ocean.\n\nMost people picture solid ice.',
+      rawShorthand,
+    );
+    assert.equal(pair.pairErrorFa, undefined);
+    assert.ok(pair.cosyVoiceScriptText.includes(`Instruction: ${instK}`));
+
+    // 4. Short, Titles, Phase 1, Phase 2, and Stage D carry all aligned upgrades with zero Persian leaks
+    const project = makeBaseProject('Enceladus Ocean Episode');
+    const baseInput = {
+      project,
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      tone: 'casual' as const,
+      capturedAt: NOW,
+    };
+    const p1 = buildProjectPrompt({ ...baseInput, mode: 'long', workflow: 'phase1' });
+    const p2 = buildProjectPrompt({ ...baseInput, mode: 'long', workflow: 'phase2' });
+    const shortOut = buildProjectPrompt({ ...baseInput, mode: 'short', workflow: 'single' });
+    const titlesOut = buildProjectPrompt({ ...baseInput, mode: 'titles', workflow: 'single' });
+    const stageD = buildScriptAuditRequestPackage({
+      projectId: 'proj-enceladus-2',
+      topic: 'Enceladus Ocean Episode',
+      scriptText: 'Enceladus hides a warm ocean.',
+      cleanScriptText: 'Enceladus hides a warm ocean.',
+      scriptVariant: 'clean_tts',
+      createdAt: NOW_ISO,
+    });
+
+    for (const txt of [p1.prompt, p2.prompt, shortOut.prompt, titlesOut.prompt, stageD.content]) {
+      assert.equal(persianRe.test(txt), false);
+    }
+    assert.match(p1.prompt, /Dinner Table Test/);
+    assert.match(p1.prompt, /visual contrast/i);
+    assert.match(p2.prompt, /fresh chat/i);
+    assert.match(p2.prompt, /first 45s/i);
+    assert.match(shortOut.prompt, /Misconception \+ Dual-Coding \(`Eye ≠ Ear`\)/);
+    assert.match(titlesOut.prompt, /Distinct Click Motivations \+ Dinner Table Test/);
+    assert.match(titlesOut.prompt, /visual contrast/i);
+    assert.match(stageD.content, /different model/i);
+    assert.match(stageD.content, /first 45 seconds/i);
+  });
 })();

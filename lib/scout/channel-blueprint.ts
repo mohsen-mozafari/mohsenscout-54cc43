@@ -1312,12 +1312,25 @@ export function buildOptimizedChannelIdentityMasterText(params: {
   ].join('\n');
 }
 
-export function buildOptimizedCosyVoiceMasterText(): string {
+export function buildOptimizedCosyVoiceMasterText(
+  activeCodes?: readonly CosyVoiceInstructionCode[],
+): string {
+  const hasFilter = Array.isArray(activeCodes) && activeCodes.length > 0;
+  const activeSet = hasFilter ? new Set<CosyVoiceInstructionCode>(activeCodes) : null;
+  const instructionLines = COSYVOICE_INSTRUCTIONS.map((e) => {
+    if (!activeSet || activeSet.has(e.code)) {
+      return `- **[COSYVOICE ${e.code} — ${e.useForEn}]:** ${e.enInstruction}`;
+    }
+    const firstSentence = e.enInstruction.split(/\.\s/)[0]?.replace(/\.$/, '') ?? e.useForEn;
+    return `- **[COSYVOICE ${e.code} — ${e.useForEn}]:** ${firstSentence}.`;
+  });
   return [
-    `## MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER (${COSYVOICE_META.version} — FULL A–Q)`,
-    '**HOW TO USE:** Pick ONE code (`A`–`Q`) per semantic section in `cosyvoice_production_script.txt` and copy its instruction **VERBATIM** into `Instruction:` (never code letters alone; never concatenate two).',
+    `## MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER (${COSYVOICE_META.version} — ${hasFilter ? 'ACTIVE VERBATIM + A–Q INDEX' : 'FULL A–Q'})`,
+    hasFilter
+      ? '**HOW TO USE:** Pick ONE code (`A`–`Q`) per semantic section in `cosyvoice_production_script.txt`. Copy full verbatim text for the active codes below into `Instruction:`; for any summary-only code, write `Instruction: [COSYVOICE X]` (the app auto-expands it to the canonical verbatim instruction before export/audit; never concatenate two).'
+      : '**HOW TO USE:** Pick ONE code (`A`–`Q`) per semantic section in `cosyvoice_production_script.txt` and copy its instruction **VERBATIM** into `Instruction:` (never code letters alone; never concatenate two).',
     `- **Runtime:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\``,
-    `- **Settings & Pre-Publish Check:** ${COSYVOICE_META.settingsNote} Keep \`Fade In: ON\`, \`Text Splitting: ON\`, and \`Seed/Temp/Top-K/Top-P/Win/Tau-R/Chunk Tokens\` fixed in A/B checks; audit 20–30s sample then 10–15m fatigue test.`,
+    `- **Settings & Pre-Publish Check:** ${COSYVOICE_META.settingsNote} Keep \`Fade In: ON\`, \`Text Splitting: ON\`, and \`Seed/Temp/Top-K/Top-P/Win/Tau-R/Chunk Tokens\` fixed in A/B checks; audit **first 45s first** (highest retention lever), then 10–15m fatigue test.`,
     `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
     "- **Narrator Signature:** One calm, curious off-camera science-documentary guide speaking naturally to one viewer with contractions (`it's`, `we're`, `that's`, `doesn't`) and varied sentence endings.",
     '- **Cliché Swaps:** *"This changes everything"* -> *"The new measurements narrow the possibilities, but do not settle the question."* | *"But that\'s not all"* -> state the next clue directly | *"Biggest mystery ahead"* -> name the question | *"Universe has a secret"* -> name the observation.',
@@ -1327,9 +1340,7 @@ export function buildOptimizedCosyVoiceMasterText(): string {
     ...COSYVOICE_SECTION_MAP_EN.map((line) => `- ${line}`),
     '',
     '### Verbatim Instruction Library (A–Q)',
-    ...COSYVOICE_INSTRUCTIONS.map(
-      (e) => `- **[COSYVOICE ${e.code} — ${e.useForEn}]:** ${e.enInstruction}`,
-    ),
+    ...instructionLines,
     '',
     '### One-Line Audio Fixes (append ONE only for a real synthesis flaw)',
     ...COSYVOICE_FIX_SNIPPETS.map((f) => `- \`${f.id}\`: ${f.enSnippet}`),
@@ -1453,7 +1464,7 @@ export function buildChannelAndCosyVoiceBlock(params: {
           '',
         );
       }
-      parts.push(buildOptimizedCosyVoiceMasterText());
+      parts.push(buildOptimizedCosyVoiceMasterText(selectedCosyCodes));
     }
   }
 

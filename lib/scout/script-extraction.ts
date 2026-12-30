@@ -1,4 +1,4 @@
-import { OUTPUT_DELIMITERS } from './channel-blueprint';
+import { COSYVOICE_INSTRUCTIONS, OUTPUT_DELIMITERS } from './channel-blueprint';
 
 export interface CleanScriptExtractionResult {
   cleanText: string;
@@ -321,6 +321,70 @@ export function isLikelyCosyVoiceProductionScript(raw: string): boolean {
 /**
  * Pure extractor for the CosyVoice 3 timed production script block from raw AI output.
  */
+const COSY_INSTRUCTION_MAP = new Map(
+  COSYVOICE_INSTRUCTIONS.map((entry) => [entry.code.toUpperCase(), entry.enInstruction]),
+);
+const COSY_INSTRUCTION_SHORTHAND_RE =
+  /^(\s*Instruction\s*:\s*)(?:\[\s*COSYVOICE\s+([A-Q])(?:\s*[—–-][^\]]*)?\s*\]|COSYVOICE\s+([A-Q])|([A-Q]))\s*$/i;
+
+/**
+ * Expands unambiguous bare shorthand lines like `Instruction: [COSYVOICE B]` or `Instruction: K`
+ * into the canonical verbatim A–Q CosyVoice 3 instruction text. Leaves full prose instructions
+ * and spoken `Text to synthesize:` narration untouched.
+ */
+export function hydrateCosyVoiceInstructions(rawText: string): {
+  text: string;
+  expandedCount: number;
+} {
+  if (!rawText) return { text: '', expandedCount: 0 };
+  const lines = rawText.replace(/\r\n/g, '\n').split('\n');
+  let expandedCount = 0;
+  let inSpokenText = false;
+  let prevLineBlank = true;
+
+  const out = lines.map((line) => {
+    const trimmed = line.trim();
+    if (!trimmed) {
+      prevLineBlank = true;
+      return line;
+    }
+    if (
+      COSY_SECTION_HEADER_RE.test(trimmed) ||
+      /^\s*Section\s*:/i.test(trimmed) ||
+      /^\s*Instruction\s*:/i.test(trimmed)
+    ) {
+      if (/^\s*Instruction\s*:/i.test(trimmed) && (!inSpokenText || prevLineBlank)) {
+        const match = COSY_INSTRUCTION_SHORTHAND_RE.exec(line);
+        const code = (match?.[2] ?? match?.[3] ?? match?.[4] ?? '').toUpperCase();
+        const canonical = code ? COSY_INSTRUCTION_MAP.get(code) : undefined;
+        if (match && canonical) {
+          expandedCount += 1;
+          inSpokenText = false;
+          prevLineBlank = false;
+          return `${match[1]}${canonical}`;
+        }
+      }
+      if (COSY_SECTION_HEADER_RE.test(trimmed) || /^\s*Section\s*:/i.test(trimmed)) {
+        inSpokenText = false;
+      }
+      prevLineBlank = false;
+      return line;
+    }
+    if (/^\s*Text(?:\s+to\s+synthesize)?\s*:/i.test(trimmed)) {
+      inSpokenText = true;
+      prevLineBlank = false;
+      return line;
+    }
+    prevLineBlank = false;
+    return line;
+  });
+
+  return {
+    text: expandedCount > 0 ? out.join('\n') : rawText,
+    expandedCount,
+  };
+}
+
 export function extractCosyVoiceTimedScriptFromAiOutput(
   rawInput: string,
 ): CosyVoiceTimedExtractionResult {
@@ -339,7 +403,11 @@ export function extractCosyVoiceTimedScriptFromAiOutput(
       .trim();
     if (inner) {
       const sectionCount = (inner.match(TIMESTAMP_RANGE_GLOBAL_RE) ?? []).length;
-      return { text: inner, extracted: true, sectionCount };
+      return {
+        text: hydrateCosyVoiceInstructions(inner).text,
+        extracted: true,
+        sectionCount,
+      };
     }
   }
 
@@ -352,7 +420,7 @@ export function extractCosyVoiceTimedScriptFromAiOutput(
     (hasInstructionLine && hasTextToSynthLine)
   ) {
     return {
-      text: normalized,
+      text: hydrateCosyVoiceInstructions(normalized).text,
       extracted: true,
       sectionCount: Math.max(timestampMatches.length, sectionLineMatches.length, 1),
     };

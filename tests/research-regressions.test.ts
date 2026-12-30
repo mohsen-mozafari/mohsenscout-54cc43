@@ -3008,8 +3008,8 @@ Watch more space videos: https://example.org/links
       'Final single/long production prompt should omit redundant Topic Selection Gate',
     );
     assert.ok(
-      compiled.prompt.includes(cvMaster),
-      'Final prompt must include full CosyVoice 3 A–Q master',
+      compiled.prompt.includes(buildOptimizedCosyVoiceMasterText(compiled.embeddedCosyVoiceCodes)),
+      'Final prompt must include active-verbatim CosyVoice 3 A–Q master',
     );
     assert.ok(
       FA_RE.test(compiled.persianAuditPrompt),
@@ -3984,8 +3984,10 @@ Watch more space videos: https://example.org/links
           `${wf} must lock full Identity V2.1`,
         );
         assert.ok(
-          out.prompt.includes(buildOptimizedCosyVoiceMasterText().slice(0, 120)),
-          `${wf} must lock full CosyVoice 3 A–Q`,
+          out.prompt.includes(
+            buildOptimizedCosyVoiceMasterText(out.embeddedCosyVoiceCodes).slice(0, 120),
+          ),
+          `${wf} must lock active-verbatim CosyVoice 3 A–Q`,
         );
       }
       if (wf === 'phase1') {
