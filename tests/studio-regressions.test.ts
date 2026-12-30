@@ -5410,4 +5410,85 @@ import type { Video } from '../lib/scout/youtube';
     assert.ok(studioSrc.includes("selectedAngle: first.title || ''"));
     assert.ok(studioSrc.includes("selectedThumbnailText: opt.thumbnailText || ''"));
   });
+
+  void test('V2.1 & CosyVoice v4.0 viral quality upgrades: single Voice Anchor, dynamic arcs, Dual-Coding, 60–90s re-hooks, Phase 1 distinct motivations & misconception test, and lean Stage D handoff', async () => {
+    const { CHANNEL_VOICE_ANCHOR_EN } = await import('../lib/scout/channel-blueprint');
+    const { buildProjectPrompt } = await import('../lib/scout/project-prompt');
+    const { buildScriptAuditRequestPackage } =
+      await import('../lib/scout/external-research-package');
+    const persianRe = /[\u0600-\u06FF]/;
+
+    // 1. Golden Voice Anchor is clean English, single passage, zero [PAUSE]/clichés/negative parallelism
+    assert.equal(persianRe.test(CHANNEL_VOICE_ANCHOR_EN), false);
+    assert.doesNotMatch(
+      CHANNEL_VOICE_ANCHOR_EN,
+      /\[PAUSE\]|not just .* but|delve|tapestry|changes everything/i,
+    );
+    assert.match(CHANNEL_VOICE_ANCHOR_EN, /But /);
+    assert.match(CHANNEL_VOICE_ANCHOR_EN, /Therefore,/);
+
+    const project = makeBaseProject('Enceladus Ocean Episode');
+    const baseInput = {
+      project,
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      tone: 'casual' as const,
+      capturedAt: NOW,
+    };
+
+    const p1 = buildProjectPrompt({ ...baseInput, mode: 'long', workflow: 'phase1' });
+    const p2 = buildProjectPrompt({ ...baseInput, mode: 'long', workflow: 'phase2' });
+    const single = buildProjectPrompt({ ...baseInput, mode: 'long', workflow: 'single' });
+    const shortOut = buildProjectPrompt({ ...baseInput, mode: 'short', workflow: 'single' });
+    const titlesOut = buildProjectPrompt({ ...baseInput, mode: 'titles', workflow: 'single' });
+
+    // 2. Voice Anchor appears ONLY in full long-form script prompts (not bloated into Phase 1/short/titles)
+    assert.ok(p2.prompt.includes('Voice Anchor (1 Original Calibration Passage'));
+    assert.ok(single.prompt.includes('Voice Anchor (1 Original Calibration Passage'));
+    assert.equal(p1.prompt.includes('Voice Anchor (1 Original Calibration Passage'), false);
+    assert.equal(shortOut.prompt.includes('Voice Anchor (1 Original Calibration Passage'), false);
+    assert.equal(titlesOut.prompt.includes('Voice Anchor (1 Original Calibration Passage'), false);
+
+    // 3. Re-hooks harmonized to 60–90s + Dynamic Story Arc + Dual-Coding + documentary breathing pacing + Stage D handoff
+    for (const out of [p2, single]) {
+      assert.equal(persianRe.test(out.prompt), false);
+      assert.match(out.prompt, /every 60–90s/);
+      assert.match(out.prompt, /60–90s re-hooks/);
+      assert.doesNotMatch(out.prompt, /every 45–60s|45–60s interrupts/);
+      assert.match(out.prompt, /Dynamic Story Arc \(Anti-Template/);
+      assert.match(out.prompt, /Dual-Coding \(Eye ≠ Ear\)/);
+      assert.match(out.prompt, /~135–150 spoken WPM in rhythm/);
+      assert.match(out.prompt, /÷ 152 WPM/);
+      assert.match(out.prompt, /Stage D Deep Audit/);
+      assert.match(out.prompt, /Fade In: ON/);
+      assert.ok(out.prompt.includes('Brutal Red Team Self-Attack Loop'));
+      assert.ok(out.prompt.length < 48_000, `Prompt too large: ${out.prompt.length}`);
+    }
+
+    // 4. Phase 1 enforces misconception test + 3 distinct click motivations + 0–5s Click Confirmation
+    assert.equal(persianRe.test(p1.prompt), false);
+    assert.match(p1.prompt, /Misconception Test & Click Confirmation/);
+    assert.match(p1.prompt, /Intuition-Breaking Paradox/);
+    assert.match(p1.prompt, /Scale \/ Stakes \/ Human Connection/);
+    assert.match(p1.prompt, /Open Cosmic Mystery \/ Unresolved Clue/);
+
+    // 5. Stage D enforces BUT/THEREFORE, Dual-Coding, Click Confirmation & anti-template arc variety
+    const stageD = buildScriptAuditRequestPackage({
+      projectId: 'proj-enceladus-viral',
+      topic: 'Enceladus Ocean Episode',
+      scriptText:
+        'Saturn hides a moon smaller than Arizona. Cassini spotted plumes shooting skyward.',
+      cleanScriptText:
+        'Saturn hides a moon smaller than Arizona. Cassini spotted plumes shooting skyward.',
+      scriptVariant: 'clean_tts',
+      createdAt: NOW_ISO,
+    });
+    assert.equal(persianRe.test(stageD.content), false);
+    assert.match(stageD.content, /BUT \/ THEREFORE/);
+    assert.match(stageD.content, /dual-coding/i);
+    assert.match(stageD.content, /Click Confirmation/);
+    assert.match(stageD.content, /topic-matched arc variety/i);
+  });
 })();

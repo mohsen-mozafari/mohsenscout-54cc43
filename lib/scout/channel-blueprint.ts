@@ -1269,6 +1269,11 @@ export const FILLER_DISFLUENCY_RE = /\b(?:um+|uh+|er+|ah+|hmm+)\b/gi;
 export const CONTRACTION_RE =
   /\b(?:it's|it’s|don't|don’t|doesn't|doesn’t|didn't|didn’t|we're|we’re|they're|they’re|you're|you’re|there're|there’re|that's|that’s|what's|what’s|who's|who’s|here's|here’s|there's|there’s|can't|can’t|won't|won’t|couldn't|couldn’t|wouldn't|wouldn’t|shouldn't|shouldn’t|isn't|isn’t|aren't|aren’t|wasn't|wasn’t|weren't|weren’t|haven't|haven’t|hasn't|hasn’t|i'm|i’m|i've|i’ve|we've|we’ve|you've|you’ve|i'd|i’d|it'd|it’d|he'd|he’d|she'd|she’d|they'd|they’d|you'd|you’d|we'd|we’d|that'll|that’ll|there'll|there’ll|they'll|they’ll|we'll|we’ll|you'll|you’ll|it'll|it’ll)\b/gi;
 
+export const CHANNEL_VOICE_ANCHOR_EN = [
+  '### Voice Anchor (1 Original Calibration Passage — Match Rhythm & Reasoning, NEVER Topic/Wording)',
+  "> Most people picture Saturn's tiny moon Enceladus as a dead, frozen marble. Nothing should move out there. Then, in 2005, NASA's Cassini spacecraft spotted magnetic field lines bending around its south pole. Cameras looked back and caught plumes of ice crystals shooting hundreds of kilometers into space. At first, cracked frost seemed enough to explain it. But Cassini flew straight through that spray and sampled sodium salts, tiny silica grains, and simple carbon molecules. Silica at that temperature points to hot rock meeting liquid water below the crust. Therefore, a moon narrower than Arizona hides a restless ocean in the dark. That doesn't prove anything lives down there. Cassini only caught the chemistry, leaving the deeper question open: what's kept that seafloor warm for billions of years?",
+].join('\n');
+
 export function buildOptimizedChannelIdentityMasterText(params: {
   pillar: ResolvedChannelPillarId;
   narrativeMode: ResolvedNarrativeModeId;
@@ -1291,11 +1296,12 @@ export function buildOptimizedChannelIdentityMasterText(params: {
     '',
     "### This Single Video's Active Brief",
     `- **Pillar:** **${pillarMeta.enLabel}** — ${pillarMeta.enDirective}`,
-    `- **Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective} *(No fake competing hypotheses.)*`,
+    `- **Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective} *(Flexible, not a rigid factory template; no fake competing hypotheses.)*`,
     `- **Scope:** **${levelMeta.enLabel}** — ${levelMeta.enDirective} *(Pilot #1 = Standard; equal scientific rigor across tiers.)*`,
     `- **Arc & 3 Layers:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | Separate **${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}**. Source priority: peer-reviewed/raw data > NASA/ESA/JPL/STScI/ESO/SETI/university > mission brief > science media (context only).`,
     `- **Visuals & Humor:** ${CHANNEL_IDENTITY.visualDirection} ${CHANNEL_IDENTITY.visualRules} Overlays (non-spoken, key scenes): ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **2D Pipeline:** ${CHANNEL_IDENTITY.visualPipeline2D} **Humor:** ${CHANNEL_IDENTITY.humorRule}`,
     `- **Tiered Ledger, Licensing & Policy:** Full **11-item Claim–Evidence Ledger** for core claims/title promises/disputes (source, data, limits, dates, status, alternatives, error bars, unknowns, visual class, license/credit). Per-asset **Asset & License Log** ALWAYS mandatory (URL, rights holder, license version, commercial permission, credit placement, changes, check date, archived proof, AI voice/music commercial plan). ${CHANNEL_IDENTITY.licenseRule} ${CHANNEL_IDENTITY.monetizationPolicy} **Pre-Publish QC Gates:** 10–15 min continuous voice check, native English editor review, Natron desktop compositor long-render export check. Error protocol: re-verify, update description + pinned comment, trim or re-upload if core claim breaks.`,
+    ...(!includeTopicGate ? ['', CHANNEL_VOICE_ANCHOR_EN] : []),
     ...(includeTopicGate
       ? [
           '',
@@ -1311,10 +1317,10 @@ export function buildOptimizedCosyVoiceMasterText(): string {
     `## MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER (${COSYVOICE_META.version} — FULL A–Q)`,
     '**HOW TO USE:** Pick ONE code (`A`–`Q`) per semantic section in `cosyvoice_production_script.txt` and copy its instruction **VERBATIM** into `Instruction:` (never code letters alone; never concatenate two).',
     `- **Runtime:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\``,
-    `- **Settings & Pre-Publish Check:** ${COSYVOICE_META.settingsNote} Hold \`Seed/Temp/Top-K/Top-P/Win/Tau-R/Chunk Tokens\` fixed in A/B checks; audit 20–30s sample then 10–15m fatigue test.`,
+    `- **Settings & Pre-Publish Check:** ${COSYVOICE_META.settingsNote} Keep \`Fade In: ON\`, \`Text Splitting: ON\`, and \`Seed/Temp/Top-K/Top-P/Win/Tau-R/Chunk Tokens\` fixed in A/B checks; audit 20–30s sample then 10–15m fatigue test.`,
     `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
-    '- **Narrator Signature:** One calm, curious off-camera science-documentary guide speaking naturally to one viewer.',
-    '- **Cliché Swaps:** *"This changes everything"* -> *"The new measurements narrow the possibilities, but do not settle the question."* | *"Biggest mystery ahead"* -> name the question | *"Universe has a secret"* -> name the observation.',
+    "- **Narrator Signature:** One calm, curious off-camera science-documentary guide speaking naturally to one viewer with contractions (`it's`, `we're`, `that's`, `doesn't`) and varied sentence endings.",
+    '- **Cliché Swaps:** *"This changes everything"* -> *"The new measurements narrow the possibilities, but do not settle the question."* | *"But that\'s not all"* -> state the next clue directly | *"Biggest mystery ahead"* -> name the question | *"Universe has a secret"* -> name the observation.',
     '- **Inline Tags (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Respect the **3-layer compatibility gap** (research paper vs. Python tokenizer vs. quantized GGUF/C++ `cosyvoice.cpp v0.2.1` runtime). Baseline-tested (verify locally on your GGUF build): `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: `[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`. Do NOT concatenate the 35 supplementary style notes into `Instruction:` — use one verbatim A–Q directive only.',
     '',
     '### Section-to-Code Map',
