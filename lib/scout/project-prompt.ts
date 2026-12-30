@@ -2906,6 +2906,7 @@ function buildHumanEnglishAndViralRules(
       '- **100% Native English, ZERO Image Embeds (`![...](...)`).**',
       '- **No `WP:AISIGNS` Slop:** Ban *"delve/unlock/game-changer/mind-blowing"*, puffery, negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks.',
       '- **Zero Overlap & CTR Split:** Titles (`<60` chars: Browse-Winner leads pure curiosity contrast; 1 A/B variant tests keyword first 3–5w), Thumbnail Text (2–4w, **3-Element Mobile-Safe Thumb** readable at 168px), and 0–5s Hook target ONE gap with *different* words.',
+      '- **Title/Thumb Calibration:** *WEAK:* Title `"Black Hole Event Horizon Explained"` + Thumb `"EVENT HORIZON"` → *GOOD:* Title `"If Time Freezes, How Do Black Holes Grow?"` + Thumb `"STILL GROWING?"` (one glowing rim vs rippled merger wave).',
       '- **Originality:** Passes noun-swap test; never promise proof on debated claims.',
     ].join('\n');
   }
@@ -2915,8 +2916,9 @@ function buildHumanEnglishAndViralRules(
       '- **100% Native English, ZERO Image Embeds (`![...](...)`), Zero Persian (Titles & Packaging Focus).**',
       '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** Ban *"delve / unlock / game-changer / mind-blowing / quiet triumph"*, negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, puffery (*"pivotal role"*), and empty clickbait promises.',
       '- **Originality & Packaging Synergy:** Every combo passes the noun-swap test; Title (`<60` chars; Browse curiosity winner + Search A/B variant w/ keyword first 3–5w), Thumbnail Text (2–4w), Thumbnail Visual (2D **3-Element Mobile-Safe** readable at 168px), and 0–15s Hook attack ONE curiosity gap using *different* words.',
+      '- **CTR Calibration:** *WEAK:* `"How Neutron Stars Really Work"` + `"NEUTRON STAR"` → *GOOD:* `"The Star So Dense It Breaks Our Nuclear Math"` + `"CRUSHED ATOM"` (zero word overlap, instant contrast).',
       '- **Epistemic Restraint:** Never claim settled proof on candidate/debated signals.',
-      '- **Mandatory 2-Pass Internal Rewrite:** Draft broadly in Pass A, then cut generic adjectives and repetitive templates in Pass B before delivery.',
+      '- **2-Pass Internal Rewrite** *(Mandatory 2-Pass Internal Rewrite)*: Pass A draft broadly → Pass B cut adjectives and repetitive templates before delivery.',
     ].join('\n');
   }
   if (mode === 'audit') {
@@ -2926,20 +2928,21 @@ function buildHumanEnglishAndViralRules(
       '- **Zero Fluff / BANNED AI vocabulary & clichés (`WP:AISIGNS`):** No hype, puffery, negative parallelisms, or vague attributions (*"scientists say"* — name the instrument, telescope, mission, or paper).',
       "- **Strict 3-Layer Epistemic Separation:** Keep `What We Know` (measured/observed), `What It Means` (model/inference + caveats), and `What We Still Don’t Know` separated with `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT / RECONSTRUCTION]`.",
       '- **Live Policy First:** Flag live checks needed for YPP Inauthentic Content, Altered/Synthetic disclosure, EDSA, and ESA `CC BY-SA 3.0 IGO` / ESA-Webb `CC BY 4.0`.',
-      '- **Mandatory 2-Pass Internal Rewrite:** Pass A draft evidence audit -> Pass B cut fluff and verify exact citations before delivery.',
+      '- **Mandatory 2-Pass Internal Rewrite:** Pass A draft evidence audit → Pass B cut fluff and verify exact citations before delivery.',
     ].join('\n');
   }
   const sharedThresholds = buildSharedExactConstraintsText(mode === 'short' ? 'short' : 'long');
   if (mode === 'short') {
     return [
       '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
-      '- **V2.1 `Show How We Know` in Miniature:** Open in a concrete contradiction/anomaly (`BUT / THEREFORE`), separate `What We Know` vs. what remains debated/uncertain cleanly, keep tone crisp and earned, zero Persian, zero `![...](...)`.',
-      '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** Ban *"delve", "unlock", "game-changer", "mind-boggling", "buckle up", "let\'s dive in", "what if I told you", "let that sink in", "And that changes everything"*, negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, puffery (*"quietly reshaped"*), false agency (*"the data refuses"*), and trailing `-ing` clauses (*", highlighting..."*).',
+      '- **V2.1 `Show How We Know` in Miniature:** Open directly on a concrete contradiction (`BUT / THEREFORE`), separate `What We Know` vs. debated/uncertain cleanly, zero Persian, zero `![...](...)`.',
+      '- **Hook Calibration:** *WEAK:* `"Did you know Venus is super hot? Let\'s find out why."` → *GOOD:* `"In 1982, a titanium probe survived Venus for two hours. The battery didn\'t die first."`',
+      '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** *"delve", "unlock", "game-changer", "mind-boggling", "buckle up", "let\'s dive in", "what if I told you", "let that sink in", "And that changes everything"*, negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, puffery (*"quietly reshaped"*), false agency (*"the data refuses"*), trailing `-ing` tails.',
       includeCosyVoicePlan
-        ? '- **AI VOICEOVER (TTS) NARRATION READINESS:** Follow Master Ref 2 (CosyVoice 3 `Speaker: Mohsen`); spell out symbols/units/chemical formulas (`carbon dioxide`, `methane`, `z equals ...`); zero `[PAUSE]`, `**`, `#`, bullets, URLs, `(...)`.'
-        : '- **AI VOICEOVER (TTS) NARRATION READINESS:** Plain speakable text; spell out symbols/units/acronyms; zero `[PAUSE]`, `**`, `#`, bullets, URLs, `(...)`.',
+        ? '- **AI VOICEOVER (TTS) NARRATION READINESS:** Follow Master Ref 2 (CosyVoice 3 `Speaker: Mohsen`); spell out symbols/units/formulas (`carbon dioxide`, `methane`, `z equals ...`).'
+        : '- **AI VOICEOVER (TTS) NARRATION READINESS:** Plain speakable text; spell out symbols/units/acronyms.',
       sharedThresholds,
-      '- **Mandatory 2-Pass Internal Rewrite + 50-Point Rubric:** Pass A momentum -> Pass B strip AI tells; score 1–10 on Directness, Rhythm, Trust, Authenticity, TTS Speakability (rewrite if `<40/50`, target `45+`). Output Pass B only.',
+      '- **Mandatory 2-Pass Internal Rewrite + 50-Point Rubric:** Pass A momentum → Pass B strip AI tells; score 1–10 on Directness, Rhythm, Trust, Authenticity, TTS Speakability (rewrite if **below 40/50**, target `45+`). Output Pass B only.',
       '- **Positive Viral Engineering & Retention Blueprint:**',
       '- **Shorts Retention (`BUT / THEREFORE`):** 0–2s scroll-stop paradox (no greeting, zero title overlap) → micro-rehook at 40–60% → **Seamless Loop Ending** (zero CTA).',
       targetLength === '30-45s'
@@ -2950,17 +2953,19 @@ function buildHumanEnglishAndViralRules(
   }
   const lines = [
     '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
-    "- **V2.1 STORY & `Show How We Know` BALANCE:** Flexible narrative flow (`Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding`) with vivid stakes, open loops, and `BUT / THEREFORE`; everyday analogies instead of dry stat dumps; clear `What We Know / What It Means / What We Still Don't Know` separation, dry earned wit (never in tragedy), and 1 binge bridge.",
-    '- **Truth-Backed Drama, Native English, ZERO Images:** Put the viewer in a scene/number contrast before physics. Natural contractions, concrete verbs, zero Persian, zero `![...](...)`.',
-    '- **Calibration:** *WEAK:* "Scientists have studied Venus and we delve into why missions struggle." → *GOOD:* "A titanium hull dropped through sulfuric acid in 1982, snapped color photos, then had two hours before the sky crushed it. What failed first surprised everyone."',
-    '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "here\'s the kicker", "think about that for a second", "in a world where", "what if I told you", "brace yourself", "Let that sink in", "And that changes everything"* (*swap* → *"that number needs one important footnote"* / *"that is where the next mystery begins."*), negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, puffery (*"pivotal role"*).',
-    '- **No Bow-Tie Paragraph Closers, No False Agency & No Inflated `-ing` Tails:** No neat summaries (>45%); name the team/telescope/mechanism (never *"the data refuses"*); end on the fact (no *", highlighting..."*).',
-    '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop / No Staging, Hollow Pivots, or Vague Attributions:** Mix 3–6w beats with 15–22 word sentences (rare `<=30`w); max **2 em-dashes (`—`) per ~500w**; zero absolutes (*"definitely aliens"*).',
+    "- **V2.1 STORY & `Show How We Know` BALANCE:** Write investigative space storytelling (`Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding`) with everyday analogies, `BUT / THEREFORE` momentum, dry earned wit (never in tragedy), clear `What We Know / What It Means / What We Still Don't Know` separation, and 1 binge bridge. Zero Persian, zero `![...](...)`.",
+    '- **Voice & Hook Calibration (Mirror This Energy, Not Textbook Prose):**',
+    '  - *0–5s Hook — WEAK:* "Today we delve into Venus and why spacecraft struggle there." → *GOOD:* "A titanium hull dropped through sulfuric acid in 1982, snapped color photos, then had two hours before the sky crushed it. What failed first surprised everyone."',
+    '  - *Mid-Video Re-Hook — WEAK:* "Next, let\'s look at the magnetic field data from 2024." → *GOOD:* "So that explains the heat. Except when astronomers mapped the magnetic field in 2024, the lines bent the wrong way."',
+    '  - *Honest Uncertainty — WEAK:* "This groundbreaking finding changes everything we knew." → *GOOD:* "That narrows the models down to two. Neither one explains the cold spot yet."',
+    '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "here\'s the kicker", "think about that for a second", "in a world where", "what if I told you", "brace yourself", "Let that sink in", "And that changes everything"*, negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, puffery (*"pivotal role"*).',
+    '- **No Bow-Tie Paragraph Closers, No False Agency & No Inflated `-ing` Tails:** Name the team/telescope/mechanism; end on the fact. Mix 3–6w beats with 15–22 word sentences.',
+    '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop / No Staging, Hollow Pivots, or Vague Attributions:** Obey exact numeric caps below; zero absolutes (*"definitely aliens"*).',
     includeCosyVoicePlan
-      ? '- **AI VOICEOVER (TTS) NARRATION READINESS:** Follow Master Ref 2 (CosyVoice 3 `Speaker: Mohsen`); spell out symbols/units/acronyms; zero `[PAUSE]`, `**`, `#`, bullets, URLs, `"um"/"uh"`, `(...)`.'
-      : '- **AI VOICEOVER (TTS) NARRATION READINESS:** Plain speakable text; zero raw symbols (`~`, `10^`, `km/s`, `%`), `**`, `#`, bullets, URLs, `"um"/"uh"`, `(...)`.',
+      ? '- **AI VOICEOVER (TTS) NARRATION READINESS:** Follow Master Ref 2 (CosyVoice 3 `Speaker: Mohsen`); spell out symbols/units/acronyms.'
+      : '- **AI VOICEOVER (TTS) NARRATION READINESS:** Plain speakable text; spell out symbols/units/acronyms.',
     sharedThresholds,
-    '- **Mandatory 2-Pass Internal Rewrite + 50-Point Rubric:** *Pass A:* momentum. *Pass B:* strip AI fingerprints; score 1–10 on Directness, Rhythm, Trust, Authenticity, TTS Speakability. Rewrite if **below 40/50** (target **45+**). Output Pass B only.',
+    '- **Mandatory 2-Pass Internal Rewrite + 50-Point Rubric:** Pass A momentum & curiosity → Pass B strip AI tells; score 1–10 on Directness, Rhythm, Trust, Authenticity, TTS Speakability (rewrite if **below 40/50**, target `45+`). Output Pass B only.',
   ];
 
   if (mode === 'long') {
