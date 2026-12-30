@@ -683,6 +683,8 @@ export function ProjectPromptStudio({
   const effectiveIncludeCosyVoicePlan =
     (workflow === 'single' || workflow === 'phase2') && (mode === 'long' || mode === 'short');
   const manualHasPersian = hasPersianScript(manualTopic) || hasPersianScript(manualBrief);
+  const hasMissingIdentitySetting = !pillarChoice || !narrativeModeChoice || !productionLevelChoice;
+  const effectiveIdentityExpanded = identityExpanded || hasMissingIdentitySetting;
 
   const effectivePairText = effectiveIncludeCosyVoicePlan ? cosyPairInput.trim() : '';
   const currentScriptHash = useMemo(() => {
@@ -2277,6 +2279,22 @@ export function ProjectPromptStudio({
     resetFeedback();
   };
 
+  const handleApplyStandardPreset = () => {
+    persistPrefs({
+      workflow: 'phase1',
+      mode: 'long',
+      longLength: '12-15m',
+      tone: 'casual',
+      audienceDepth: 'broad',
+      pillar: brainState.channelIdentity.resolvedPillarId,
+      narrativeMode: brainState.channelIdentity.resolvedNarrativeMode,
+      productionLevel: 'standard',
+      persianStyle: 'natural',
+      settingsConfirmedAt: undefined,
+    });
+    resetFeedback();
+  };
+
   const requiredProgress = computeStudioRequiredProgress({
     missingFields: stage1SettingsGate.missingFields,
     mode: modeChoice,
@@ -2317,16 +2335,30 @@ export function ProjectPromptStudio({
                 : 'تنظیمات دستی پروژه (هیچ گزینه‌ای پیش‌فرض نیست)'}
             </Text>
           </View>
-          {hasAnyManualSelection ? (
-            <FastPressable
-              accessibilityRole="button"
-              onPress={handleResetManualSettings}
-              style={styles.resetLinkBtn}
-            >
-              <RotateCcw size={12} color={palette.secondary} strokeWidth={2} />
-              <Text style={[styles.resetLinkText, styles.faRtl]}>بازنشانی</Text>
-            </FastPressable>
-          ) : null}
+          <View style={styles.chipRow}>
+            {!stage1SettingsGate.fieldsComplete ? (
+              <FastPressable
+                accessibilityRole="button"
+                onPress={handleApplyStandardPreset}
+                style={[styles.resetLinkBtn, { borderColor: palette.accentBorder }]}
+              >
+                <Sparkles size={12} color={palette.accent} strokeWidth={2} />
+                <Text style={[styles.resetLinkText, styles.faRtl, { color: palette.accent }]}>
+                  چیدمان آماده (۱۲–۱۵د)
+                </Text>
+              </FastPressable>
+            ) : null}
+            {hasAnyManualSelection ? (
+              <FastPressable
+                accessibilityRole="button"
+                onPress={handleResetManualSettings}
+                style={styles.resetLinkBtn}
+              >
+                <RotateCcw size={12} color={palette.secondary} strokeWidth={2} />
+                <Text style={[styles.resetLinkText, styles.faRtl]}>بازنشانی</Text>
+              </FastPressable>
+            ) : null}
+          </View>
         </View>
         <View style={styles.settingsProgressRow}>
           <View style={styles.settingsProgressTrack}>
@@ -2414,6 +2446,25 @@ export function ProjectPromptStudio({
             workflowChoice ? WORKFLOW_EXPLANATIONS[workflowChoice] : undefined,
             'روش تولید پرامپت را انتخاب کنید (۱ پرامپت یک‌جا، یا دو‌مرحله‌ای: اول تیتر و قلاب، بعد سناریو).',
           )}
+          {workflowChoice === 'single' &&
+            (!modeChoice || modeChoice === 'long') &&
+            (longLengthChoice === '12-15m' || longLengthChoice === '18-25m') && (
+              <View
+                style={[
+                  styles.explainBox,
+                  { borderColor: palette.amberBorder, backgroundColor: palette.amberSoft },
+                ]}
+              >
+                <Text style={[styles.explainTitle, styles.faRtl, { color: palette.amber }]}>
+                  {displayFaText('توصیه برای سناریوهای ۱۲ تا ۲۵ دقیقه')}
+                </Text>
+                <Text style={[styles.explainBody, styles.faRtl]}>
+                  {displayFaText(
+                    'در حالت «۱ پرامپت کامل»، مدل گاهی میانه سناریو را خلاصه می‌کند. برای بالاترین CTR و عمق کامل، حالت «مرحله ۱: تیتر ← مرحله ۲: سناریو» پیشنهاد می‌شود (گارد ضدخلاصه‌سازی در تک‌مرحله‌ای نیز فعال است).',
+                  )}
+                </Text>
+              </View>
+            )}
           {workflowChoice === 'phase2' && (
             <View style={{ gap: 7 }}>
               <Action
@@ -2974,8 +3025,12 @@ export function ProjectPromptStudio({
         <View style={styles.voiceBox}>
           <FastPressable
             accessibilityRole="button"
-            accessibilityState={{ expanded: identityExpanded }}
-            onPress={() => setIdentityExpanded((prev) => !prev)}
+            accessibilityState={{ expanded: effectiveIdentityExpanded }}
+            onPress={() => {
+              if (!hasMissingIdentitySetting) {
+                setIdentityExpanded((prev) => !prev);
+              }
+            }}
             style={styles.voiceHeader}
           >
             <View style={styles.voiceTitleRow}>
@@ -2983,19 +3038,20 @@ export function ProjectPromptStudio({
               <View style={styles.accordionTitleCol}>
                 <Text style={[styles.voiceTitle, styles.faRtl]}>
                   هویت کانال (V2.1)، ستون و فکت‌چک
+                  {hasMissingIdentitySetting ? ' · الزامی' : ''}
                 </Text>
                 <Text numberOfLines={1} style={[styles.accordionSub, styles.faRtl]}>
-                  {`${pillarChoice ? CHANNEL_PILLARS.find((p) => p.id === pillarChoice)?.labelFa : 'ستون انتخاب‌نشده'} · ${narrativeModeChoice ? (narrativeModeChoice === 'investigation' ? 'تحقیقی' : 'مکانیزم/مقیاس') : 'روایت انتخاب‌نشده'} · تزریق ثابت V2.1 و فکت‌چک اجباری`}
+                  {`${pillarChoice ? CHANNEL_PILLARS.find((p) => p.id === pillarChoice)?.labelFa : 'ستون انتخاب‌نشده'} · ${narrativeModeChoice ? (narrativeModeChoice === 'investigation' ? 'تحقیقی' : 'مکانیزم/مقیاس') : 'روایت انتخاب‌نشده'} · ${productionLevelChoice ? 'تولید انتخاب‌شده' : 'سطح تولید انتخاب‌نشده'}`}
                 </Text>
               </View>
             </View>
-            {identityExpanded ? (
+            {effectiveIdentityExpanded ? (
               <ChevronUp size={16} color={palette.secondary} strokeWidth={2} />
             ) : (
               <ChevronDown size={16} color={palette.secondary} strokeWidth={2} />
             )}
           </FastPressable>
-          {identityExpanded && (
+          {effectiveIdentityExpanded && (
             <View style={styles.voiceFields}>
               <Text style={[styles.toneHint, styles.faRtl]}>
                 تزریق مرجع‌ها به‌صورت ثابت و خودکار طبق ساختار برنامه انجام می‌شود: هویت کانال V2.1 در
@@ -3578,7 +3634,7 @@ export function ProjectPromptStudio({
       : 0;
 
     const statusNotice = !promptAuth.authorized
-      ? previewTab === 'check'
+      ? previewTab !== 'check'
         ? {
             tone: 'amber' as const,
             text: promptAuth.reasonFa,

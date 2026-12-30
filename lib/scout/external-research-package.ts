@@ -3,14 +3,17 @@ import {
   buildOptimizedChannelIdentityMasterText,
   buildOptimizedCosyVoiceMasterText,
   COSYVOICE_META,
+  ESA_WEBB_LICENSE_GUARD_RE,
   getChannelPillarMeta,
   getNarrativeModeMeta,
   getProductionLevelMeta,
+  SENSITIVE_TRAGEDY_GUARD_RE,
   TARGET_WORD_BUDGETS,
   type ProductionLevelId,
   type ResolvedChannelPillarId,
   type ResolvedNarrativeModeId,
 } from './channel-blueprint';
+import { buildTopicSemanticProfile } from './research-brain';
 import {
   formatFourEngineSnapshotForExternalAi,
   MAX_EXTERNAL_AI_ANALYZED_VIDEOS_PER_CHANNEL,
@@ -227,7 +230,12 @@ function sanitizeFieldForEnglishPackage(raw: string | undefined, fallbackLabel: 
   if (!trimmed) return '';
   if (!PERSIAN_SCRIPT_RE.test(trimmed)) return trimmed;
   const enSummary = summarizeTextForEnglishPackage(trimmed, 240);
-  return enSummary ? `${enSummary} [${fallbackLabel}]` : `[${fallbackLabel}]`;
+  if (enSummary) return `${enSummary} [${fallbackLabel}]`;
+  const semantic = buildTopicSemanticProfile(trimmed);
+  if (semantic.mappedConcepts.length > 0) {
+    return `${semantic.mappedConcepts.slice(0, 4).join(', ')} [Mapped domain concepts — ${fallbackLabel}]`;
+  }
+  return `[${fallbackLabel}]`;
 }
 
 function sanitizeBriefForEnglishPackage(raw: string | undefined): string {
@@ -235,9 +243,14 @@ function sanitizeBriefForEnglishPackage(raw: string | undefined): string {
   if (!trimmed) return '(none provided)';
   if (!PERSIAN_SCRIPT_RE.test(trimmed)) return trimmed;
   const enSummary = summarizeTextForEnglishPackage(trimmed, 360);
-  return enSummary
-    ? `${enSummary} [Non-English creator brief filtered for English-only package]`
-    : '[Non-English creator brief provided — omitted for English-only package]';
+  if (enSummary) {
+    return `${enSummary} [Non-English creator brief filtered for English-only package]`;
+  }
+  const semantic = buildTopicSemanticProfile(trimmed);
+  if (semantic.mappedConcepts.length > 0) {
+    return `${semantic.mappedConcepts.slice(0, 5).join(', ')} [Non-English creator brief translated to English concepts only]`;
+  }
+  return '[Non-English creator brief provided — omitted for English-only package]';
 }
 
 function buildSafeSettingsObject(
@@ -346,8 +359,10 @@ function buildFullIdentitySection(params: {
   resolvedPillar?: ResolvedChannelPillarId;
   resolvedNarrativeMode?: ResolvedNarrativeModeId;
   resolvedProductionLevel?: ProductionLevelId;
+  stageRole?: 'discovery' | 'script_audit';
 }): string {
   const resolved = resolveIdentityContext(params);
+  const stageRole = params.stageRole ?? 'discovery';
   return [
     '## Channel Identity Reference (V2.1)',
     buildOptimizedChannelIdentityMasterText({
@@ -357,7 +372,9 @@ function buildFullIdentitySection(params: {
     }),
     '',
     `Active Creator Brief: Pillar=${getChannelPillarMeta(resolved.resolvedPillar).enLabel} | Narrative=${getNarrativeModeMeta(resolved.resolvedNarrative).enLabel} | Production Level=${getProductionLevelMeta(resolved.productionLevel).enLabel}`,
-    `Downstream Audio Note: Final script production uses CosyVoice 3 (${COSYVOICE_META.version}, A-Q directives). During discovery, do NOT write final scripts or modify voice instructions.`,
+    stageRole === 'script_audit'
+      ? `Audit Scope Note: Script is already drafted for final QC — enforce full Channel Identity V2.1 and CosyVoice 3 (${COSYVOICE_META.version}, A-Q verbatim parity, ZERO [PAUSE], zero dry wit on tragedy).`
+      : `Downstream Audio Note: Final script production uses CosyVoice 3 (${COSYVOICE_META.version}, A-Q directives). During discovery, do NOT write final scripts or modify voice instructions.`,
   ].join('\n');
 }
 
@@ -689,6 +706,7 @@ export function buildDiscoveryRequestPackage(params: {
     buildFullIdentitySection({
       prefs: params.prefs,
       resolvedProductionLevel: resolvedIdentity.productionLevel,
+      stageRole: 'discovery',
     }),
     '',
     formatEngineCatalogForPackage(),
@@ -1088,10 +1106,10 @@ export function buildFollowupRequestPackage(params: {
   };
   const priorEngineState = snap
     ? [
-        `- **YouTube Search**: status=${snap.youtubeSearch.status}, records=${snap.youtubeSearch.records.length}, requestedCount=${readCountOption(snap.youtubeSearch.options?.count, params.session.plan.youtubeSearch.count, 'auto')}, lastQuery="${snap.youtubeSearch.query}"${snap.youtubeSearch.error ? `, error="${englishOnlyText(snap.youtubeSearch.error) || 'engine error'}"` : ''}`,
-        `- **Opportunity Radar**: status=${snap.opportunityRadar.status}, records=${snap.opportunityRadar.records.length}, requestedCount=${readCountOption(snap.opportunityRadar.options?.count, params.session.plan.opportunityRadar.count, 'auto')}, lastQuery="${snap.opportunityRadar.query}"${snap.opportunityRadar.error ? `, error="${englishOnlyText(snap.opportunityRadar.error) || 'engine error'}"` : ''}`,
-        `- **Python Scout**: status=${snap.pythonScout.status}, records=${snap.pythonScout.records.length}, requestedMaxResults=${readCountOption(snap.pythonScout.options?.maxResults, params.session.plan.pythonScout.maxResults, 'auto')}, topic="${snap.pythonScout.topic}"${snap.pythonScout.error ? `, error="${englishOnlyText(snap.pythonScout.error) || 'engine error'}"` : ''}${formatSkippedReasonEn(snap.pythonScout.skippedReason)}`,
-        `- **Channel Analyzer**: status=${snap.channelAnalyzer.status}, channels=${snap.channelAnalyzer.channels.length}, requestedTargets=${readCountOption(snap.channelAnalyzer.options?.maxTargets, params.session.plan.channelAnalyzerMaxTargets, 'auto(3)')}, maxVideosPerChannel=${readCountOption(snap.channelAnalyzer.options?.maxVideosPerChannel, params.session.plan.channelAnalyzerMaxVideosPerChannel, '200')}, targets=${snap.channelAnalyzer.targetIds.join(', ') || 'none'}${snap.channelAnalyzer.errors.length > 0 ? `, errors="${snap.channelAnalyzer.errors.join(' | ')}"` : ''}`,
+        `- **YouTube Search**: status=${snap.youtubeSearch?.status ?? 'missing'}, records=${snap.youtubeSearch?.records?.length ?? 0}, requestedCount=${readCountOption(snap.youtubeSearch?.options?.count, params.session.plan?.youtubeSearch?.count, 'auto')}, lastQuery="${snap.youtubeSearch?.query ?? ''}"${snap.youtubeSearch?.error ? `, error="${englishOnlyText(snap.youtubeSearch.error) || 'engine error'}"` : ''}`,
+        `- **Opportunity Radar**: status=${snap.opportunityRadar?.status ?? 'missing'}, records=${snap.opportunityRadar?.records?.length ?? 0}, requestedCount=${readCountOption(snap.opportunityRadar?.options?.count, params.session.plan?.opportunityRadar?.count, 'auto')}, lastQuery="${snap.opportunityRadar?.query ?? ''}"${snap.opportunityRadar?.error ? `, error="${englishOnlyText(snap.opportunityRadar.error) || 'engine error'}"` : ''}`,
+        `- **Python Scout**: status=${snap.pythonScout?.status ?? 'missing'}, records=${snap.pythonScout?.records?.length ?? 0}, requestedMaxResults=${readCountOption(snap.pythonScout?.options?.maxResults, params.session.plan?.pythonScout?.maxResults, 'auto')}, topic="${snap.pythonScout?.topic ?? ''}"${snap.pythonScout?.error ? `, error="${englishOnlyText(snap.pythonScout.error) || 'engine error'}"` : ''}${formatSkippedReasonEn(snap.pythonScout?.skippedReason)}`,
+        `- **Channel Analyzer**: status=${snap.channelAnalyzer?.status ?? 'missing'}, channels=${snap.channelAnalyzer?.channels?.length ?? 0}, requestedTargets=${readCountOption(snap.channelAnalyzer?.options?.maxTargets, params.session.plan?.channelAnalyzerMaxTargets, 'auto(3)')}, maxVideosPerChannel=${readCountOption(snap.channelAnalyzer?.options?.maxVideosPerChannel, params.session.plan?.channelAnalyzerMaxVideosPerChannel, '200')}, targets=${snap.channelAnalyzer?.targetIds?.join(', ') || 'none'}${(snap.channelAnalyzer?.errors?.length ?? 0) > 0 ? `, errors="${snap.channelAnalyzer.errors.join(' | ')}"` : ''}`,
       ]
     : ['- **Local Snapshot**: not executed yet.'];
 
@@ -1335,12 +1353,6 @@ export function buildFollowupRequestPackage(params: {
   };
 }
 
-const SENSITIVE_TRAGEDY_AUDIT_RE =
-  /\b(apollo 1|challenger|columbia|disaster|tragedy|fatal|crew lost|lost their lives|loss of life|lose their lives|perish|victims|memorial|mourning|death toll|died|extinction)\b|فاجعه|مرگ|کشته‌شد|انقراض/i;
-
-const ESA_WEBB_AUDIT_RE =
-  /\b(esa|esa\/webb|esawebb|euclid|juice|ariel|gaia)\b|esawebb\.org|esa\.int/i;
-
 function formatSourceLineForAudit(text: string): string {
   const trimmed = text.replace(/\s+/g, ' ').trim();
   if (!trimmed) return '';
@@ -1548,8 +1560,8 @@ export function buildScriptAuditRequestPackage(params: {
     params.cosyVoiceScriptText ?? '',
     ...combinedRefUrls,
   ].join(' ');
-  const isSensitiveTragedy = SENSITIVE_TRAGEDY_AUDIT_RE.test(auditCorpus);
-  const needsEsaWebbCredit = ESA_WEBB_AUDIT_RE.test(auditCorpus);
+  const isSensitiveTragedy = SENSITIVE_TRAGEDY_GUARD_RE.test(auditCorpus);
+  const needsEsaWebbCredit = ESA_WEBB_LICENSE_GUARD_RE.test(auditCorpus);
   const wordCountHint = resolveTargetWordCountHint(params.prefs);
   const activeGuardrailLines: string[] = [
     `- **Target Format**: ${wordCountHint.modeLabel} | **Target Length**: ${wordCountHint.targetLength} | **Expected Spoken Word Budget**: ${wordCountHint.wordBudget} (flag scripts that fall severely short or bloat well past the pacing budget).`,
@@ -1583,12 +1595,12 @@ export function buildScriptAuditRequestPackage(params: {
     'The creator’s livelihood depends on protecting this YouTube science channel from **Inauthentic Content demonetization**, **synthetic or template-sounding prose**, and **CosyVoice 3 / synthetic voice fatigue** while pushing scripts to a genuine **100/100 authentic human listener quality and natural stylometry** WITHOUT sacrificing topic accuracy, curiosity, or viral energy.',
     '',
     '### 1) Mandatory Live Web Search Before Scoring (Future-Proof Gate — Run FIRST)',
-    '- Treat ALL embedded 2025/2026 rules below **strictly as a starting historical baseline — NEVER as static or frozen laws**. Whenever web search / browsing is available, **run extensive live searches RIGHT NOW** before scoring for:',
+    '- Treat ALL embedded baseline rules below **strictly as a starting historical baseline — NEVER as static or frozen laws**. Whenever web search / browsing is available, **run extensive live searches RIGHT NOW** before scoring for:',
     '  1. **YouTube Partner Program (YPP) Enforcement (Latest):** current **Inauthentic Content** policy (replaced old "repetitious content"), mass-produced/template AI script enforcement, AI/cloned voiceover monetization reviews, **EDSA** ad-suitability updates, and **Altered/Synthetic Content** disclosure rules.',
     '  2. **Authentic Human Stylometry & Natural Prose (Latest):** newest research signals beyond old word lists — perplexity/curvature/token-probability smoothness, macro burstiness distributions, current Wikipedia `WP:AISIGNS` revisions (including historical vs emerging reasoning-model fingerprints), frontier LLM discourse markers, and RLHF/RLVR structural tells.',
     '  3. **AI-Voice / CosyVoice 3 / Neural TTS Naturalness (Latest):** prosody flattening, autoregressive F0 (fundamental pitch) monotone drift across long blocks, breath-to-speech ratio tells, vocoder/sibilance artifacts, acoustic watermarking notes, and scientific OOV pronunciation pitfalls.',
     '  4. **YouTube SEO & Creative Asset Licensing (Latest):** current YouTube Search/Browse/Shorts discovery weighting (spoken transcript, title/thumbnail synergy, chapter navigation value, tag/hashtag limits) PLUS current commercial licensing rules (**ESA general terms vs. `CC BY-SA 3.0 IGO`**, **ESA/Webb `CC BY 4.0`** visible credit requirement, external AI voice/music commercial plan rules). Always let live-verified current rules override stale baseline notes.',
-    '- Write concise, factual summaries of what you actually checked inside `livePolicyChecks[]` (**NEVER fabricate URLs**). If web browsing is unavailable, explicitly put `"WEB SEARCH UNAVAILABLE - audited against embedded 2025/2026 baseline"` in `livePolicyChecks[]` AND `warnings[]`.',
+    '- Write concise, factual summaries of what you actually checked inside `livePolicyChecks[]` (**NEVER fabricate URLs**). If web browsing is unavailable, explicitly put `"WEB SEARCH UNAVAILABLE - audited against embedded baseline rules"` in `livePolicyChecks[]` AND `warnings[]`.',
     '',
     '### 2) 12-Dimension Deep Inspection Rubric (Score 0–100 Honestly — Never Rubber-Stamp)',
     'Populate ALL top-level scores (CRITICAL SCALE — ALWAYS higher-is-better 0–100: `100 = BEST / COMPLETELY SAFE`, `0 = WORST / HIGHEST RISK`. NEVER invert! Emit ONLY the canonical `policySafetyScore` and `humanAuthenticityScore` keys — do NOT emit duplicate legacy alias keys `policyRiskScore` or `detectionRiskScore`. Also fill `overallScore`, `humanScore`, `rhythmScore`, `epistemicScore`, `ttsScore`, `parityScore` where `100 = exact 1-to-1 match`) AND ALL 12 keys inside `dimensionScores`:',
@@ -1604,7 +1616,7 @@ export function buildScriptAuditRequestPackage(params: {
     '   - **Bow-tie paragraph symmetry & RLHF balance** (uniform Topic → Point → Point → Tidy Wrap-Up paragraphs, identical paragraph openers, artificial diplomatic hedging)',
     '   - **Punctuation drift** (historical em-dash overuse >2 per ~500w OR sterile flat punctuation that never breathes)',
     '4. **`humanCreatorVoice` (Authentic Spoken Texture):** Verify natural contractions, concrete physical imagery (ban marble/soccer-ball clichés), thinking-out-loud human reasoning order, subtle earned wit ONLY when natural (NO fixed joke quota, NEVER inside tragic/sensitive passages per V2.1), zero fake excitement, zero throat-clearing (*"In this video"*, *"Welcome back"*, *"Let’s dive in"*), and zero stock transitions (*"delve"*, *"furthermore"*, *"moreover"*, *"at its core"*, *"ultimately"*).',
-    '5. **`antiTemplateMonetization` (Live-Verified YouTube Inauthentic Content Defense):** Evaluate against **latest live-checked YPP rules first** (using 2025/2026 notes only as baseline). Run the **"noun-swap test"** — could a factory swap just the planet/object name to mass-produce 50 identical videos? Require an unmistakable original investigative perspective, transformative synthesis, zero emotionally manipulative shock-bait loops, zero AI-expert personas on high-stakes regulated claims, and clean **EDSA** educational/documentary framing for dramatic space/destruction language.',
+    '5. **`antiTemplateMonetization` (Live-Verified YouTube Inauthentic Content Defense):** Evaluate against **latest live-checked YPP rules first** (using embedded notes only as a starting baseline). Run the **"noun-swap test"** — could a factory swap just the planet/object name to mass-produce 50 identical videos? Require an unmistakable original investigative perspective, transformative synthesis, zero emotionally manipulative shock-bait loops, zero AI-expert personas on high-stakes regulated claims, and clean **EDSA** educational/documentary framing for dramatic space/destruction language.',
     '6. **`disclosureAndLicensing` (Live-Verified YPP Compliance & Credits):** Confirm Altered/Synthetic Content disclosure against **current Studio policy** (`YES` for realistic altered/synthetic scenes, simulated real-person speech, or prominent AI-generated music; `NO` baseline for stylized 2D motion graphics + script aids + own-voice clone alone — ALWAYS verify live Studio exceptions for sensitive topics and C2PA metadata). Flag any visual/source needing **ESA `CC BY-SA 3.0 IGO`** commercial/adaptation compliance (general ESA terms require written permission unless explicitly `CC BY-SA 3.0 IGO`), **ESA / ESA-Webb (`CC BY 4.0` on-screen or end-credit attribution — description alone is insufficient)**, or external AI voice/music commercial plan checks.',
     '7. **`epistemicAndShowHowWeKnow` (Scientific Trust & Honesty):** Verify clear separation of `What We Know / What It Means / What We Still Don’t Know`. Require concrete `Show How We Know` explanations naming the real telescope, instrument, mission, or model (ban vague *"scientists say"* / *"experts agree"*), clear candidate-vs-confirmed labels, error bars, preprint caveats, and non-spoken visual evidence tags (`[OBSERVED IMAGE]`, `[MEASURED DATA]`, `[MODEL / SIMULATION]`, `[ARTIST’S CONCEPT]`).',
     '8. **`acousticProsodyCosyVoice` (CosyVoice 3 Naturalness & Listener Fatigue):**',
@@ -1619,7 +1631,7 @@ export function buildScriptAuditRequestPackage(params: {
       ? '   - Compare `File 1 (clean_tts_script.txt)` against EVERY `Text to synthesize:` block inside `File 2 (cosyvoice_production_script.txt)` **character-for-character and sentence-for-sentence** (ignoring ONLY approved CosyVoice 3 non-spoken control tokens above). Also verify **mathematical timestamp calibration (`cumulative spoken words ÷ ~152 WPM`)**: every BODY `[MM:SS–MM:SS]` block and BOTTOM `00:00` Chapter must align 1:1 with cumulative spoken word count (flag guessed or drifted timestamps under `"structure"`). Report EVERY mismatch, metadata leak in `clean_tts_script.txt`, or incomplete TOP/BODY/BOTTOM layout.'
       : '   - Only one file was supplied; audit its internal structural cleanliness, zero metadata leaks (if `clean_tts`), or complete TOP/BODY/BOTTOM layout + verbatim A–Q `Instruction:` blocks + **`cumulative spoken words ÷ ~152 WPM`** timestamp calibration and 1:1 BODY-to-BOTTOM chapter parity (if `cosyvoice_timed`). Score `parityScore` accordingly and note single-file audit.',
     '10. **`hookAndRetentionEnergy` (Viral Craft Without Losing Truth):** Check 0–5s cold-open paradox/anomaly, 0–15s value-proof, Title (`<60` chars) + Thumbnail (clean visual; `2–4` words max if text is used) + Hook zero verbatim overlap on ONE curiosity gap, curiosity re-hooks every 60–90s (long-form) or seamless loop (short-form), baton-passing transitions, midpoint perspective flip, and earned ending. NEVER recommend dulling down energy to pass detection!',
-    '11. **`seoSpokenHierarchy` (Live-Verified YouTube SEO — Baseline 2025/2026 + Current Updates):** Prioritize **latest live-checked YouTube SEO/discovery shifts first** (using baseline 2025/2026 hierarchy only when browsing is unavailable): natural primary keyword placement inside first 30–60s of spoken narration, Title keyword in first 3–5 words (`<60` chars), keyword in first 150 chars of description, optional `00:00`-anchored chapters synced to 152 WPM spoken timestamps when helpful for navigation, 3–5 targeted tags, and 3–5 hashtags (hard fail if >60).',
+    '11. **`seoSpokenHierarchy` (Live-Verified YouTube SEO — Current Rules + Baseline Hierarchy):** Prioritize **latest live-checked YouTube SEO/discovery shifts first** (using the embedded hierarchy only when browsing is unavailable): natural primary keyword placement inside first 30–60s of spoken narration, Title keyword in first 3–5 words (`<60` chars), keyword in first 150 chars of description, optional `00:00`-anchored chapters synced to 152 WPM spoken timestamps when helpful for navigation, 3–5 targeted tags, and 3–5 hashtags (hard fail if >60).',
     '12. **`factAndUnitRigor` (Zero-Hallucination Math & Units):** Cross-check every number, date, distance, mass, temperature, velocity, radius-vs-diameter, orbital period, and error bar for internal consistency and live-search accuracy. Flag anything unverified as `[NEEDS VERIFICATION]`.',
     '',
     '### 3) Strict Silent Output & Iterative 100/100 Fix-Prompt Contract',
@@ -1629,7 +1641,7 @@ export function buildScriptAuditRequestPackage(params: {
     '- Every issue MUST cite exact `lineOrSegment`, verbatim `excerpt`, and concrete `suggestedFix`.',
     '- **`fixPromptEn` (MOST CRITICAL — REPEATABLE LOOP TO 100/100):** Write ONE complete, surgical, standalone, ready-to-paste **English rewrite prompt** that:',
     '  1. Locks the **exact topic, verified scientific facts, Title/Thumbnail/Hook promise, cinematic wonder, and viral retention energy** (zero dumbing down, zero drift).',
-    '  2. Lists concrete, line-targeted rewrite instructions eliminating **EVERY** `critical`, `warning`, and impactful `info` issue across perplexity/burstiness, 2025/2026 `WP:AISIGNS` fingerprints, YouTube Inauthentic Content safety, epistemic rigor, SEO, and CosyVoice 3 naturalness (including phonetic fixes for tricky acronyms and breath-group chunking).',
+    '  2. Lists concrete, line-targeted rewrite instructions eliminating **EVERY** `critical`, `warning`, and impactful `info` issue across perplexity/burstiness, current `WP:AISIGNS` fingerprints, YouTube Inauthentic Content safety, epistemic rigor, SEO, and CosyVoice 3 naturalness (including phonetic fixes for tricky acronyms and breath-group chunking).',
     '  3. Explicitly tells the writer AI to **run a fresh human-voice pass** before returning output and avoid replacing one cliché with another.',
     hasBothFiles
       ? '  4. Instructs the writer AI to output **BOTH** corrected downloadable UTF-8 files (`clean_tts_script.txt` AND `cosyvoice_production_script.txt`) with exact 1-to-1 spoken parity, verbatim A–Q `Instruction:` lines, ZERO `[PAUSE]`, ZERO metadata leaks, and **ZERO extra chat commentary** — ready to re-submit straight back into this audit loop until the script genuinely hits **100/100**.'
@@ -1655,6 +1667,7 @@ export function buildScriptAuditRequestPackage(params: {
     buildFullIdentitySection({
       prefs: params.prefs,
       resolvedProductionLevel: resolvedIdentity.productionLevel,
+      stageRole: 'script_audit',
     }),
     '',
     buildOptimizedCosyVoiceMasterText(),

@@ -732,12 +732,13 @@ export function buildTopicSemanticProfile(topic: string, brief = ''): TopicSeman
     return cached;
   }
   const combined = `${safeTopic} ${safeBrief}`.trim();
+  const combinedForConceptMatch = combined.replace(/\u200C+/g, ' ');
   const hasPersianInput = /[\u0600-\u06FF]/.test(combined);
   const mappedTokens: string[] = [];
   const mappedConcepts: string[] = [];
 
   for (const entry of BILINGUAL_CONCEPT_MAP) {
-    if (entry.faPattern.test(combined)) {
+    if (entry.faPattern.test(combined) || entry.faPattern.test(combinedForConceptMatch)) {
       mappedConcepts.push(entry.queryPhrase);
       for (const tok of entry.enTokens) mappedTokens.push(tok);
     }

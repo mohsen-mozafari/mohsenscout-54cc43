@@ -3043,6 +3043,13 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
                 بسته مرحله ۱ را بسازید و به AI بدهید تا کوئری‌های بهینه ۴ موتور را برگرداند، سپس پاسخ
                 را Import کنید.
               </Text>
+              {Boolean(topic) && !/[A-Za-z]/.test(topic) && (
+                <Text style={[styles.warnLine, styles.faRtl]}>
+                  {displayFaText(
+                    'عنوان پروژه بدون حروف انگلیسی است؛ برای دقیق‌ترین کوئری‌های یوتیوب و خروجی کاملاً انگلیسی، ترجیحاً موضوع را انگلیسی وارد کنید.',
+                  )}
+                </Text>
+              )}
               <View style={styles.pairedGroup}>
                 <Text style={[styles.pairedLabel, styles.faRtl]}>ارسال بسته پلان به AI</Text>
                 <View style={styles.btnGridRow}>

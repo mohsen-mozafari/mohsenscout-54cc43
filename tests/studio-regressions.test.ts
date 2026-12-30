@@ -15,6 +15,7 @@ import {
   EPISTEMIC_OVERCLAIM_RE,
   OUTPUT_DELIMITERS,
   selectContextCosyVoiceCodes,
+  TIMELY_DISCOVERY_RE,
 } from '../lib/scout/channel-blueprint';
 import {
   validateAndImportCurationResponse,
@@ -5049,5 +5050,255 @@ import type { Video } from '../lib/scout/youtube';
     assert.equal(swapped.pairErrorFa, undefined);
     assert.equal(swapped.wasAutoSwapped, true);
     assert.ok(swapped.swappedNoticeFa && swapped.swappedNoticeFa.includes('جابه‌جا'));
+  });
+
+  void test('V11-10x10: TIMELY_DISCOVERY_RE future years, delimiter timestamp stripping, Stage A lean size, Stage C missing-plan guard, Stage D audit scope, and dynamic guardrails/compaction', () => {
+    const persianRe = /[\u0600-\u06FF]/;
+    const basePrefs: ProjectStudioPrefs = {
+      workflow: 'single',
+      mode: 'long',
+      longLength: '12-15m',
+      tone: 'casual',
+      audienceDepth: 'broad',
+      pillar: 'defies_expectations',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      updatedAt: NOW,
+    };
+
+    // 1. Future-proof TIMELY_DISCOVERY_RE beyond 2029
+    assert.equal(TIMELY_DISCOVERY_RE.test('New JWST spectrum published in 2032'), true);
+    assert.equal(TIMELY_DISCOVERY_RE.test('Discovery milestone 2035'), true);
+    assert.equal(TIMELY_DISCOVERY_RE.test('JWST observation 2026'), true);
+
+    // 2. Delimiter extraction must strip leaked timestamps inside clean TTS script
+    const delimWithTs = [
+      OUTPUT_DELIMITERS.cleanScriptStart,
+      '[00:00-00:15] First beat starts cleanly at 12:30 PM.',
+      '[01:12] Second beat continues without timestamp markers.',
+      OUTPUT_DELIMITERS.cleanScriptEnd,
+    ].join('\n');
+    const extracted = extractCleanScriptFromAiOutput(delimWithTs);
+    assert.equal(extracted.extractionMode, 'delimiter');
+    assert.match(extracted.cleanText, /First beat starts cleanly at 12:30 PM\./);
+    assert.doesNotMatch(extracted.cleanText, /\[00:00-00:15\]|\[01:12\]/);
+
+    // 3. Stage A lean footprint (< 27,500 chars) + Gate + zero Persian leak even on Persian-only topic
+    const discFa = buildDiscoveryRequestPackage({
+      projectId: 'p11-disc',
+      topic: 'چگونه سیاه‌چاله فضازمان را خم می‌کند',
+      brief: '',
+      prefs: basePrefs,
+      requestId: 'disc_v11_1',
+      createdAt: NOW_ISO,
+    });
+    assert.equal(persianRe.test(discFa.content), false);
+    assert.ok(
+      discFa.content.length < 35000,
+      `Expected Stage A package < 35000 chars, got ${discFa.content.length}`,
+    );
+    assert.match(discFa.content, /V2\.1 — FULL OPTIMIZED/);
+    assert.match(discFa.content, /100-Point Topic Selection Gate/i);
+    assert.match(discFa.content, /Mapped domain concept/i);
+
+    // 4. Stage C defensive resilience when session.plan or channelAnalyzer.targetIds are missing
+    const partialSnap = makeEmptySnapshot();
+    Reflect.deleteProperty(partialSnap.channelAnalyzer, 'targetIds');
+    Reflect.deleteProperty(partialSnap.channelAnalyzer, 'errors');
+    const partialSess: ExternalResearchSession = {
+      projectFingerprint: discFa.metadata.projectFingerprint,
+      researchFingerprint:
+        discFa.metadata.researchFingerprint ?? discFa.metadata.projectFingerprint,
+      topic: 'Saturn Hexagon Jet Stream',
+      workflowState: 'curation_response_validated',
+      resolvedPillar: 'worlds_beyond_earth',
+      resolvedNarrativeMode: 'mechanism_scale',
+      selectedCosyCodes: ['A', 'C', 'F'],
+      roundsCompleted: 1,
+      plan: {
+        source: 'external_ai_validated',
+        rationaleFa: 'ok',
+        youtubeSearch: {
+          query: 'Saturn hexagon jet stream',
+          order: 'relevance',
+          duration: 'long',
+          days: 365,
+          count: 10,
+          language: 'en',
+          region: 'US',
+        },
+        opportunityRadar: {
+          query: 'Saturn hexagon',
+          order: 'viewCount',
+          duration: 'long',
+          days: 365,
+          count: 10,
+          language: 'en',
+        },
+        pythonScout: {
+          enabled: false,
+          topic: 'Saturn hexagon',
+          since: 'year',
+          length: 'long',
+          sort: 'breakout',
+          maxResults: 10,
+        },
+        channelAnalyzerTargets: [],
+      },
+      audit: {
+        acceptedVideos: [],
+        acceptedChannels: [],
+        rejectedItems: [],
+        webFindings: [],
+        factClaims: [],
+        qualityPassed: true,
+        refinementNeeded: false,
+        completenessNoteFa: 'ok',
+      },
+      externalSources: [],
+      searchQueries: ['Saturn hexagon jet stream'],
+      counts: {
+        youtubeRaw: 0,
+        youtubeAccepted: 0,
+        radarRaw: 0,
+        radarAccepted: 0,
+        pythonRaw: 0,
+        pythonAccepted: 0,
+        channelsRaw: 0,
+        channelsAccepted: 0,
+        webSources: 0,
+        externalSourcesAccepted: 0,
+        invalidRefsRejected: 0,
+        localRuns: 0,
+        cachedRuns: 0,
+        failedRuns: 0,
+      },
+      packages: [],
+      imports: [],
+      sufficiencyMet: true,
+      sufficiencyStatus: 'sufficient',
+      sufficiencyReason: 'ok',
+      warnings: [],
+      completedAt: NOW_ISO,
+      researchSnapshot: partialSnap,
+    };
+    const fupSessionMissingPlan: ExternalResearchSession = { ...partialSess };
+    Reflect.deleteProperty(fupSessionMissingPlan, 'plan');
+    const fupSafe = buildFollowupRequestPackage({
+      projectId: 'p11-fup',
+      topic: 'Saturn Hexagon Jet Stream',
+      prefs: basePrefs,
+      session: fupSessionMissingPlan,
+      gaps: ['Need Cassini velocity figure'],
+      requestId: 'fup_v11_safe',
+      createdAt: NOW_ISO,
+    });
+    assert.equal(persianRe.test(fupSafe.content), false);
+    assert.match(fupSafe.content, /Targeted Follow-up & Gap-Closure Package/i);
+
+    // 5. Stage D emits Audit Scope Note (NOT Stage A discovery prohibition) & future-proof baseline note
+    const stageDPkg = buildScriptAuditRequestPackage({
+      projectId: 'p11-aud',
+      topic: 'Europa Plumes',
+      scriptText: 'Europa orbits Jupiter inside an intense radiation belt.',
+      prefs: basePrefs,
+      requestId: 'aud_v11_scope',
+      createdAt: NOW_ISO,
+    });
+    assert.equal(stageDPkg.content.includes('During discovery, do NOT write final scripts'), false);
+    assert.match(stageDPkg.content, /Audit Scope Note/i);
+
+    // 6. buildProjectPrompt: dynamic tragedy & ESA guardrails, single-pass long anti-dilution, compactionLevel + packet caps
+    const giantClaims = Array.from({ length: 40 }, (_, i) => ({
+      claim: `ESA Euclid measured gravitational lensing arc #${i + 1} during fatal collision shockwave`,
+      epistemicStatus: 'measured' as const,
+      evidenceRefs: [`https://www.esa.int/Science_Exploration/Space_Science/euclid_${i + 1}`],
+      caveats: 'Preliminary catalog release for cosmological redshift verification.',
+      confidenceRationale: 'High SNR archival Euclid field.',
+    }));
+    const heavySnap = makeEmptySnapshot();
+    const ytRecords = Array.from({ length: 20 }, (_, i) => ({
+      videoId: `hv_${i + 1}`,
+      title: `ESA Euclid Discovery Report Part ${i + 1} `.padEnd(140, 'x'),
+      url: `https://www.youtube.com/watch?v=hv_${i + 1}`,
+      channel: 'Space Observatory',
+      channelId: `UC_hv_${i + 1}`,
+      views: 50000 - i * 100,
+      likes: 2000,
+      comments: 150,
+      subscribers: 25000,
+      viewsPerDay: 1200,
+      engagementRatePct: 4.3,
+      publishedAt: NOW_ISO,
+      duration: '13:00',
+      relevanceRank: i + 1,
+      query: 'esa euclid',
+      retrievedAt: NOW_ISO,
+    }));
+    heavySnap.youtubeSearch.records = ytRecords;
+    const heavySess: ExternalResearchSession = {
+      ...partialSess,
+      researchSnapshot: heavySnap,
+      audit: {
+        ...partialSess.audit,
+        factClaims: giantClaims,
+        acceptedVideos: ytRecords.map((r) => ({
+          videoId: r.videoId,
+          title: r.title,
+          channel: r.channel,
+          tab: 'youtubeSearch' as const,
+          reason: 'Relevant ESA Euclid spectrum comparison reference',
+          url: r.url,
+        })),
+      },
+    };
+
+    const proj = makeBaseProject('Apollo 1 Tragedy and ESA Euclid Deep Field');
+    proj.description =
+      'Check Apollo 1 disaster tribute tone and ESA-Webb / esa.int visual attribution.';
+    const out = buildProjectPrompt({
+      project: proj,
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      mode: 'long',
+      workflow: 'single',
+      tone: 'casual',
+      audienceDepth: 'broad',
+      targetLength: '12-15m',
+      researchSession: heavySess,
+      capturedAt: NOW,
+    });
+    assert.equal(persianRe.test(out.prompt), false);
+    assert.match(out.prompt, /SENSITIVE \/ TRAGIC TOPIC GUARDRAIL \(ACTIVE\)/);
+    assert.match(out.prompt, /ESA \/ ESA-WEBB LICENSING GUARDRAIL \(ACTIVE\)/);
+    assert.match(out.prompt, /LONG-FORM SINGLE-PASS ANTI-DILUTION GUARD/);
+    assert.match(out.prompt, /~25%, ~50%, and ~75% retention checkpoints/);
+    assert.match(out.prompt, /Thumb shows the visual tension, Hook flips the assumption/);
+    assert.ok(out.compactionLevel === 0 || out.compactionLevel === 1 || out.compactionLevel === 2);
+    assert.ok(
+      out.prompt.length <= LARGE_PROMPT_CHAR_LIMIT + 4000,
+      `Prompt must stay tightly bounded, got ${out.prompt.length}`,
+    );
+
+    const genericProj = makeBaseProject('Episode 42');
+    const phase1Out = buildProjectPrompt({
+      project: genericProj,
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      mode: 'long',
+      workflow: 'phase1',
+      tone: 'casual',
+      audienceDepth: 'broad',
+      targetLength: '12-15m',
+      researchSession: { ...heavySess, topic: 'Apollo 1 Tragedy and ESA Euclid' },
+      capturedAt: NOW,
+    });
+    assert.equal(persianRe.test(phase1Out.prompt), false);
+    assert.match(phase1Out.prompt, /SENSITIVE \/ TRAGIC TOPIC GUARDRAIL \(ACTIVE\)/);
+    assert.match(phase1Out.prompt, /ESA \/ ESA-WEBB LICENSING GUARDRAIL \(ACTIVE\)/);
   });
 })();

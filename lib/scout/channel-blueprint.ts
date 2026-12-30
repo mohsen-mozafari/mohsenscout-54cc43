@@ -398,7 +398,13 @@ export const PRODUCTION_LEVELS: readonly ProductionLevelMeta[] = [
 ];
 
 export const TIMELY_DISCOVERY_RE =
-  /\b(202[4-9]|breaking|just announced|just discovered|new discovery|preprint|arxiv|this week|latest jwst|latest observation)\b|کشف\s*تازه|خبر\s*جدید|پری[\s‌]*پرینت/i;
+  /\b(202[4-9]|20[3-9]\d|breaking|just announced|just discovered|new discovery|preprint|arxiv|this week|latest jwst|latest observation)\b|کشف\s*تازه|خبر\s*جدید|پری[\s‌]*پرینت/i;
+
+export const SENSITIVE_TRAGEDY_GUARD_RE =
+  /\b(apollo 1|challenger|columbia|disaster|tragedy|fatal|crew lost|lost their lives|loss of life|lose their lives|perish|victims|memorial|mourning|death toll|died|extinction)\b|فاجعه|مرگ|کشته‌شد|انقراض/i;
+
+export const ESA_WEBB_LICENSE_GUARD_RE =
+  /\b(esa|esa\/webb|esawebb|euclid|juice|ariel|gaia)\b|esawebb\.org|esa\.int/i;
 
 export interface PillarDetectionResult {
   id: ResolvedChannelPillarId;
@@ -1289,7 +1295,7 @@ export function buildOptimizedChannelIdentityMasterText(params: {
     `- **Scope:** **${levelMeta.enLabel}** — ${levelMeta.enDirective} *(Pilot #1 = Standard; equal scientific rigor across tiers.)*`,
     `- **Arc & 3 Layers:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | Separate **${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}**. Source priority: peer-reviewed/raw data > NASA/ESA/JPL/STScI/ESO/SETI/university > mission brief > science media (context only).`,
     `- **Visuals & Humor:** ${CHANNEL_IDENTITY.visualDirection} ${CHANNEL_IDENTITY.visualRules} Overlays (non-spoken, key scenes): ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **2D Pipeline:** ${CHANNEL_IDENTITY.visualPipeline2D} **Humor:** ${CHANNEL_IDENTITY.humorRule}`,
-    `- **Tiered Ledger, Licensing & Policy:** Full **11-item Claim–Evidence Ledger** for core claims/title promises/disputes (source, data, limits, dates, status, alternatives, error bars, unknowns, visual class, license/credit). Per-asset **Asset & License Log** ALWAYS mandatory (URL, rights holder, license version, commercial permission, credit placement, changes, check date, archived proof, AI voice/music commercial plan). ${CHANNEL_IDENTITY.licenseRule} ${CHANNEL_IDENTITY.monetizationPolicy} **Pre-Publish QC Gates:** 10–15 min continuous voice check, native English editor review, Natron 2.5.0 long-render export check. Error protocol: re-verify, update description + pinned comment, trim or re-upload if core claim breaks.`,
+    `- **Tiered Ledger, Licensing & Policy:** Full **11-item Claim–Evidence Ledger** for core claims/title promises/disputes (source, data, limits, dates, status, alternatives, error bars, unknowns, visual class, license/credit). Per-asset **Asset & License Log** ALWAYS mandatory (URL, rights holder, license version, commercial permission, credit placement, changes, check date, archived proof, AI voice/music commercial plan). ${CHANNEL_IDENTITY.licenseRule} ${CHANNEL_IDENTITY.monetizationPolicy} **Pre-Publish QC Gates:** 10–15 min continuous voice check, native English editor review, Natron desktop compositor long-render export check. Error protocol: re-verify, update description + pinned comment, trim or re-upload if core claim breaks.`,
     ...(includeTopicGate
       ? [
           '',

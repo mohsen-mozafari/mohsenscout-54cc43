@@ -456,6 +456,8 @@ function sanitizeCleanTtsText(raw: string): { text: string; strippedCount: numbe
       continue;
     }
     const stripped = line
+      .replace(TIMESTAMP_RANGE_GLOBAL_RE, ' ')
+      .replace(/\[\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]/g, ' ')
       .replace(CLEAN_TTS_INLINE_TAG_RE, ' ')
       .replace(CLEAN_TTS_HTML_TAG_RE, '')
       .replace(/\*{2,}/g, '')
