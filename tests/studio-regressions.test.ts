@@ -5301,4 +5301,113 @@ import type { Video } from '../lib/scout/youtube';
     assert.match(phase1Out.prompt, /SENSITIVE \/ TRAGIC TOPIC GUARDRAIL \(ACTIVE\)/);
     assert.match(phase1Out.prompt, /ESA \/ ESA-WEBB LICENSING GUARDRAIL \(ACTIVE\)/);
   });
+
+  void test('Phase 2 audit fixes: Stage D corpus/ESA/silent-mode/retention-editor, delimiter bare range & metadata strip, partial episodeBrief null-safety, and clearing all 5 Phase 1 handoff fields', () => {
+    const persianRe = /[\u0600-\u06FF]/;
+
+    // 1. Stage D scans factClaims + episodeBrief (generic topic/script still trigger guardrails)
+    const stageD = buildScriptAuditRequestPackage({
+      projectId: 'proj-p2-blindspot',
+      topic: 'Deep Space Mission Review',
+      brief: 'Neutral archive check.',
+      scriptText: 'Engineers reviewed capsule valves and sky mosaic photometry.',
+      cleanScriptText: 'Engineers reviewed capsule valves and sky mosaic photometry.',
+      cosyVoiceScriptText:
+        'Text to synthesize: Engineers reviewed capsule valves and sky mosaic photometry.',
+      factClaims: [
+        {
+          claim: 'Apollo 1 fire killed three astronauts on Pad 34.',
+          epistemicStatus: 'verified',
+        },
+        {
+          claim: 'ESA Euclid mosaic uses mission archive licensing.',
+          epistemicStatus: 'verified',
+        },
+      ],
+      episodeBrief: {
+        unfairAdvantageAngle: 'Contrast textbook diagrams against raw instrument logs.',
+      },
+      scriptVariant: 'both',
+      createdAt: NOW_ISO,
+    });
+    assert.equal(persianRe.test(stageD.content), false);
+    assert.match(stageD.content, /SENSITIVE \/ TRAGIC TOPIC GUARDRAIL \(ACTIVE\)/);
+    assert.match(stageD.content, /ESA \/ ESA-WEBB LICENSING GUARDRAIL \(ACTIVE\)/);
+    assert.match(stageD.content, /CC BY-SA 3\.0 IGO/);
+    assert.match(stageD.content, /CC BY 4\.0/);
+    assert.match(stageD.content, /SILENT AUDIT ONLY — ZERO CONVERSATIONAL COMMENTARY/);
+    assert.equal(/2.?3 concise English status lines/i.test(stageD.content), false);
+    assert.match(stageD.content, /drop-off spots/i);
+    assert.match(stageD.content, /Swap to:/i);
+
+    // 2. Delimiter extraction strips bare unbracketed line-start ranges & metadata lines, keeps clock times
+    const delim = [
+      OUTPUT_DELIMITERS.cleanScriptStart,
+      '00:00 - 00:12 Opening line after bare range.',
+      '[01:23] At 12:30 PM the probe transmitted data.',
+      'Description: Metadata line that must not bleed into TTS.',
+      'Tags: space, probe, astronomy',
+      'Final clean narration sentence.',
+      OUTPUT_DELIMITERS.cleanScriptEnd,
+    ].join('\n');
+    const extracted = extractCleanScriptFromAiOutput(delim);
+    assert.equal(extracted.extractionMode, 'delimiter');
+    assert.match(extracted.cleanText, /^Opening line after bare range\./m);
+    assert.match(extracted.cleanText, /At 12:30 PM the probe transmitted data\./);
+    assert.doesNotMatch(extracted.cleanText, /00:00\s*-\s*00:12|\[01:23\]|Description:|Tags:/);
+
+    // 3. Partial episodeBrief missing optional arrays does not throw
+    const partialSession: ExternalResearchSession = {
+      id: 'sess-p2-partial',
+      projectId: 'proj-p2-partial',
+      topic: 'Why Black Holes Evaporate',
+      workflowState: 'planned',
+      createdAt: NOW_ISO,
+      updatedAt: NOW_ISO,
+      roundsCompleted: 1,
+      projectFingerprint: 'fp-p2',
+      researchFingerprint: 'fp-p2',
+      externalSources: [],
+      audit: {
+        qualityPassed: true,
+        completenessNoteFa: 'ok',
+        refinementNeeded: false,
+        acceptedVideos: [],
+        acceptedChannels: [],
+        rejectedItems: [],
+        webFindings: [],
+        factClaims: [],
+        episodeBrief: {
+          executiveSummary: 'Partial brief without optional arrays.',
+          unfairAdvantageAngle: 'Lead with the CMB energy balance paradox.',
+        } as unknown as ExternalResearchSession['audit']['episodeBrief'],
+      },
+    } as unknown as ExternalResearchSession;
+    const safeBuilt = buildProjectPrompt({
+      project: makeBaseProject('Why Black Holes Evaporate'),
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      researchSession: partialSession,
+      mode: 'long',
+      workflow: 'single',
+      tone: 'casual',
+      capturedAt: NOW,
+    });
+    assert.ok(safeBuilt.prompt.length > 0);
+    assert.equal(persianRe.test(safeBuilt.prompt), false);
+
+    // 4. ProjectPromptStudio clears all 5 stale Phase 1 handoff fields when omitted in new option
+    const studioSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'components/scout/ProjectPromptStudio.tsx'),
+      'utf8',
+    );
+    assert.equal(studioSrc.includes('first.title || selectedAngle'), false);
+    assert.equal(studioSrc.includes('first.thumbnailText || selectedThumbnailText'), false);
+    assert.equal(studioSrc.includes('opt.title || selectedAngle'), false);
+    assert.equal(studioSrc.includes('opt.openingHook || selectedOpeningHook'), false);
+    assert.ok(studioSrc.includes("selectedAngle: first.title || ''"));
+    assert.ok(studioSrc.includes("selectedThumbnailText: opt.thumbnailText || ''"));
+  });
 })();

@@ -30,6 +30,10 @@ const COSY_INLINE_CODE_RE = /\[COSYVOICE\s+([A-Z0-9]+)\]/i;
 const TIMESTAMP_RANGE_RE = /\[\s*\d{1,2}:\d{2}(?::\d{2})?\s*[–—-]\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]/;
 const TIMESTAMP_RANGE_GLOBAL_RE =
   /\[\s*\d{1,2}:\d{2}(?::\d{2})?\s*[–—-]\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]/g;
+const BARE_LINE_START_TIMESTAMP_RANGE_RE =
+  /^\s*\d{1,2}:\d{2}(?::\d{2})?\s*[–—-]\s*\d{1,2}:\d{2}(?::\d{2})?\s*/;
+const CLEAN_TTS_METADATA_LINE_RE =
+  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log|Sources?|References?)\s*:\s*\S/i;
 
 const EDITING_CUE_RE =
   /\[(?:B-ROLL|ON-SCREEN\s*TEXT|SFX|PAUSE|MUSIC\s*SHIFT|PATTERN\s*INTERRUPT|EVIDENCE\s*OVERLAY|COSYVOICE|INSTRUCTION|OBSERVED\s*IMAGE|MEASURED\s*DATA|MODEL\s*\/?\s*SIMULATION|ARTIST'?S?\s*CONCEPT|RECONSTRUCTION|CUT|VISUAL|CHAPTER|SCENE|NOTE)(?:[:\s][^\]]*)?\]/gi;
@@ -452,10 +456,15 @@ function sanitizeCleanTtsText(raw: string): { text: string; strippedCount: numbe
       cleanedLines.push('');
       continue;
     }
-    if (MARKDOWN_TABLE_LINE_RE.test(trimmed) || MARKDOWN_DIVIDER_RE.test(trimmed)) {
+    if (
+      MARKDOWN_TABLE_LINE_RE.test(trimmed) ||
+      MARKDOWN_DIVIDER_RE.test(trimmed) ||
+      CLEAN_TTS_METADATA_LINE_RE.test(trimmed)
+    ) {
       continue;
     }
     const stripped = line
+      .replace(BARE_LINE_START_TIMESTAMP_RANGE_RE, '')
       .replace(TIMESTAMP_RANGE_GLOBAL_RE, ' ')
       .replace(/\[\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]/g, ' ')
       .replace(CLEAN_TTS_INLINE_TAG_RE, ' ')

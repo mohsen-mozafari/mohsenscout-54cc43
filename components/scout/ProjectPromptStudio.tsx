@@ -2496,25 +2496,26 @@ export function ProjectPromptStudio({
                         }
                         const first = parsed[0];
                         persistPrefs({
-                          selectedAngle: first.title || selectedAngle,
-                          selectedThumbnailText: first.thumbnailText || selectedThumbnailText,
-                          selectedThumbnailVisual: first.thumbnailVisual || selectedThumbnailVisual,
-                          selectedOpeningHook: first.openingHook || selectedOpeningHook,
+                          selectedAngle: first.title || '',
+                          selectedThumbnailText: first.thumbnailText || '',
+                          selectedThumbnailVisual: first.thumbnailVisual || '',
+                          selectedOpeningHook: first.openingHook || '',
                           selectedOpeningCode: first.openingCode || '',
                         });
                         resetFeedback();
-                        const filledFields = [
-                          first.title,
-                          first.thumbnailText,
-                          first.thumbnailVisual,
-                          first.openingHook,
-                          first.openingCode,
-                        ].filter((v) => Boolean(v && v.trim())).length;
-                        const missingOpeningWarn = first.openingCode
-                          ? ''
-                          : ' · توجه: کد شروع CosyVoice (A–Q) در پاسخ نبود و دستی انتخاب شود.';
+                        const missingLabels: string[] = [];
+                        if (!first.title?.trim()) missingLabels.push('تیتر');
+                        if (!first.thumbnailText?.trim()) missingLabels.push('متن تامنیل');
+                        if (!first.thumbnailVisual?.trim()) missingLabels.push('تصویر تامنیل');
+                        if (!first.openingHook?.trim()) missingLabels.push('قلاب');
+                        if (!first.openingCode?.trim()) missingLabels.push('کد CosyVoice');
+                        const filledFields = 5 - missingLabels.length;
+                        const missingWarn =
+                          missingLabels.length > 0
+                            ? ` · توجه: فیلد(های) خالی پاک شدند (${missingLabels.join('، ')}).`
+                            : '';
                         setPhase1ImportNotice(
-                          `${parsed.length} گزینه استخراج شد و «${first.label}» روی ${filledFields} از ۵ فیلد اعمال گردید.${missingOpeningWarn}`,
+                          `${parsed.length} گزینه استخراج شد و «${first.label}» روی ${filledFields} از ۵ فیلد اعمال گردید.${missingWarn}`,
                         );
                       }}
                     />
@@ -2635,26 +2636,26 @@ export function ProjectPromptStudio({
                           accessibilityRole="button"
                           onPress={() => {
                             persistPrefs({
-                              selectedAngle: opt.title || selectedAngle,
-                              selectedThumbnailText: opt.thumbnailText || selectedThumbnailText,
-                              selectedThumbnailVisual:
-                                opt.thumbnailVisual || selectedThumbnailVisual,
-                              selectedOpeningHook: opt.openingHook || selectedOpeningHook,
+                              selectedAngle: opt.title || '',
+                              selectedThumbnailText: opt.thumbnailText || '',
+                              selectedThumbnailVisual: opt.thumbnailVisual || '',
+                              selectedOpeningHook: opt.openingHook || '',
                               selectedOpeningCode: opt.openingCode || '',
                             });
                             resetFeedback();
-                            const filledFields = [
-                              opt.title,
-                              opt.thumbnailText,
-                              opt.thumbnailVisual,
-                              opt.openingHook,
-                              opt.openingCode,
-                            ].filter((v) => Boolean(v && v.trim())).length;
-                            const missingOpeningWarn = opt.openingCode
-                              ? ''
-                              : ' · کد شروع CosyVoice (A–Q) یافت نشد.';
+                            const missingLabels: string[] = [];
+                            if (!opt.title?.trim()) missingLabels.push('تیتر');
+                            if (!opt.thumbnailText?.trim()) missingLabels.push('متن تامنیل');
+                            if (!opt.thumbnailVisual?.trim()) missingLabels.push('تصویر تامنیل');
+                            if (!opt.openingHook?.trim()) missingLabels.push('قلاب');
+                            if (!opt.openingCode?.trim()) missingLabels.push('کد CosyVoice');
+                            const filledFields = 5 - missingLabels.length;
+                            const missingWarn =
+                              missingLabels.length > 0
+                                ? ` · فیلدهای خالی پاک شدند: ${missingLabels.join('، ')}.`
+                                : '';
                             setPhase1ImportNotice(
-                              `«${opt.label}» روی ${filledFields} از ۵ فیلد قفل شد.${missingOpeningWarn}`,
+                              `«${opt.label}» روی ${filledFields} از ۵ فیلد قفل شد.${missingWarn}`,
                             );
                           }}
                           style={[

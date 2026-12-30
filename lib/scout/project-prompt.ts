@@ -2136,7 +2136,7 @@ function formatEnrichedDataPacketUncached(params: {
       if (safeAngle) {
         lines.push(`- **Episode Brief Unfair Advantage Angle:** ${safeAngle}`);
       }
-      const safeMechs = brief.keyPhysicalMechanisms
+      const safeMechs = (brief.keyPhysicalMechanisms ?? [])
         .map((m) => sanitizeEnglishPromptField(m))
         .filter(Boolean);
       if (safeMechs.length > 0) {
@@ -2144,7 +2144,7 @@ function formatEnrichedDataPacketUncached(params: {
           `- **Core Physical Mechanisms:**\n${safeMechs.map((m) => `  * ${m}`).join('\n')}`,
         );
       }
-      const safeMisconceptions = brief.commonMisconceptions
+      const safeMisconceptions = (brief.commonMisconceptions ?? [])
         .map((m) => sanitizeEnglishPromptField(m))
         .filter(Boolean);
       if (safeMisconceptions.length > 0) {
@@ -2152,25 +2152,25 @@ function formatEnrichedDataPacketUncached(params: {
           `- **Misconceptions to Clarify Calmly:**\n${safeMisconceptions.map((m) => `  * ${m}`).join('\n')}`,
         );
       }
-      const safeOpenQ = brief.openQuestions
+      const safeOpenQ = (brief.openQuestions ?? [])
         .map((q) => sanitizeEnglishPromptField(q))
         .filter(Boolean);
       if (safeOpenQ.length > 0) {
         lines.push(`- **Honest Open Questions:**\n${safeOpenQ.map((q) => `  * ${q}`).join('\n')}`);
       }
-      const safeTitles = brief.recommendedTitles
+      const safeTitles = (brief.recommendedTitles ?? [])
         .map((t) => sanitizeEnglishPromptField(t))
         .filter(Boolean);
       if (safeTitles.length > 0) {
         lines.push(`- **Seed Title Directions (<60 chars):** ${safeTitles.join(' | ')}`);
       }
-      const safeHooks = brief.recommendedHooks
+      const safeHooks = (brief.recommendedHooks ?? [])
         .map((h) => sanitizeEnglishPromptField(h))
         .filter(Boolean);
       if (safeHooks.length > 0) {
         lines.push(`- **Seed 0–5s Hooks:** ${safeHooks.join(' | ')}`);
       }
-      const safeSeo = brief.seoPrimaryKeywords
+      const safeSeo = (brief.seoPrimaryKeywords ?? [])
         .map((k) => sanitizeEnglishPromptField(k))
         .filter(Boolean);
       if (safeSeo.length > 0) {
@@ -2994,32 +2994,31 @@ function buildHumanEnglishAndViralRules(
   }
   const lines = [
     '# 3. NATURAL HUMAN-VOICE & RETENTION RULES',
-    "- **V2.1 STORY & `Show How We Know` BALANCE:** Write investigative space storytelling (`Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding`) with everyday analogies, `BUT / THEREFORE` momentum, dry earned wit (never in tragedy), clear `What We Know / What It Means / What We Still Don't Know` separation, and 1 binge bridge. Zero Persian, zero `![...](...)`.",
-    '- **Voice & Hook Calibration (Mirror This Energy, Not Textbook Prose):**',
-    '  - *0–5s Hook — WEAK:* "Today we delve into Venus and why spacecraft struggle there." → *GOOD:* "A titanium hull dropped through sulfuric acid in 1982, snapped color photos, then had two hours before the sky crushed it. What failed first surprised everyone."',
-    '  - *Mid-Video Re-Hook — WEAK:* "Next, let\'s look at the magnetic field data from 2024." → *GOOD:* "So that explains the heat. Except when astronomers mapped the magnetic field in 2024, the lines bent the wrong way."',
-    '  - *Honest Uncertainty — WEAK:* "This groundbreaking finding changes everything we knew." → *GOOD:* "That narrows the models down to two. Neither one explains the cold spot yet."',
-    '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** *"delve", "tapestry", "testament to", "embark on a journey", "unlock the secrets", "vast expanse", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "symphony", "cosmic dance", "breathtaking", "jaw-dropping", "paradigm shift", "unravel", "enigmatic", "furthermore", "moreover", "additionally", "consequently", "in conclusion", "here\'s the kicker", "think about that for a second", "in a world where", "what if I told you", "brace yourself", "Let that sink in", "And that changes everything"*, negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, puffery (*"pivotal role"*).',
-    '- **No Bow-Tie Paragraph Closers, No False Agency & No Inflated `-ing` Tails:** Name the team/telescope/mechanism; end on the fact. Mix 3–6w beats with 15–22 word sentences.',
-    '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop / No Staging, Hollow Pivots, or Vague Attributions:** Obey exact numeric caps below; zero absolutes (*"definitely aliens"*).',
+    "- **POSITIVE STORYTELLING & `Show How We Know` (V2.1):** Sound like a sharp friend reasoning live from real evidence — *observe anomaly → test obvious guess → show where the instrument breaks it*. Use everyday physical analogies, `BUT / THEREFORE` turns, dry earned wit (never in tragedy), and clear `What We Know / What It Means / What We Still Don't Know`. Zero Persian, zero `![...](...)`.",
+    '- **Voice Calibration (Hit This Rhythm, Never Textbook Prose):**',
+    '  - *0–5s Hook — WEAK:* "Today we delve into Venus." → *GOOD:* "A titanium hull dropped through sulfuric acid in 1982, snapped color photos, then had two hours before the sky crushed it. What failed first surprised everyone."',
+    '  - *Midpoint Flip — WEAK:* "Next, let\'s examine the 2024 magnetic field data." → *GOOD:* "So that explains the heat. Except when astronomers mapped the field lines in 2024, they bent the wrong way."',
+    '  - *Uncertainty — WEAK:* "This changes everything." → *GOOD:* "That narrows the models down to two. Neither one explains the cold spot yet."',
+    '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** *"delve", "tapestry", "testament to", "unlock the secrets", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "cosmic dance", "paradigm shift", "furthermore", "moreover", "additionally", "in conclusion", "here\'s the kicker", "what if I told you", "Let that sink in", "And that changes everything"*, negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, puffery (*"pivotal role"*).',
+    '- **No Bow-Tie Paragraph Closers, No False Agency & No Inflated `-ing` Tails:** Name the mission/instrument/paper; end on the fact. Mix 3–6w beats with 15–22 word sentences.',
+    '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop / No Staging, Hollow Pivots, or Vague Attributions:** Obey exact numeric caps below; zero absolutes.',
     includeCosyVoicePlan
-      ? '- **AI VOICEOVER (TTS) NARRATION READINESS:** Follow Master Ref 2 (CosyVoice 3 `Speaker: Mohsen`); spell out symbols/units/acronyms.'
+      ? '- **AI VOICEOVER (TTS) NARRATION READINESS:** Follow Master Ref 2 above (CosyVoice 3 `Speaker: Mohsen`); spell out symbols/units/acronyms.'
       : '- **AI VOICEOVER (TTS) NARRATION READINESS:** Plain speakable text; spell out symbols/units/acronyms.',
     sharedThresholds,
-    '- **Mandatory 2-Pass Internal Rewrite + 50-Point Rubric:** Pass A momentum & curiosity → Pass B strip AI tells; score 1–10 on Directness, Rhythm, Trust, Authenticity, TTS Speakability (rewrite if **below 40/50**, target `45+`). Output Pass B only.',
+    '- **Mandatory 2-Pass Internal Rewrite + 50-Point Rubric:** Pass A curiosity & momentum → Pass B cut filler, dead bridges, and AI tells; score 1–10 on Directness, Rhythm, Trust, Authenticity, TTS Speakability (rewrite if **below 40/50**, target `45+`). Output Pass B only.',
   ];
 
   if (mode === 'long') {
     lines.push(
-      '- **Positive Viral Engineering & Retention Blueprint:**',
-      "- **0–30s Escalation Rule & Delayed Core Payoff (`BUT / THEREFORE`):** 0–5s contradiction (zero greeting, no title echo) → 5–15s visual/evidence stake → 15–30s central question. **NEVER resolve the central hook early:** stack 3 rising causal twists (`Observation -> Why obvious explanation fails -> Deeper physical twist`), drop a **pattern interrupt / re-hook every 45–60s** across ~25%, ~50%, and ~75% retention checkpoints, weave **1–2 real Section 6 viewer comment objections** into Acts 2–3, hit an earned midpoint perspective flip, and close with `What We Know / What It Means / What We Still Don't Know` + 1 binge bridge.",
+      '- **0–30s Escalation Rule & Delayed Payoff (`BUT / THEREFORE`):** 0–5s contradiction (zero greeting, zero title echo) → 5–15s visual/evidence stake → 15–30s central question. **NEVER resolve the central hook early:** stack 3 rising twists, place a **re-hook / pattern interrupt every 45–60s** (~25%, ~50%, and ~75% retention checkpoints), weave **1–2 Section 6 comment objections** in Acts 2–3, deliver an **earned midpoint perspective flip**, pay off the hook promise explicitly around ~70–85%, and close with 1 natural **binge bridge** (zero generic recap).',
       targetLength === '8-10m'
         ? '  - **Active Act Beat Map (`8-10m`):** **1,200–1,550w** (A1 120–160 → A2 320–420 → A3 360–460 → A4 260–340 → A5 140–170).'
         : targetLength === '18-25m'
           ? '  - **Active Act Beat Map (`18-25m`):** **2,700–3,800w** (A1 220–300 → A2 680–950 → A3 820–1,150 → A4 660–920 → A5 320–480).'
           : '  - **Active Act Beat Map (`12-15m`):** **1,800–2,300w** (A1 160–210 → A2 450–580 → A3 540–690 → A4 430–560 → A5 220–260).',
-      "  - **Non-Spoken Visual Tagging:** Put 2D cues & `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT / RECONSTRUCTION]` ONLY in the chat Cue Map — NEVER in spoken narration / `clean_tts_script.txt` / `Text to synthesize:`.",
-      '- **Mobile-First Packaging Synergy:** Title + Thumb + 0–5s Hook target ONE gap with zero overlap; Browse Winner leads pure curiosity contrast (`<60` chars) while 1 A/B variant tests keyword first 3–5w (+ spoken keyword 0–60s); Thumb obeys **3-Element Mobile-Safe Rule** (1 focal subject + 1 contrast tension + dark clean space for 2–4w text, readable at 168px; Title shows the question/consequence, Thumb shows the visual tension, Hook flips the assumption).',
+      "  - **Non-Spoken Visual Tagging:** Keep 2D cues & `[OBSERVED IMAGE] | [MEASURED DATA] | [MODEL / SIMULATION] | [ARTIST'S CONCEPT / RECONSTRUCTION]` ONLY in the chat Cue Map — NEVER inside spoken text.",
+      '- **Title / Thumbnail / 0–5s Hook Triad Gate:** Title (`<60` chars; Browse curiosity winner + 1 Search A/B variant w/ keyword first 3–5w) asks the consequence/question · **3-Element Mobile-Safe Thumb** (2–4w, readable at 168px: 1 subject + 1 contrast tension + dark clean text zone) · **zero content-word overlap**, and lock which Act pays off the promise (Thumb shows the visual tension, Hook flips the assumption).',
     );
   }
   return lines.join('\n');
@@ -3135,11 +3134,11 @@ function buildEnglishOutputContract(
         '  2. **`cosyvoice_production_script.txt`:**',
         mode === 'short'
           ? '     - **TOP:** 3 Short Titles (`<55` chars), 0–3s frame, Hook.'
-          : '     - **TOP (Packaging & Recommendations):** Browse-Winner + 2 A/B Titles (`<60` chars; include 1 Search variant w/ keyword first 3–5w), 2D/real-footage **3-Element Mobile-Safe** Thumbnail Visual (max 3 elements: 1 focal subject + 1 scale/contrast tension + dark clean space for 2–4w text, readable at 168px; no locked hex, no competitor copy) + 2–4w Text (zero title overlap), 0–5s Hook, runtime at **~152 WPM**.',
+          : '     - **TOP (Packaging & Recommendations):** Browse-Winner + 2 A/B Titles (`<60` chars; 1 Search keyword-front), 3-Element Mobile-Safe Thumb (2–4w, readable at 168px, zero title overlap), 0–5s Hook, runtime at **~152 WPM**.',
         `     - **BODY:** Timestamps strictly from **cumulative words ÷ 152 WPM** (${runtimeExample}):\n       \`[00:00–00:45] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x\`\n       \`Instruction: <FULL verbatim A–Q text>\`\n       \`Text to synthesize: <exact match to clean_tts_script.txt — ZERO [PAUSE]>\``,
         mode === 'short'
           ? '     - **BOTTOM:** 1–2 line description + source + 3–5 hashtags + `AI Disclosure: YES/NO (live)`, `ESA CC BY-SA 3.0 IGO / ESA-Webb CC BY 4.0`, commercial voice/music check.'
-          : '     - **BOTTOM:** Description (200–250w, keyword first 150 chars) + optional synced `00:00` Chapters (when helpful for navigation) + sources + `Tags:` (3–5, `<=500` chars) + `Hashtags:` (3–5, `<=60` hashtags total max per YouTube policy) + **Compact Production Card** (`AI Disclosure: YES/NO`, `Evidence Labels`, `ESA/Webb CC BY 4.0 & ESA CC BY-SA 3.0 IGO`, `Asset Log`, `Pre-Upload: native English media reviewer check, 10–15 min continuous voice test, commercial license, Natron 2.5.0 export check`).',
+          : '     - **BOTTOM:** Description (200–250w, keyword first 150 chars) + optional synced `00:00` Chapters + sources + `Tags:` (3–5, `<=500` chars) + `Hashtags:` (3–5, `<=60` hashtags total max per YouTube policy) + **Compact Production Card** (`AI Disclosure: YES/NO`, `Evidence Labels`, `ESA/Webb CC BY 4.0 & ESA CC BY-SA 3.0 IGO`, `Asset Log`, `Pre-Upload: native English media reviewer check, 10–15 min continuous voice test, commercial license, Natron 2.5.0 export check`).',
         `- Fallback **only** if downloads fail: \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` / \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\` and \`${OUTPUT_DELIMITERS.cleanScriptStart}\` / \`${OUTPUT_DELIMITERS.cleanScriptEnd}\` (never both files AND inline text).`,
         '- **Chat:** Concise Audit Summary Report + 2D Cue Map ONLY.',
       ].join('\n')
