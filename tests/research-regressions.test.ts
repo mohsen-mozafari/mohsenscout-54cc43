@@ -2690,7 +2690,6 @@ Watch more space videos: https://example.org/links
       narrativeMode: 'mechanism_scale',
       productionLevel: 'standard',
     });
-    const cvMaster = buildOptimizedCosyVoiceMasterText();
 
     // Exact scout.py columns + viral strategy framing in catalog
     const catalog = formatEngineCatalogForPackage();
@@ -2957,8 +2956,19 @@ Watch more space videos: https://example.org/links
       !FA_RE.test(aud.content),
       'Script Audit package must contain zero Persian characters',
     );
-    assert.ok(aud.content.includes(idMaster));
-    assert.ok(aud.content.includes(cvMaster));
+    assert.ok(
+      aud.content.includes(
+        buildOptimizedChannelIdentityMasterText({
+          pillar: 'defies_expectations',
+          narrativeMode: 'mechanism_scale',
+          productionLevel: 'standard',
+          includeTopicGate: false,
+        }),
+      ),
+    );
+    assert.ok(
+      aud.content.includes(buildOptimizedCosyVoiceMasterText(undefined, { includeFixes: false })),
+    );
 
     // Final English prompt: pure English even with legacy Persian session fields; Persian audit stays Persian
     const compiled = buildProjectPrompt({
@@ -3008,8 +3018,12 @@ Watch more space videos: https://example.org/links
       'Final single/long production prompt should omit redundant Topic Selection Gate',
     );
     assert.ok(
-      compiled.prompt.includes(buildOptimizedCosyVoiceMasterText(compiled.embeddedCosyVoiceCodes)),
-      'Final prompt must include active-verbatim CosyVoice 3 A–Q master',
+      compiled.prompt.includes(
+        buildOptimizedCosyVoiceMasterText(compiled.embeddedCosyVoiceCodes, {
+          includeFixes: false,
+        }),
+      ),
+      'Final prompt must include active-verbatim CosyVoice 3 A–Q master (without audio troubleshooting fixes)',
     );
     assert.ok(
       FA_RE.test(compiled.persianAuditPrompt),
@@ -3985,7 +3999,9 @@ Watch more space videos: https://example.org/links
         );
         assert.ok(
           out.prompt.includes(
-            buildOptimizedCosyVoiceMasterText(out.embeddedCosyVoiceCodes).slice(0, 120),
+            buildOptimizedCosyVoiceMasterText(out.embeddedCosyVoiceCodes, {
+              includeFixes: false,
+            }).slice(0, 120),
           ),
           `${wf} must lock active-verbatim CosyVoice 3 A–Q`,
         );

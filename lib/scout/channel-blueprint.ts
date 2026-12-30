@@ -1286,21 +1286,20 @@ export function buildOptimizedChannelIdentityMasterText(params: {
   const includeTopicGate = params.includeTopicGate !== false;
   return [
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — FULL OPTIMIZED)',
-    "**HOW TO USE THIS REFERENCE:** Write **Investigative Space-Science Entertainment** (`Show How We Know`) — scientific at its core, cinematic in experience, playful when appropriate, and **never** a dry lecture or museum plaque. Follow the flexible V2.1 arc (`Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding`), ground claims with everyday analogies instead of dumping dense stats, and separate `What We Know | What It Means | What We Still Don't Know` with dry earned wit (never in tragedy) and a real binge ending.",
+    "**HOW TO USE THIS REFERENCE:** Write **Investigative Space-Science Entertainment** (`Show How We Know`) — Scientific at Its Core, Cinematic in Experience, Playful When Appropriate; never a dry lecture. Follow `Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding`, ground claims with everyday analogies, and separate `What We Know | What It Means | What We Still Don't Know`.",
     '',
-    `- **Identity & Promise:** ${CHANNEL_IDENTITY.workingName} *(working label)* | **Niche:** ${CHANNEL_IDENTITY.niche} | **Positioning:** ${CHANNEL_IDENTITY.positioning} | **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | ${CHANNEL_IDENTITY.viewerExperience}.`,
-    `- **Values & Personality:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (**${CHANNEL_IDENTITY.epistemicStandard}** = Trust standard, NOT 4th value) | ${CHANNEL_IDENTITY.personality}`,
-    `- **Audience & Boundaries:** Curious global non-specialists (youth & adults, family-safe, NOT childish, \`Broad Appeal, Intellectual Depth\`). **IN:** astrophysics, strange phenomena, black holes, stars, galaxies, exoplanets/moons/oceans/habitability, open mysteries, lasting discoveries. **OUT:** routine news, standalone hardware, non-cosmic physics, kids lessons, clickbait/conspiracy/UFO-belief. ${CHANNEL_IDENTITY.uapBoundary}`,
-    '- **Never Imitate:** Never clone **Kurzgesagt**, **Astrum**, **SEA**, **PBS Space Time**, **Melodysheep**, **Cool Worlds**, or **Anton Petrov** — differentiate via case-led curiosity, visible evidence, and independent 2D clarity.',
-    `- **Channel-Wide Portfolio Context (Catalog Only; Pillars != Playlists):** P1 Defies Expectations (~40%) · P2 Worlds Beyond Earth (~35%) · P3 Cosmic Mysteries & New Evidence (~25%) | ~75% evergreen / ~25% timely across all uploads.`,
+    `- **Identity & Promise:** ${CHANNEL_IDENTITY.workingName} | **Niche:** ${CHANNEL_IDENTITY.niche} | **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | Off-camera narrator guide (no visual host/mascot).`,
+    `- **Values & Voice:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (+ **${CHANNEL_IDENTITY.epistemicStandard}**). Smart-friend warmth — curious, clear, never childish, hypey, or academic. Never clone **Kurzgesagt**, **Astrum**, **SEA**, **PBS Space Time**, **Melodysheep**, **Cool Worlds**, or **Anton Petrov**.`,
+    `- **Audience & Boundaries:** Global curious non-specialists (family-safe, \`Broad Appeal, Intellectual Depth\`). **IN:** astrophysics, anomalies, black holes, stars, galaxies, exoplanets/moons/oceans/habitability, open mysteries. **OUT:** routine news, standalone hardware, non-cosmic physics, kids lessons, clickbait/conspiracy/UFO-belief. ${CHANNEL_IDENTITY.uapBoundary}`,
+    `- **Channel-Wide Portfolio Context (Catalog Only; Pillars != Playlists):** P1 Defies Expectations (~40%) · P2 Worlds Beyond Earth (~35%) · P3 Cosmic Mysteries (~25%) | ~75% evergreen / ~25% timely across all uploads.`,
     '',
     "### This Single Video's Active Brief",
     `- **Pillar:** **${pillarMeta.enLabel}** — ${pillarMeta.enDirective}`,
-    `- **Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective} *(Flexible, not a rigid factory template; no fake competing hypotheses.)*`,
-    `- **Scope:** **${levelMeta.enLabel}** — ${levelMeta.enDirective} *(Pilot #1 = Standard; equal scientific rigor across tiers.)*`,
-    `- **Arc & 3 Layers:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | Separate **${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}**. Source priority: peer-reviewed/raw data > NASA/ESA/JPL/STScI/ESO/SETI/university > mission brief > science media (context only).`,
-    `- **Visuals & Humor:** ${CHANNEL_IDENTITY.visualDirection} ${CHANNEL_IDENTITY.visualRules} Overlays (non-spoken, key scenes): ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **2D Pipeline:** ${CHANNEL_IDENTITY.visualPipeline2D} **Humor:** ${CHANNEL_IDENTITY.humorRule}`,
-    `- **Tiered Ledger, Licensing & Policy:** Full **11-item Claim–Evidence Ledger** for core claims/title promises/disputes (source, data, limits, dates, status, alternatives, error bars, unknowns, visual class, license/credit). Per-asset **Asset & License Log** ALWAYS mandatory (URL, rights holder, license version, commercial permission, credit placement, changes, check date, archived proof, AI voice/music commercial plan). ${CHANNEL_IDENTITY.licenseRule} ${CHANNEL_IDENTITY.monetizationPolicy} **Pre-Publish QC Gates:** 10–15 min continuous voice check, native English editor review, Natron desktop compositor long-render export check. Error protocol: re-verify, update description + pinned comment, trim or re-upload if core claim breaks.`,
+    `- **Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective} *(Flexible, not a factory template; no fake competing hypotheses.)*`,
+    `- **Scope:** **${levelMeta.enLabel}** — ${levelMeta.enDirective} *(Pilot #1 = Standard; equal rigor across tiers.)*`,
+    `- **Evidence & Sources:** Priority: peer-reviewed/raw data > NASA/ESA/JPL/STScI/ESO/SETI/university > mission brief > science media (context only).`,
+    `- **2D Visuals & Humor:** 3 visual languages — Evidence (real footage/data), Explanation (custom 2D vector diagrams/scale/cutaways via Cavalry/Natron/Affinity/Filmora/Audacity — NO 3D dependency), Cinematic Reconstruction. No fixed footage ratio; NO fixed color palette; TV-readable overlays (non-spoken): ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **Humor:** Gentle, earned wit only (NO fixed joke quota; NEVER mock people or joke in tragic topics).`,
+    `- **Ledger, Licensing & Policy:** **11-item Claim–Evidence Ledger** for core claims/title promises/disputes. Per-asset **Asset & License Log** mandatory. **ESA general terms exclude commercial/entertainment use** unless \`CC BY-SA 3.0 IGO\`; **ESA/Webb** \`CC BY 4.0\` requires visible on-screen/end-credit attribution (description alone insufficient; excludes logos/music/code/persons). Verify current commercial TTS/music plans, live **Inauthentic Content**, **Altered/Synthetic Content** disclosure, and **EDSA** framing (2025/2026 = baseline only). **Pre-Publish QC:** 10–15 min continuous voice check, native English editor review, Natron export check. Error protocol: re-verify, update description + pinned comment, trim/re-upload if core claim breaks.`,
     ...(!includeTopicGate ? ['', CHANNEL_VOICE_ANCHOR_EN] : []),
     ...(includeTopicGate
       ? [
@@ -1314,8 +1313,10 @@ export function buildOptimizedChannelIdentityMasterText(params: {
 
 export function buildOptimizedCosyVoiceMasterText(
   activeCodes?: readonly CosyVoiceInstructionCode[],
+  options?: { includeFixes?: boolean },
 ): string {
   const hasFilter = Array.isArray(activeCodes) && activeCodes.length > 0;
+  const includeFixes = options?.includeFixes !== false;
   const activeSet = hasFilter ? new Set<CosyVoiceInstructionCode>(activeCodes) : null;
   const instructionLines = COSYVOICE_INSTRUCTIONS.map((e) => {
     if (!activeSet || activeSet.has(e.code)) {
@@ -1327,25 +1328,29 @@ export function buildOptimizedCosyVoiceMasterText(
   return [
     `## MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER (${COSYVOICE_META.version} — ${hasFilter ? 'ACTIVE VERBATIM + A–Q INDEX' : 'FULL A–Q'})`,
     hasFilter
-      ? '**HOW TO USE:** Pick ONE code (`A`–`Q`) per semantic section in `cosyvoice_production_script.txt`. Copy full verbatim text for the active codes below into `Instruction:`; for any summary-only code, write `Instruction: [COSYVOICE X]` (the app auto-expands it to the canonical verbatim instruction before export/audit; never concatenate two).'
+      ? '**HOW TO USE:** Pick ONE code (`A`–`Q`) per semantic section in `cosyvoice_production_script.txt`. Copy full verbatim text for active codes below into `Instruction:`; for summary-only codes, write `Instruction: [COSYVOICE X]` (auto-expanded before export/audit; never concatenate two).'
       : '**HOW TO USE:** Pick ONE code (`A`–`Q`) per semantic section in `cosyvoice_production_script.txt` and copy its instruction **VERBATIM** into `Instruction:` (never code letters alone; never concatenate two).',
     `- **Runtime:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\``,
     `- **Settings & Pre-Publish Check:** ${COSYVOICE_META.settingsNote} Keep \`Fade In: ON\`, \`Text Splitting: ON\`, and \`Seed/Temp/Top-K/Top-P/Win/Tau-R/Chunk Tokens\` fixed in A/B checks; audit **first 45s first** (highest retention lever), then 10–15m fatigue test.`,
     `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
     "- **Narrator Signature:** One calm, curious off-camera science-documentary guide speaking naturally to one viewer with contractions (`it's`, `we're`, `that's`, `doesn't`) and varied sentence endings.",
     '- **Cliché Swaps:** *"This changes everything"* -> *"The new measurements narrow the possibilities, but do not settle the question."* | *"But that\'s not all"* -> state the next clue directly | *"Biggest mystery ahead"* -> name the question | *"Universe has a secret"* -> name the observation.',
-    '- **Inline Tags (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Respect the **3-layer compatibility gap** (research paper vs. Python tokenizer vs. quantized GGUF/C++ `cosyvoice.cpp v0.2.1` runtime). Baseline-tested (verify locally on your GGUF build): `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: `[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`. Do NOT concatenate the 35 supplementary style notes into `Instruction:` — use one verbatim A–Q directive only.',
+    '- **Inline Tags (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Respect the **3-layer compatibility gap** (paper vs. Python tokenizer vs. quantized GGUF/C++ `cosyvoice.cpp v0.2.1`). Baseline-tested (verify locally): `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: `[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`. Do NOT concatenate the 35 supplementary style notes into `Instruction:`.',
     '',
     '### Section-to-Code Map',
     ...COSYVOICE_SECTION_MAP_EN.map((line) => `- ${line}`),
     '',
     '### Verbatim Instruction Library (A–Q)',
     ...instructionLines,
+    ...(includeFixes
+      ? [
+          '',
+          '### One-Line Audio Fixes (append ONE only for a real synthesis flaw)',
+          ...COSYVOICE_FIX_SNIPPETS.map((f) => `- \`${f.id}\`: ${f.enSnippet}`),
+        ]
+      : []),
     '',
-    '### One-Line Audio Fixes (append ONE only for a real synthesis flaw)',
-    ...COSYVOICE_FIX_SNIPPETS.map((f) => `- \`${f.id}\`: ${f.enSnippet}`),
-    '',
-    '- **Disclosure Note:** Self-voice clone + stylized 2D graphics normally need no AI disclosure (verify current Studio exceptions on sensitive topics/C2PA live); realistic synthetic scenes, altered real footage, simulated real-person speech, or prominent AI-generated music DO require YouTube Studio disclosure.',
+    '- **Disclosure Note:** Self-voice clone + stylized 2D graphics normally need no AI disclosure (verify current Studio exceptions on sensitive topics/C2PA live); realistic synthetic scenes, altered real footage, simulated real-person speech, or prominent AI-generated music DO require disclosure.',
   ].join('\n');
 }
 
@@ -1464,7 +1469,7 @@ export function buildChannelAndCosyVoiceBlock(params: {
           '',
         );
       }
-      parts.push(buildOptimizedCosyVoiceMasterText(selectedCosyCodes));
+      parts.push(buildOptimizedCosyVoiceMasterText(selectedCosyCodes, { includeFixes: false }));
     }
   }
 

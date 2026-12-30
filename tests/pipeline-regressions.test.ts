@@ -2218,7 +2218,9 @@ import type { Video } from '../lib/scout/youtube';
     assert.equal(built.isLarge, false);
     assert.ok(built.prompt.includes(idNoGate));
     assert.ok(
-      built.prompt.includes(buildOptimizedCosyVoiceMasterText(built.embeddedCosyVoiceCodes)),
+      built.prompt.includes(
+        buildOptimizedCosyVoiceMasterText(built.embeddedCosyVoiceCodes, { includeFixes: false }),
+      ),
     );
   });
 

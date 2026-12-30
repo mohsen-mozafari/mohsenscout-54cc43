@@ -5584,4 +5584,84 @@ import type { Video } from '../lib/scout/youtube';
     assert.match(stageD.content, /different model/i);
     assert.match(stageD.content, /first 45 seconds/i);
   });
+
+  void test('Final slimming pass: Stage D omits Topic Gate & Audio Fixes, long-phase2 omits Audio Fixes, standalone export keeps them, Stage A & Persian audit stay complete', async () => {
+    const { buildCosyVoiceExportText, COSYVOICE_INSTRUCTIONS } =
+      await import('../lib/scout/channel-blueprint');
+    const { buildProjectPrompt } = await import('../lib/scout/project-prompt');
+    const { buildDiscoveryRequestPackage, buildScriptAuditRequestPackage } =
+      await import('../lib/scout/external-research-package');
+    const persianRe = /[\u0600-\u06FF]/;
+
+    const project = makeBaseProject('Europa Plume Evidence');
+    const p2 = buildProjectPrompt({
+      project,
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      mode: 'long',
+      workflow: 'phase2',
+      tone: 'scientific',
+      capturedAt: NOW,
+    });
+    const stageA = buildDiscoveryRequestPackage({
+      projectId: 'proj-europa-slim',
+      topic: 'Europa Plume Evidence',
+      createdAt: NOW_ISO,
+    });
+    const stageD = buildScriptAuditRequestPackage({
+      projectId: 'proj-europa-slim',
+      topic: 'Europa Plume Evidence',
+      scriptText: 'Europa hides an ocean beneath cracked ice.',
+      cleanScriptText: 'Europa hides an ocean beneath cracked ice.',
+      scriptVariant: 'clean_tts',
+      createdAt: NOW_ISO,
+    });
+
+    // Zero Persian leakage in English prompts/packages
+    assert.equal(persianRe.test(p2.prompt), false);
+    assert.equal(persianRe.test(stageA.content), false);
+    assert.equal(persianRe.test(stageD.content), false);
+
+    // long-phase2 omits One-Line Audio Fixes while standalone export retains them
+    assert.equal(p2.prompt.includes('One-Line Audio Fixes'), false);
+    assert.ok(buildCosyVoiceExportText().includes('One-Line Audio Fixes'));
+
+    // Stage D omits Topic Selection Gate & One-Line Audio Fixes, keeps all 17 verbatim A–Q
+    assert.equal(stageD.content.includes('100-Point Topic Selection Gate'), false);
+    assert.equal(stageD.content.includes('One-Line Audio Fixes'), false);
+    for (const entry of COSYVOICE_INSTRUCTIONS) {
+      assert.ok(
+        stageD.content.includes(entry.enInstruction),
+        `Stage D must keep verbatim instruction ${entry.code}`,
+      );
+    }
+
+    // Stage A keeps Topic Selection Gate & required scout.py columns/sheets
+    assert.ok(stageA.content.includes('100-Point Topic Selection Gate'));
+    for (const col of [
+      'Duration s',
+      'Top Comment',
+      'Peer Baseline',
+      'Views/Peer',
+      'AI Disclosure',
+      'Hook',
+      'Replay Hotspots',
+      'Videos, Channels, Comments, Transcripts',
+    ]) {
+      assert.ok(stageA.content.includes(col), `Stage A missing scout.py column/sheet: ${col}`);
+    }
+
+    // Persian audit prompt preserves core audit markers and stays compact
+    assert.ok(p2.persianAuditPrompt.includes('Show How We Know'));
+    assert.ok(p2.persianAuditPrompt.includes('جراحی ۴ نقطهٔ ماشینی‌شدن متن'));
+    assert.ok(p2.persianAuditPrompt.includes('چک تخصصی صداگذاری هوش مصنوعی (TTS Audit'));
+    assert.ok(p2.persianAuditPrompt.includes('حداکثر ۶۰ هشتگ در کل طبق سقف یوتیوب'));
+    assert.ok(p2.persianAuditPrompt.includes('cosyvoice_production_script.txt'));
+    assert.ok(
+      p2.persianAuditPrompt.length < 4400,
+      `persianAuditPrompt len=${p2.persianAuditPrompt.length}`,
+    );
+  });
 })();
