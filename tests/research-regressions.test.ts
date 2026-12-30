@@ -7585,5 +7585,39 @@ Watch more space videos: https://example.org/links
     });
     assert.match(longSingle.prompt, /<=60` hashtags total max per YouTube policy/);
     assert.match(longSingle.persianAuditPrompt, /حداکثر ۶۰ هشتگ در کل طبق سقف یوتیوب/);
+    assert.ok(longSingle.charCount < LARGE_PROMPT_CHAR_LIMIT);
+    assert.ok(
+      longSingle.prompt.includes('## CRITICAL TAIL REMINDER (POST-EVIDENCE EXECUTION ANCHOR)'),
+    );
+    assert.ok(longSingle.prompt.includes('3-Element Mobile-Safe'));
+    assert.ok(longSingle.prompt.includes('NEVER resolve the central hook early'));
+
+    const phase1Check = buildProjectPrompt({
+      project: {
+        id: 'p_p1_viral',
+        name: 'JWST K2-18b',
+        description: 'Testing phase1 CTR split and tail reminder',
+        storyIds: [],
+        videoIds: [],
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      glossary: [],
+      mode: 'long',
+      tone: 'scientific',
+      workflow: 'phase1',
+      promptSourceMode: 'manual',
+      manualTopic: 'JWST K2-18b',
+      manualBrief: 'Testing viral packaging.',
+    });
+    assert.ok(phase1Check.charCount < LARGE_PROMPT_CHAR_LIMIT);
+    assert.ok(
+      phase1Check.prompt.includes('## CRITICAL TAIL REMINDER (POST-EVIDENCE EXECUTION ANCHOR)'),
+    );
+    assert.ok(phase1Check.prompt.includes('Browse curiosity winner'));
   });
 })();
