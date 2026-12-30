@@ -11,7 +11,10 @@ import {
   type ResolvedChannelPillarId,
   type ResolvedNarrativeModeId,
 } from './channel-blueprint';
-import { formatFourEngineSnapshotForExternalAi } from './four-engine-research';
+import {
+  formatFourEngineSnapshotForExternalAi,
+  MAX_EXTERNAL_AI_ANALYZED_VIDEOS_PER_CHANNEL,
+} from './four-engine-research';
 import {
   ENGINE_CATALOG_VERSION,
   formatEngineCatalogForPackage,
@@ -453,10 +456,10 @@ function utf8ByteSize(text: string): number {
 function countSnapshotRecords(snapshot?: FourEngineResearchSnapshot): number {
   if (!snapshot) return 0;
   return (
-    snapshot.youtubeSearch.records.length +
-    snapshot.opportunityRadar.records.length +
-    snapshot.pythonScout.records.length +
-    snapshot.channelAnalyzer.channels.length
+    (snapshot.youtubeSearch?.records?.length ?? 0) +
+    (snapshot.opportunityRadar?.records?.length ?? 0) +
+    (snapshot.pythonScout?.records?.length ?? 0) +
+    (snapshot.channelAnalyzer?.channels?.length ?? 0)
   );
 }
 
@@ -808,10 +811,17 @@ export function buildCurationRequestPackage(params: {
   });
 
   const recordCount = countSnapshotRecords(params.snapshot);
-  const ytCount = params.snapshot.youtubeSearch.records.length;
-  const radarCount = params.snapshot.opportunityRadar.records.length;
-  const pyCount = params.snapshot.pythonScout.records.length;
-  const chCount = params.snapshot.channelAnalyzer.channels.length;
+  const ytCount = params.snapshot.youtubeSearch?.records?.length ?? 0;
+  const radarCount = params.snapshot.opportunityRadar?.records?.length ?? 0;
+  const pyCount = params.snapshot.pythonScout?.records?.length ?? 0;
+  const chCount = params.snapshot.channelAnalyzer?.channels?.length ?? 0;
+  const allChannelsForCompaction = [
+    ...(params.snapshot.channelAnalyzer?.channels ?? []),
+    ...(params.snapshot.channelAnalyzer?.runs?.flatMap((r) => r.channels ?? []) ?? []),
+  ];
+  const hasCompactedBaselineUploads = allChannelsForCompaction.some(
+    (c) => (c.analyzedVideos?.length ?? 0) > MAX_EXTERNAL_AI_ANALYZED_VIDEOS_PER_CHANNEL,
+  );
 
   const responseTemplate = {
     packageType: PACKAGE_TYPE_RESPONSE,
@@ -899,7 +909,7 @@ export function buildCurationRequestPackage(params: {
     '## Topic & Brief',
     `- **Topic**: ${safeTopic}`,
     `- **Brief**: ${safeBrief}`,
-    `- **Total Engine Records Included**: ${recordCount} (YT=${ytCount}, Radar=${radarCount}, Python=${pyCount}, Channels=${chCount} — complete verbatim snapshot, zero artificial truncation)`,
+    `- **Total Engine Records Included**: ${recordCount} (YT=${ytCount}, Radar=${radarCount}, Python=${pyCount}, Channels=${chCount}${hasCompactedBaselineUploads ? ' — all engine records verbatim; large Channel Analyzer baseline upload lists smartly compacted keeping 100% of topOutliers, breakouts & exact summary stats' : ' — complete verbatim snapshot, zero artificial truncation'})`,
     priorPlanNote ? `- **Prior Plan Note**: ${priorPlanNote}` : null,
     '',
     buildTargetedIdentitySection({
@@ -921,7 +931,7 @@ export function buildCurationRequestPackage(params: {
     params.previousEpisodes ? formatCrossEpisodeMemoryForPackage(params.previousEpisodes) : null,
     '',
     '## Curation, Engine Coverage & Web Verification Rules',
-    '1. **Strict Grounding in Snapshot**: Reference ONLY exact `videoId` / `channelId` / `py_row_#` IDs present in the snapshot above. Unknown or hallucinated IDs are rejected automatically. When an engine sets `recordStorage: "per_run_only"`, its rows are stored exclusively inside `runs[].records` / `runs[].channels` (zero duplication) — include `runId` (`run_1`, `run_2`, etc.) to pinpoint the exact run. Channel Analyzer stores baseline uploads compactly via `analyzedVideosColumns` + `analyzedVideosCompact` tuples. Video Intelligence (`videoIntelligence`) is optional enrichment (NOT a fifth engine) — use captions/chapters/comments carefully and distinguish real captions from unavailable transcripts.',
+    '1. **Strict Grounding in Snapshot**: Reference ONLY exact `videoId` / `channelId` / `py_row_#` IDs present in the snapshot above. Unknown or hallucinated IDs are rejected automatically. When an engine sets `recordStorage: "per_run_only"`, its rows are stored exclusively inside `runs[].records` / `runs[].channels` (zero duplication) — include `runId` (`run_1`, `run_2`, etc.) to pinpoint the exact run. Channel Analyzer stores baseline uploads compactly via `analyzedVideosColumns` + `analyzedVideosCompact` tuples; when a channel has many uploads, `analyzedVideosTotalCount` / `analyzedVideosOmittedCount` disclose baseline rows omitted after retaining all `topOutliers`, `outlierRatio>=1.5` breakouts, and recent/top-viewed rows (while channel summary stats stay 100% exact). Video Intelligence (`videoIntelligence`) is optional enrichment (NOT a fifth engine) — use captions/chapters/comments carefully and distinguish real captions from unavailable transcripts.',
     `2. **Mandatory Exact \`engineCoverage\`**: Populate ALL FOUR engines exactly once with \`receivedCount\` matching the snapshot (\`youtubeSearch=${ytCount}\`, \`opportunityRadar=${radarCount}\`, \`pythonScout=${pyCount}\`, \`channelAnalyzer=${chCount}\`). When \`qualityPassed: true\`, EVERY record must be classified so \`relevantCount + rejectedCount === receivedCount\` (zero unclassified records).`,
     '3. **Ruthless 100% AI Noise Filtering & Cross-Engine Deduplication (ZERO Offline Pre-Filtering)**: Raw uncurated rows arrive here untouched by offline heuristics. Reject homonyms, songs/lyrics, movies/games, astrology/pseudoscience, Shorts-farm bloat, clickbait lacking observational backing, and weak/off-topic channels — log EVERY dropped snapshot ID in `rejectedRecords` with concise reasons. Note duplicates surfaced across multiple engines/runs (`seenInQueries` / `matchedQueryAngles`). Check whether any engine returned too few relevant rows due to narrow query or low requested count and request wider `count`/`maxResults`/`channelAnalyzerMaxTargets` in `followupPlan` if needed.',
     '4. **Exploit Proprietary Signals**: Use Opportunity Radar (`viewsPerSub`, `relativeToMedian`, `momentumScore`, `band`; never mix baselines across separate runs), Python Scout (`Creator`, `Video Link`, `Video ID`, `Views`, `Subscribers`, `Views/Sub`, `Peer Baseline`, `Views/Peer`, `Momentum Score`, `Posted`; never treat `Creator` as a channel ID), and Channel Analyzer (`sampleSize`, `durationSplit`, `viewsSkew`, `winningTitleWordsLong`/`Short`, `titlePatterns`, `topOutliers`, `bestTimes`).',

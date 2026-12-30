@@ -2365,13 +2365,15 @@ export function ProjectPromptStudio({
           <View style={styles.groupHead}>
             <Text style={[styles.groupLabel, styles.faRtl]}>۱. روش گرفتن خروجی</Text>
             <Text style={[styles.groupHint, styles.faRtl]}>
-              {workflowChoice === 'single'
-                ? 'یک‌جا: تیتر + تامنیل + ۲ فایل TTS'
-                : workflowChoice === 'phase1'
-                  ? 'اول ۳ تیتر و قلاب ۲D بگیر'
-                  : workflowChoice === 'phase2'
-                    ? '۲ فایل TTS روی تیتر انتخابی'
-                    : 'انتخاب نشده'}
+              {modeChoice === 'titles' || modeChoice === 'audit'
+                ? 'تک‌مرحله‌ای (خودکار برای این قالب)'
+                : workflowChoice === 'single'
+                  ? 'یک‌جا: تیتر + تامنیل + ۲ فایل TTS'
+                  : workflowChoice === 'phase1'
+                    ? 'اول ۳ تیتر و قلاب ۲D بگیر'
+                    : workflowChoice === 'phase2'
+                      ? '۲ فایل TTS روی تیتر انتخابی'
+                      : 'انتخاب نشده'}
             </Text>
           </View>
           <View style={styles.segmentTrack}>
@@ -2742,7 +2744,9 @@ export function ProjectPromptStudio({
                     setMode(entry.id);
                     if (
                       (entry.id === 'titles' || entry.id === 'audit') &&
-                      (workflowChoice === 'phase1' || workflowChoice === 'phase2')
+                      (!workflowChoice ||
+                        workflowChoice === 'phase1' ||
+                        workflowChoice === 'phase2')
                     ) {
                       setWorkflow('single');
                     }

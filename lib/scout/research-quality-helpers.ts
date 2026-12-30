@@ -451,7 +451,7 @@ export function countUniqueWebDomains(sources: readonly ExternalWebSource[]): nu
 }
 
 const AUTHORITATIVE_SCIENCE_DOMAIN_RE =
-  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|almaobservatory\.org|nature\.com|science\.org|iopscience\.iop\.org|academic\.oup\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org)$/i;
+  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|almaobservatory\.org|eventhorizontelescope\.org|nso\.edu|nature\.com|science\.org|iopscience\.iop\.org|academic\.oup\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org)$/i;
 
 const PREPRINT_HOSTS = [
   'arxiv.org',
@@ -466,7 +466,7 @@ const PREPRINT_HOSTS = [
 ] as const;
 
 const INSTITUTIONAL_PRESS_HOST_RE =
-  /(?:^|\.)(?:esahubble\.org|esawebb\.org|nasa\.gov|esa\.int|eso\.org|stsci\.edu|webbtelescope\.org|hubblesite\.org|noirlab\.edu|chandra\.harvard\.edu|almaobservatory\.org|jpl\.nasa\.gov|cern\.ch|ligo\.caltech\.edu)$/i;
+  /(?:^|\.)(?:esahubble\.org|esawebb\.org|nasa\.gov|esa\.int|eso\.org|stsci\.edu|webbtelescope\.org|hubblesite\.org|noirlab\.edu|chandra\.harvard\.edu|almaobservatory\.org|eventhorizontelescope\.org|nso\.edu|jpl\.nasa\.gov|cern\.ch|ligo\.caltech\.edu)$/i;
 
 const PRESS_RELEASE_PATH_RE = /\/(?:news|press-releases?|press|releases?|news-releases?)(?:\/|$)/i;
 const STANDARD_DOI_RE = /^10\.\d{4,9}\/[-._;()/:A-Z0-9]+$/i;
@@ -516,7 +516,7 @@ export interface ScientificSourceClassification {
 }
 
 const VERIFIED_INSTITUTIONAL_HOST_RE =
-  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|caltech\.edu|mit\.edu|harvard\.edu|stanford\.edu|cam\.ac\.uk|ox\.ac\.uk|ethz\.ch|mpg\.de|csiro\.au|seti\.org|bigear\.org|iau\.org|noaa\.gov|jaxa\.jp|asc-csa\.gc\.ca|nist\.gov|almaobservatory\.org|nature\.com|science\.org|aaas\.org|iop\.org|iopscience\.iop\.org|oup\.com|academic\.oup\.com|springer\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org|royalsocietypublishing\.org|onlinelibrary\.wiley\.com|cell\.com|sciencedirect\.com|annualreviews\.org)$/i;
+  /(?:^|\.)(?:nasa\.gov|esa\.int|esahubble\.org|esawebb\.org|jpl\.nasa\.gov|stsci\.edu|webbtelescope\.org|hubblesite\.org|eso\.org|noirlab\.edu|cern\.ch|ligo\.caltech\.edu|caltech\.edu|mit\.edu|harvard\.edu|stanford\.edu|cam\.ac\.uk|ox\.ac\.uk|ethz\.ch|mpg\.de|csiro\.au|seti\.org|bigear\.org|iau\.org|noaa\.gov|jaxa\.jp|asc-csa\.gc\.ca|nist\.gov|almaobservatory\.org|eventhorizontelescope\.org|nso\.edu|nature\.com|science\.org|aaas\.org|iop\.org|iopscience\.iop\.org|oup\.com|academic\.oup\.com|springer\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|aps\.org|agu\.org|pnas\.org|arxiv\.org|royalsocietypublishing\.org|onlinelibrary\.wiley\.com|cell\.com|sciencedirect\.com|annualreviews\.org)$/i;
 
 const PEER_REVIEWED_JOURNAL_HOST_RE =
   /(?:^|\.)(?:nature\.com|science\.org|aaas\.org|iop\.org|iopscience\.iop\.org|aps\.org|springer\.com|oup\.com|academic\.oup\.com|adsabs\.harvard\.edu|ui\.adsabs\.harvard\.edu|aanda\.org|agu\.org|pnas\.org|royalsocietypublishing\.org|onlinelibrary\.wiley\.com|cell\.com|sciencedirect\.com|annualreviews\.org)$/i;

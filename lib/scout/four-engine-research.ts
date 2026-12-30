@@ -1049,6 +1049,9 @@ const ANALYZED_VIDEO_COLUMNS = [
   'contentType',
 ] as const;
 
+export const MAX_EXTERNAL_AI_ANALYZED_VIDEOS_PER_CHANNEL = 40;
+const MAX_EXTERNAL_AI_EXTRA_BREAKOUTS = 24;
+
 function compactChannelSnapshotForExternalAi(
   ch: FourEngineResearchSnapshot['channelAnalyzer']['channels'][number],
 ) {
@@ -1056,10 +1059,88 @@ function compactChannelSnapshotForExternalAi(
   if (!analyzedVideos || analyzedVideos.length === 0) {
     return rest;
   }
+
+  let selected = analyzedVideos;
+  let omittedCount = 0;
+
+  if (analyzedVideos.length > MAX_EXTERNAL_AI_ANALYZED_VIDEOS_PER_CHANNEL) {
+    const selectedMap = new Map<string, (typeof analyzedVideos)[number]>();
+    const topOutlierIds = new Set((rest.topOutliers ?? []).map((o) => o.videoId));
+
+    // 1. Always preserve every video referenced in topOutliers
+    for (const v of analyzedVideos) {
+      if (topOutlierIds.has(v.videoId)) {
+        selectedMap.set(v.videoId, v);
+      }
+    }
+
+    // 2. Preserve high-signal breakouts (outlierRatio >= 1.5), ranked highest first
+    const breakouts = analyzedVideos
+      .filter(
+        (v) =>
+          !selectedMap.has(v.videoId) &&
+          typeof v.outlierRatio === 'number' &&
+          Number.isFinite(v.outlierRatio) &&
+          v.outlierRatio >= 1.5,
+      )
+      .sort((a, b) => (b.outlierRatio ?? 0) - (a.outlierRatio ?? 0))
+      .slice(0, MAX_EXTERNAL_AI_EXTRA_BREAKOUTS);
+    for (const v of breakouts) {
+      selectedMap.set(v.videoId, v);
+    }
+
+    // 3. Fill remaining budget up to cap with half top-viewed, half most-recent baseline uploads
+    const remainingBudget = Math.max(
+      0,
+      MAX_EXTERNAL_AI_ANALYZED_VIDEOS_PER_CHANNEL - selectedMap.size,
+    );
+    if (remainingBudget > 0) {
+      const restPool = analyzedVideos.filter((v) => !selectedMap.has(v.videoId));
+      const topViewedTarget = Math.ceil(remainingBudget / 2);
+      const byViews = [...restPool].sort((a, b) => (b.viewCount ?? 0) - (a.viewCount ?? 0));
+      for (const v of byViews) {
+        if (
+          selectedMap.size >=
+          MAX_EXTERNAL_AI_ANALYZED_VIDEOS_PER_CHANNEL - Math.floor(remainingBudget / 2)
+        ) {
+          break;
+        }
+        selectedMap.set(v.videoId, v);
+      }
+      const byRecent = [...restPool]
+        .filter((v) => !selectedMap.has(v.videoId))
+        .sort((a, b) => (Date.parse(b.publishedAt) || 0) - (Date.parse(a.publishedAt) || 0));
+      for (const v of byRecent) {
+        if (selectedMap.size >= MAX_EXTERNAL_AI_ANALYZED_VIDEOS_PER_CHANNEL) break;
+        selectedMap.set(v.videoId, v);
+      }
+      // If fewer recent existed, backfill from topViewed
+      if (selectedMap.size < MAX_EXTERNAL_AI_ANALYZED_VIDEOS_PER_CHANNEL && topViewedTarget > 0) {
+        for (const v of byViews) {
+          if (selectedMap.size >= MAX_EXTERNAL_AI_ANALYZED_VIDEOS_PER_CHANNEL) break;
+          if (!selectedMap.has(v.videoId)) selectedMap.set(v.videoId, v);
+        }
+      }
+    }
+
+    selected = Array.from(selectedMap.values()).sort(
+      (a, b) => (Date.parse(b.publishedAt) || 0) - (Date.parse(a.publishedAt) || 0),
+    );
+    omittedCount = Math.max(0, analyzedVideos.length - selected.length);
+  }
+
   return {
     ...rest,
     analyzedVideosColumns: ANALYZED_VIDEO_COLUMNS,
-    analyzedVideosCompact: analyzedVideos.map((v) => [
+    ...(omittedCount > 0
+      ? {
+          analyzedVideosTotalCount: analyzedVideos.length,
+          analyzedVideosOmittedCount: omittedCount,
+          analyzedVideosSelectionRule:
+            'All topOutliers + outlierRatio>=1.5 breakouts (up to 24 extra) + top viewed & most recent baseline uploads; full channel statistics remain exact.',
+        }
+      : {}),
+    analyzedVideosCompact: selected.map((v) => [
       v.videoId,
       v.title,
       v.publishedAt,

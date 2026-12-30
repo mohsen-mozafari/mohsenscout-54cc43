@@ -122,6 +122,12 @@ import {
 import { faFont, type ScoutPalette } from '@/lib/scout/theme';
 import { createThemedStyles, useScoutPalette, useThemeMode } from '@/lib/scout/use-theme';
 
+function pickLongerText(nextVal?: string, prevVal?: string): string | undefined {
+  const nextClean = (nextVal ?? '').trim();
+  const prevClean = (prevVal ?? '').trim();
+  return nextClean.length > prevClean.length ? nextClean : prevClean || undefined;
+}
+
 export interface ManualResearchPipelineCardProps {
   projectId: string;
   projectName: string;
@@ -1739,13 +1745,43 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       setTargetValidationError('followup', null);
       const boundId = res.matchedRequestId ?? expectedId;
       const prevSession = targetSession;
-      const existingUrls = new Set(
-        prevSession.externalSources.map((s) => s.canonicalUrl ?? canonicalizeWebUrl(s.url)),
+      const externalByKey = new Map(
+        prevSession.externalSources.map((s) => [s.canonicalUrl ?? canonicalizeWebUrl(s.url), s]),
       );
-      const addedExternal = res.externalSources.filter(
-        (s) => !existingUrls.has(s.canonicalUrl ?? canonicalizeWebUrl(s.url)),
-      );
-      const mergedExternal = [...prevSession.externalSources, ...addedExternal];
+      const addedExternal: typeof res.externalSources = [];
+      let updatedExternalCount = 0;
+      for (const s of res.externalSources) {
+        const key = s.canonicalUrl ?? canonicalizeWebUrl(s.url);
+        const existing = externalByKey.get(key);
+        if (!existing) {
+          externalByKey.set(key, s);
+          addedExternal.push(s);
+        } else {
+          const upgraded = {
+            ...existing,
+            title: pickLongerText(s.title, existing.title) ?? existing.title,
+            publisher: pickLongerText(s.publisher, existing.publisher),
+            publishedAt: existing.publishedAt ?? s.publishedAt,
+            eventDate: existing.eventDate ?? s.eventDate,
+            doi: existing.doi ?? s.doi,
+            arxivId: existing.arxivId ?? s.arxivId,
+            snippet: pickLongerText(s.snippet, existing.snippet),
+            supportsClaim: pickLongerText(s.supportsClaim, existing.supportsClaim),
+            caveats: pickLongerText(s.caveats, existing.caveats),
+          };
+          if (
+            upgraded.doi !== existing.doi ||
+            upgraded.arxivId !== existing.arxivId ||
+            upgraded.caveats !== existing.caveats ||
+            upgraded.snippet !== existing.snippet ||
+            upgraded.supportsClaim !== existing.supportsClaim
+          ) {
+            updatedExternalCount += 1;
+            externalByKey.set(key, upgraded);
+          }
+        }
+      }
+      const mergedExternal = Array.from(externalByKey.values());
       const followupUpdatedEngines: EngineId[] = [];
       const hasYtFanOut = (res.data.queryFanOut?.youtubeSearch?.length ?? 0) > 0;
       const hasRadarFanOut = (res.data.queryFanOut?.opportunityRadar?.length ?? 0) > 0;
@@ -1895,6 +1931,55 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
               '',
           }
         : prevSession.audit.episodeBrief;
+      const toWebFinding = (s: (typeof res.externalSources)[number]) => ({
+        title: s.title,
+        url: s.url,
+        canonicalUrl: s.canonicalUrl,
+        domain: s.domain,
+        sourceName: s.publisher ?? s.domain ?? 'External Web',
+        sourceType: s.sourceType,
+        publishedOrYear: s.publishedAt ?? s.eventDate ?? 'n/a',
+        publishedAt: s.publishedAt,
+        eventDate: s.eventDate,
+        retrievedAt: s.retrievedAt,
+        doi: s.doi,
+        arxivId: s.arxivId,
+        keyFact: s.snippet ?? s.supportsClaim ?? s.title,
+        caveats: s.caveats,
+        epistemicStatus: s.epistemicStatus ?? 'news',
+        isPreprint: s.isPreprint,
+        peerReviewed: s.peerReviewed,
+        verificationStatus: 'ai_reported_unverified' as const,
+      });
+      const webFindingByKey = new Map<string, (typeof prevSession.audit.webFindings)[number]>();
+      for (const wf of prevSession.audit.webFindings) {
+        const key = wf.canonicalUrl ?? canonicalizeWebUrl(wf.url);
+        webFindingByKey.set(key, wf);
+      }
+      for (const s of res.externalSources) {
+        const key = s.canonicalUrl ?? canonicalizeWebUrl(s.url);
+        const existing = webFindingByKey.get(key);
+        const incoming = toWebFinding(s);
+        if (!existing) {
+          webFindingByKey.set(key, incoming);
+        } else {
+          webFindingByKey.set(key, {
+            ...existing,
+            title: pickLongerText(incoming.title, existing.title) ?? existing.title,
+            sourceName: existing.sourceName || incoming.sourceName,
+            publishedAt: existing.publishedAt ?? incoming.publishedAt,
+            eventDate: existing.eventDate ?? incoming.eventDate,
+            publishedOrYear:
+              existing.publishedOrYear !== 'n/a'
+                ? existing.publishedOrYear
+                : incoming.publishedOrYear,
+            doi: existing.doi ?? incoming.doi,
+            arxivId: existing.arxivId ?? incoming.arxivId,
+            keyFact: pickLongerText(incoming.keyFact, existing.keyFact) ?? existing.keyFact,
+            caveats: pickLongerText(incoming.caveats, existing.caveats),
+          });
+        }
+      }
       const nextAudit = {
         ...prevSession.audit,
         factClaims: [...(prevSession.audit.factClaims ?? []), ...addedFactClaims],
@@ -1907,30 +1992,14 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           res.data.completenessNoteFa ||
           res.data.completenessNote ||
           prevSession.audit.completenessNoteFa,
-        webFindings: [
-          ...prevSession.audit.webFindings,
-          ...addedExternal.map((s) => ({
-            title: s.title,
-            url: s.url,
-            canonicalUrl: s.canonicalUrl,
-            domain: s.domain,
-            sourceName: s.publisher ?? s.domain ?? 'External Web',
-            sourceType: s.sourceType,
-            publishedOrYear: s.publishedAt ?? s.eventDate ?? 'n/a',
-            publishedAt: s.publishedAt,
-            eventDate: s.eventDate,
-            retrievedAt: s.retrievedAt,
-            doi: s.doi,
-            arxivId: s.arxivId,
-            keyFact: s.snippet ?? s.supportsClaim ?? s.title,
-            caveats: s.caveats,
-            epistemicStatus: s.epistemicStatus ?? 'news',
-            isPreprint: s.isPreprint,
-            peerReviewed: s.peerReviewed,
-            verificationStatus: 'ai_reported_unverified' as const,
-          })),
-        ],
+        webFindings: Array.from(webFindingByKey.values()),
       };
+      const prevNegCount = prevSession.negativeConstraints?.length ?? 0;
+      const nextNegativeConstraints = buildNegativeConstraintsFromAudit(
+        nextAudit,
+        prevSession.negativeConstraints ?? [],
+      );
+      const addedNegCount = Math.max(0, nextNegativeConstraints.length - prevNegCount);
       const counts = computeCounts({
         snapshot: prevSession.researchSnapshot,
         audit: nextAudit,
@@ -1974,6 +2043,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
         plan: mergedPlan,
         audit: nextAudit,
         externalSources: mergedExternal,
+        negativeConstraints: nextNegativeConstraints,
         counts,
         sufficiencyMet: followupGate.sufficiencyMet,
         sufficiencyStatus: followupGate.status,
@@ -1987,6 +2057,7 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
         prevSession,
         nextSession: nextDraft,
         invalidRefsRejected: 0,
+        negativeConstraintsAdded: addedNegCount,
       });
       const next: ExternalResearchSession = { ...nextDraft, lastImportDiff: followupDiff };
       saveTargetSession(next);
@@ -1998,10 +2069,12 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
       });
       setTargetDraft('followup', '');
       setTargetPickedFile('followup', null);
+      const updatedSuffix =
+        updatedExternalCount > 0 ? `، ${updatedExternalCount} منبع تکمیل شد` : '';
       flashTargetNotice(
         hasEngineUpdates
-          ? `پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب و کوئری‌های تکمیلی آماده اجرا).`
-          : `پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب جدید بدون حذف نتایج قبلی).`,
+          ? `پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب جدید${updatedSuffix} و کوئری‌های تکمیلی آماده اجرا).`
+          : `پاسخ پیگیری انباشت شد (+${addedExternal.length} منبع وب جدید${updatedSuffix} بدون حذف نتایج قبلی).`,
       );
     } catch (err: unknown) {
       patchRuntimeFor(targetProjectId, {

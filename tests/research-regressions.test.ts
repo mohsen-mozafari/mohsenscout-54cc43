@@ -39,6 +39,7 @@ import {
   buildFourEngineSnapshot,
   formatFourEngineSnapshotForExternalAi,
   formatFourEngineSnapshotForPrompt,
+  MAX_EXTERNAL_AI_ANALYZED_VIDEOS_PER_CHANNEL,
 } from '../lib/scout/four-engine-research';
 import {
   buildArxivSearchQuery,
@@ -96,6 +97,7 @@ import {
 import {
   assessExternalWebSourceQuality,
   buildRecoveryQueryVariants,
+  classifyScientificWebSource,
   extractChannelTargetFromPythonRow,
   mergeGapProgress,
   mergeProjectResearchSessions,
@@ -7143,5 +7145,445 @@ Watch more space videos: https://example.org/links
     assert.notEqual(p1.englishTopicSeed, p2.englishTopicSeed);
 
     assert.equal(TIMELY_DISCOVERY_RE.test('New JWST discovery announced in 2026'), true);
+  });
+
+  void test('Hardening Pass: EHT/NSO institutional domains, outlier-preserving Stage B compaction, null-safety, and hashtag limit wording', () => {
+    // 1. EHT and NSO classified as verified institutional observatories (press /news/ not peer-reviewed)
+    const ehtHome = classifyScientificWebSource({
+      url: 'https://eventhorizontelescope.org/science',
+      sourceType: 'institutional',
+    });
+    assert.equal(ehtHome.isInstitutional, true);
+    assert.equal(ehtHome.normalizedSourceType, 'institutional');
+
+    const ehtPress = classifyScientificWebSource({
+      url: 'https://eventhorizontelescope.org/news/m87-polarization-update',
+      sourceType: 'institutional',
+      peerReviewed: true,
+    });
+    assert.equal(ehtPress.isInstitutional, true);
+    assert.equal(ehtPress.isInstitutionalPressRelease, true);
+    assert.equal(ehtPress.peerReviewed, false);
+
+    const nsoPage = classifyScientificWebSource({
+      url: 'https://nso.edu/telescopes/inouye-solar-telescope/',
+      sourceType: 'institutional',
+    });
+    assert.equal(nsoPage.isInstitutional, true);
+    assert.equal(nsoPage.normalizedSourceType, 'institutional');
+
+    // 2. Mega 10x200 Stage B compaction preserves 100% of topOutliers + breakouts and discloses omissions
+    const nowIso = new Date().toISOString();
+    const megaChannels: FourEngineResearchSnapshot['channelAnalyzer']['channels'] = Array.from(
+      { length: 10 },
+      (_, cIdx) => {
+        const videos = Array.from({ length: 200 }, (__, vIdx) => {
+          const isLateOutlier = vIdx === 185;
+          return {
+            videoId: `ch${cIdx}_v${vIdx}`,
+            title: isLateOutlier
+              ? `Massive Breakout Discovery ${cIdx}`
+              : `Space Upload ${cIdx} #${vIdx}`,
+            publishedAt: new Date(Date.now() - vIdx * 86_400_000).toISOString(),
+            durationSeconds: 720,
+            viewCount: isLateOutlier ? 2_500_000 : 12_000 + vIdx * 10,
+            viewsPerDay: isLateOutlier ? 12_000 : 120,
+            outlierRatio: isLateOutlier ? 14.5 : 0.85,
+            contentType: 'Long' as const,
+          };
+        });
+        return {
+          channelId: `UCmega000000000000000${cIdx}`,
+          title: `Mega Space ${cIdx}`,
+          subscriberCount: 500_000,
+          medianViews: 15_000,
+          meanViews: 28_000,
+          uploadsPerMonth: 6,
+          sampleSize: 200,
+          sampleConfidence: 'high',
+          winningTitleWords: ['black', 'hole'],
+          titlePatterns: ['curiosity_question'],
+          topOutliers: [
+            {
+              videoId: `ch${cIdx}_v185`,
+              title: `Massive Breakout Discovery ${cIdx}`,
+              url: `https://www.youtube.com/watch?v=ch${cIdx}_v185`,
+              views: 2_500_000,
+              likes: 120_000,
+              comments: 5_000,
+              viewsPerDay: 12_000,
+              outlierScore: 14.5,
+              peerOutlierScore: 12.1,
+              momentumScore: 88,
+              band: 'viral',
+              publishedAt: videos[185].publishedAt,
+            },
+          ],
+          analyzedVideos: videos,
+          bestTimes: [],
+          retrievedAt: nowIso,
+        };
+      },
+    );
+
+    const megaSnap: FourEngineResearchSnapshot = {
+      collectedAt: nowIso,
+      freshness: 'live',
+      youtubeSearch: {
+        status: 'ok',
+        query: 'black hole',
+        options: { order: 'relevance', duration: 'medium', days: 0, count: 5, language: 'en' },
+        retrievedAt: nowIso,
+        fromCache: false,
+        totalAvailable: 0,
+        includedCount: 0,
+        omittedCount: 0,
+        records: [],
+      },
+      opportunityRadar: {
+        status: 'ok',
+        query: 'black hole',
+        methodology: 'median-baseline',
+        medianViews: null,
+        medianViewsPerDay: null,
+        retrievedAt: nowIso,
+        fromCache: false,
+        totalAvailable: 0,
+        includedCount: 0,
+        omittedCount: 0,
+        records: [],
+      },
+      pythonScout: {
+        status: 'unavailable',
+        topic: 'black hole',
+        ok: false,
+        retrievedAt: nowIso,
+        fromCache: false,
+        totalAvailable: 0,
+        includedCount: 0,
+        omittedCount: 0,
+        records: [],
+        columns: [],
+        warnings: [],
+      },
+      channelAnalyzer: {
+        status: 'ok',
+        targetIds: [],
+        retrievedAt: nowIso,
+        fromCache: false,
+        totalAvailable: 10,
+        includedCount: 10,
+        omittedCount: 0,
+        errors: [],
+        channels: megaChannels,
+      },
+    };
+
+    const rawBytes = JSON.stringify(megaSnap).length;
+    const compactText = formatFourEngineSnapshotForExternalAi(megaSnap);
+    assert.ok(
+      compactText.length < rawBytes * 0.35,
+      `Expected strong compaction, got ${compactText.length} vs ${rawBytes}`,
+    );
+    // Raw in-memory snapshot stays completely intact (200 rows per channel)
+    assert.equal(megaSnap.channelAnalyzer.channels[0].analyzedVideos?.length, 200);
+    const parsedCompactUnknown: unknown = JSON.parse(compactText);
+    assert.ok(
+      parsedCompactUnknown &&
+        typeof parsedCompactUnknown === 'object' &&
+        'engine4_channelAnalyzer' in parsedCompactUnknown,
+    );
+    const eng4 = parsedCompactUnknown.engine4_channelAnalyzer;
+    assert.ok(
+      eng4 && typeof eng4 === 'object' && 'channels' in eng4 && Array.isArray(eng4.channels),
+    );
+    const ch0: unknown = eng4.channels[0];
+    assert.ok(ch0 && typeof ch0 === 'object');
+    assert.equal('analyzedVideosTotalCount' in ch0 ? ch0.analyzedVideosTotalCount : undefined, 200);
+    assert.equal(
+      'analyzedVideosOmittedCount' in ch0 ? ch0.analyzedVideosOmittedCount : undefined,
+      200 - MAX_EXTERNAL_AI_ANALYZED_VIDEOS_PER_CHANNEL,
+    );
+    const compactRows =
+      'analyzedVideosCompact' in ch0 && Array.isArray(ch0.analyzedVideosCompact)
+        ? ch0.analyzedVideosCompact
+        : [];
+    assert.ok(compactRows.some((row) => Array.isArray(row) && row[0] === 'ch0_v185'));
+
+    const stageBPkg = buildCurationRequestPackage({
+      projectId: 'proj_mega',
+      topic: 'Supermassive Black Holes',
+      brief: 'Evidence-backed investigation of M87* and Sgr A*.',
+      prefs: makePrefs(),
+      snapshot: megaSnap,
+      roundIndex: 1,
+    });
+    assert.match(stageBPkg.content, /analyzedVideosOmittedCount/);
+    assert.match(stageBPkg.content, /smartly compacted keeping 100% of topOutliers/);
+
+    // 3. Null-safety on missing URLs in curation/followup validation and missing arrays in Phase 1 prompt
+    const malformedRecord: FourEngineResearchSnapshot['youtubeSearch']['records'][number] = {
+      videoId: 'no_url_1',
+      title: 'M87 Test',
+      url: '',
+      channel: 'Astro',
+      channelId: 'UCtest1',
+      views: null,
+      likes: null,
+      comments: null,
+      subscribers: null,
+      publishedAt: nowIso,
+      duration: '10:00',
+      relevanceRank: 1,
+      query: 'm87',
+      retrievedAt: nowIso,
+    };
+    Reflect.deleteProperty(malformedRecord, 'url');
+    const malformedChannel: FourEngineResearchSnapshot['channelAnalyzer']['channels'][number] = {
+      channelId: 'UCnooutliers',
+      title: 'Minimal Channel',
+      subscriberCount: null,
+      medianViews: 1000,
+      meanViews: 1000,
+      uploadsPerMonth: null,
+      sampleSize: 0,
+      sampleConfidence: 'low',
+      winningTitleWords: [],
+      titlePatterns: [],
+      topOutliers: [],
+      analyzedVideos: [],
+      bestTimes: [],
+      retrievedAt: nowIso,
+    };
+    Reflect.deleteProperty(malformedChannel, 'winningTitleWords');
+    Reflect.deleteProperty(malformedChannel, 'topOutliers');
+    const malformedSnap: FourEngineResearchSnapshot = {
+      collectedAt: nowIso,
+      freshness: 'live',
+      youtubeSearch: {
+        status: 'ok',
+        query: 'm87',
+        options: { order: 'relevance', duration: 'medium', days: 0, count: 1, language: 'en' },
+        retrievedAt: nowIso,
+        fromCache: false,
+        totalAvailable: 1,
+        includedCount: 1,
+        omittedCount: 0,
+        records: [malformedRecord],
+      },
+      opportunityRadar: {
+        status: 'ok',
+        query: 'm87',
+        methodology: 'median-baseline',
+        medianViews: null,
+        medianViewsPerDay: null,
+        retrievedAt: nowIso,
+        fromCache: false,
+        totalAvailable: 0,
+        includedCount: 0,
+        omittedCount: 0,
+        records: [],
+      },
+      pythonScout: {
+        status: 'unavailable',
+        topic: 'm87',
+        ok: false,
+        retrievedAt: nowIso,
+        fromCache: false,
+        totalAvailable: 0,
+        includedCount: 0,
+        omittedCount: 0,
+        records: [],
+        columns: [],
+        warnings: [],
+      },
+      channelAnalyzer: {
+        status: 'ok',
+        targetIds: [],
+        retrievedAt: nowIso,
+        fromCache: false,
+        totalAvailable: 1,
+        includedCount: 1,
+        omittedCount: 0,
+        errors: [],
+        channels: [malformedChannel],
+      },
+    };
+
+    const curationCheck = validateAndImportCurationResponse({
+      rawText: JSON.stringify({
+        packageType: PACKAGE_TYPE_RESPONSE,
+        schemaVersion: RESEARCH_PACKAGE_SCHEMA_VERSION,
+        requestId: 'req_null_1',
+        projectFingerprint: 'fp_null_1',
+        stage: 'curation',
+        roundIndex: 1,
+        engineCoverage: [
+          {
+            engineId: 'youtubeSearch',
+            receivedCount: 1,
+            relevantCount: 1,
+            rejectedCount: 0,
+            note: '',
+          },
+          {
+            engineId: 'opportunityRadar',
+            receivedCount: 0,
+            relevantCount: 0,
+            rejectedCount: 0,
+            note: '',
+          },
+          {
+            engineId: 'pythonScout',
+            receivedCount: 0,
+            relevantCount: 0,
+            rejectedCount: 0,
+            note: '',
+          },
+          {
+            engineId: 'channelAnalyzer',
+            receivedCount: 1,
+            relevantCount: 1,
+            rejectedCount: 0,
+            note: '',
+          },
+        ],
+        selectedRecords: [
+          { engineId: 'youtubeSearch', recordId: 'no_url_1', reason: 'Relevant' },
+          { engineId: 'channelAnalyzer', recordId: 'UCnooutliers', reason: 'Benchmark' },
+        ],
+        rejectedRecords: [],
+        externalSources: [],
+        factClaims: [],
+        qualityPassed: false,
+        refinementNeeded: true,
+      }),
+      expectedRequestId: 'req_null_1',
+      expectedProjectFingerprint: 'fp_null_1',
+      expectedRoundIndex: 1,
+      snapshot: malformedSnap,
+    });
+    assert.equal(curationCheck.ok, true, curationCheck.errors.join('; '));
+
+    const minimalSession: ExternalResearchSession = {
+      topic: 'M87 Black Hole',
+      workflowState: 'curation_response_validated',
+      resolvedPillar: 'cosmic_mysteries',
+      resolvedNarrativeMode: 'investigation',
+      selectedCosyCodes: ['A'],
+      roundsCompleted: 1,
+      sufficiencyMet: false,
+      sufficiencyStatus: 'incomplete',
+      sufficiencyReason: '',
+      projectFingerprint: 'fp_null_1',
+      plan: {
+        source: 'external_ai_validated',
+        rationaleFa: '',
+        youtubeSearch: {
+          query: 'm87',
+          order: 'relevance',
+          duration: 'medium',
+          days: 0,
+          count: 10,
+          language: 'en',
+          region: 'US',
+        },
+        opportunityRadar: {
+          query: 'm87',
+          order: 'relevance',
+          duration: 'medium',
+          days: 0,
+          count: 10,
+          language: 'en',
+        },
+        pythonScout: {
+          enabled: false,
+          topic: 'm87',
+          since: 'year',
+          length: 'medium',
+          sort: 'breakout',
+          maxResults: 10,
+        },
+        channelAnalyzerTargets: [],
+      },
+      audit: {
+        acceptedVideos: [],
+        acceptedChannels: [],
+        rejectedItems: [],
+        webFindings: [],
+        qualityPassed: false,
+        completenessNoteFa: '',
+        refinementNeeded: true,
+      },
+      researchSnapshot: malformedSnap,
+      externalSources: [],
+      searchQueries: [],
+      counts: {
+        youtubeRaw: 1,
+        youtubeAccepted: 0,
+        radarRaw: 0,
+        radarAccepted: 0,
+        pythonRaw: 0,
+        pythonAccepted: 0,
+        channelsRaw: 1,
+        channelsAccepted: 0,
+        webSources: 0,
+        externalSourcesAccepted: 0,
+        invalidRefsRejected: 0,
+        localRuns: 1,
+        cachedRuns: 0,
+        failedRuns: 0,
+      },
+      completedAt: nowIso,
+    };
+    Reflect.deleteProperty(minimalSession, 'audit');
+
+    const promptCheck = buildProjectPrompt({
+      project: {
+        id: 'p_null',
+        name: 'M87 Black Hole',
+        description: 'Testing malformed session safety',
+        storyIds: [],
+        videoIds: [],
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      glossary: [],
+      mode: 'long',
+      tone: 'scientific',
+      workflow: 'phase1',
+      researchSession: minimalSession,
+    });
+    assert.ok(promptCheck.prompt.includes('Minimal Channel'));
+
+    // 4. Hashtags ceiling wording clarity (English + Persian audit)
+    const longSingle = buildProjectPrompt({
+      project: {
+        id: 'p_hash',
+        name: 'James Webb M87',
+        description: 'Clear hashtag wording check',
+        storyIds: [],
+        videoIds: [],
+        createdAt: 0,
+        updatedAt: 0,
+      },
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      glossary: [],
+      mode: 'long',
+      tone: 'scientific',
+      workflow: 'single',
+      promptSourceMode: 'manual',
+      manualTopic: 'James Webb M87',
+      manualBrief: 'Clear scientific overview.',
+    });
+    assert.match(longSingle.prompt, /<=60` hashtags total max per YouTube policy/);
+    assert.match(longSingle.persianAuditPrompt, /حداکثر ۶۰ هشتگ در کل طبق سقف یوتیوب/);
   });
 })();

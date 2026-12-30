@@ -855,10 +855,10 @@ function buildDataAudit(params: {
   const gaps: ProjectDataGap[] = [];
   let score = 0;
 
-  const sessionWebFindings = researchSession?.audit.webFindings ?? [];
+  const sessionWebFindings = researchSession?.audit?.webFindings ?? [];
   const sessionExternalSources = researchSession?.externalSources ?? [];
-  const sessionAcceptedVideos = researchSession?.audit.acceptedVideos ?? [];
-  const sessionAcceptedChannels = researchSession?.audit.acceptedChannels ?? [];
+  const sessionAcceptedVideos = researchSession?.audit?.acceptedVideos ?? [];
+  const sessionAcceptedChannels = researchSession?.audit?.acceptedChannels ?? [];
   const uniqueSessionSourceKeys = new Set<string>();
   const uniqueSessionOfficialKeys = new Set<string>();
   for (const w of sessionWebFindings) {
@@ -900,7 +900,7 @@ function buildDataAudit(params: {
   const sessionOfficialCount = uniqueSessionOfficialKeys.size;
   const sessionSourceTotal = uniqueSessionSourceKeys.size;
   const sessionMechanismsCount =
-    researchSession?.audit.episodeBrief?.keyPhysicalMechanisms.length ?? 0;
+    researchSession?.audit?.episodeBrief?.keyPhysicalMechanisms?.length ?? 0;
 
   if (stories.length > 0) {
     score += 20;
@@ -1250,16 +1250,16 @@ function buildResearchFilterSets(session: ExternalResearchSession | null): Resea
     };
   }
 
-  for (const v of session.audit.acceptedVideos) {
+  for (const v of session.audit?.acceptedVideos ?? []) {
     const vid = v.videoId?.trim() || extractYouTubeVideoIdToken(v.url);
     if (vid) acceptedVideoIds.add(vid);
     if (v.url?.trim()) acceptedUrls.add(v.url.trim().toLowerCase().replace(/\/+$/, ''));
   }
-  for (const c of session.audit.acceptedChannels) {
+  for (const c of session.audit?.acceptedChannels ?? []) {
     if (c.channelId?.trim()) acceptedChannelIds.add(c.channelId.trim());
   }
 
-  for (const r of session.audit.rejectedItems) {
+  for (const r of session.audit?.rejectedItems ?? []) {
     const candidates = [r.idOrHandle, r.recordId].filter(
       (item): item is string => typeof item === 'string' && item.trim().length > 0,
     );
@@ -1786,17 +1786,17 @@ function formatEnrichedDataPacketUncached(params: {
       lines.push(
         '',
         '### Data Manifest (Origin, Counts, Retrieval Time, Omissions & Provenance)',
-        `- \`youtubeSearch\`: included=${snap.youtubeSearch.records.length}, omitted=${snap.youtubeSearch.omittedCount ?? 0}, status=${snap.youtubeSearch.status}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
-        `- \`opportunityRadar\`: included=${snap.opportunityRadar.records.length}, omitted=${snap.opportunityRadar.omittedCount ?? 0}, status=${snap.opportunityRadar.status}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
-        `- \`pythonScout\`: included=${snap.pythonScout.records.length}, omitted=${snap.pythonScout.omittedCount ?? 0}, status=${snap.pythonScout.status}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
-        `- \`channelAnalyzer\`: included=${snap.channelAnalyzer.channels.length}, omitted=${snap.channelAnalyzer.omittedCount ?? 0}, status=${snap.channelAnalyzer.status}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
-        ...(snap.videoIntelligence && snap.videoIntelligence.records.length > 0
+        `- \`youtubeSearch\`: included=${snap.youtubeSearch?.records?.length ?? 0}, omitted=${snap.youtubeSearch?.omittedCount ?? 0}, status=${snap.youtubeSearch?.status ?? 'unavailable'}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
+        `- \`opportunityRadar\`: included=${snap.opportunityRadar?.records?.length ?? 0}, omitted=${snap.opportunityRadar?.omittedCount ?? 0}, status=${snap.opportunityRadar?.status ?? 'unavailable'}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
+        `- \`pythonScout\`: included=${snap.pythonScout?.records?.length ?? 0}, omitted=${snap.pythonScout?.omittedCount ?? 0}, status=${snap.pythonScout?.status ?? 'unavailable'}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
+        `- \`channelAnalyzer\`: included=${snap.channelAnalyzer?.channels?.length ?? 0}, omitted=${snap.channelAnalyzer?.omittedCount ?? 0}, status=${snap.channelAnalyzer?.status ?? 'unavailable'}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
+        ...(snap.videoIntelligence?.records && snap.videoIntelligence.records.length > 0
           ? [
               `- \`videoIntelligence\` (optional enrichment): included=${snap.videoIntelligence.records.length}, retrievedAt=${snap.collectedAt}, provenance=\`local_verified\``,
             ]
           : []),
         `- \`stageA_externalDiscovery\`: youtubeSignals=${plan?.youtubeDiscoveryEvidence?.length ?? 0}, trendSignals=${plan?.trendSignals?.length ?? 0}, channelCandidates=${plan?.channelCandidates?.length ?? 0}, webSignals=${plan?.webDiscoverySignals?.length ?? 0}, provenance=\`ai_reported_unverified\``,
-        `- \`stageB_externalSources\`: count=${researchSession.externalSources.length}, webFindings=${researchSession.audit.webFindings.length}, provenance=\`ai_reported_unverified\``,
+        `- \`stageB_externalSources\`: count=${researchSession.externalSources?.length ?? 0}, webFindings=${researchSession.audit?.webFindings?.length ?? 0}, provenance=\`ai_reported_unverified\``,
         `- \`snapshotOmissionsTotal\`: ${omittedTotal}`,
       );
 
@@ -1867,13 +1867,15 @@ function formatEnrichedDataPacketUncached(params: {
           `- **Channel Analyzer (${snap.channelAnalyzer.status}):** ${snap.channelAnalyzer.channels.length} channel(s)`,
           ...chTop.map(
             (ch) =>
-              `  * **${ch.title}** (median=${ch.medianViews ?? 'n/a'}) — Winning words: ${ch.winningTitleWords.slice(0, 8).join(', ') || 'n/a'} | Top outliers: ${ch.topOutliers
+              `  * **${ch.title}** (median=${ch.medianViews ?? 'n/a'}) — Winning words: ${(ch.winningTitleWords ?? []).slice(0, 8).join(', ') || 'n/a'} | Top outliers: ${(
+                ch.topOutliers ?? []
+              )
                 .slice(0, 3)
                 .map((o) => `"${o.title}"`)
                 .join(' ; ')}`,
           ),
         );
-        if (snap.videoIntelligence && snap.videoIntelligence.records.length > 0) {
+        if (snap.videoIntelligence?.records && snap.videoIntelligence.records.length > 0) {
           const viTop = snap.videoIntelligence.records
             .filter((vi) => !researchFilters.rejectedVideoIds.has(vi.videoId))
             .slice(0, 5);
@@ -3058,7 +3060,7 @@ function buildEnglishOutputContract(
         `     - **BODY:** Timestamps strictly from **cumulative words ÷ 152 WPM** (${runtimeExample}):\n       \`[00:00–00:45] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x\`\n       \`Instruction: <FULL verbatim A–Q text>\`\n       \`Text to synthesize: <exact match to clean_tts_script.txt — ZERO [PAUSE]>\``,
         mode === 'short'
           ? '     - **BOTTOM:** 1–2 line description + source + 3–5 hashtags + `AI Disclosure: YES/NO (live)`, `ESA CC BY-SA 3.0 IGO / ESA-Webb CC BY 4.0`, commercial voice/music check.'
-          : '     - **BOTTOM:** Description (200–250w, keyword first 150 chars) + optional synced `00:00` Chapters (when helpful for navigation) + sources + `Tags:` (3–5, `<=500` chars) + `Hashtags:` (3–5, `<=60` total) + **Compact Production Card** (`AI Disclosure: YES/NO`, `Evidence Labels`, `ESA/Webb CC BY 4.0 & ESA CC BY-SA 3.0 IGO`, `Asset Log`, `Pre-Upload: native English media reviewer check, 10–15 min continuous voice test, commercial license, Natron 2.5.0 export check`).',
+          : '     - **BOTTOM:** Description (200–250w, keyword first 150 chars) + optional synced `00:00` Chapters (when helpful for navigation) + sources + `Tags:` (3–5, `<=500` chars) + `Hashtags:` (3–5, `<=60` hashtags total max per YouTube policy) + **Compact Production Card** (`AI Disclosure: YES/NO`, `Evidence Labels`, `ESA/Webb CC BY 4.0 & ESA CC BY-SA 3.0 IGO`, `Asset Log`, `Pre-Upload: native English media reviewer check, 10–15 min continuous voice test, commercial license, Natron 2.5.0 export check`).',
         `- Fallback **only** if downloads fail: \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` / \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\` and \`${OUTPUT_DELIMITERS.cleanScriptStart}\` / \`${OUTPUT_DELIMITERS.cleanScriptEnd}\` (never both files AND inline text).`,
         '- **Chat:** Concise Audit Summary Report + 2D Cue Map ONLY.',
       ].join('\n')
@@ -3344,7 +3346,7 @@ export function buildPersianAuditFollowUpPrompt(params: {
       ? [
           '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — CosyVoice 3):** چون قرار است سناریوی انگلیسی را `Fun-CosyVoice3` با صدای کلون‌شده Mohsen بخواند، هر جمله بالای ۲۲ کلمه (و جملات استثنایی بالای ۳۰ کلمه)، پرانتز اضافه، نماد نامأنوس (`~`, `10^`, `km/s`, `%`, `vs.`)، توکن پشتیبانی‌نشده `[PAUSE]`، یا مخفف گنگ را مشخص کن و نسخهٔ کاملاً تلفظ‌پذیر آن را بده. همچنین وجود **۹ تگ تاییدنشده توکنایزر** (`[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`) را هشدار بده که قبل از استفاده نهایی باید روی GGUF/C++ محلی تست شنیداری شوند.',
           includeCosyVoicePlan
-            ? '   - **چک ۲ فایل خروجی، چیدمان دقیق و محاسبه ریاضی زمان‌ها:** تأیید کن که **(۱) `clean_tts_script.txt`** فقط متن گفتاری خالص انگلیسی است (بدون تایم‌استمپ/تیتر/تگ/هشتگ/دیسکریپشن/کروشه‌های تدوین؛ `[breath]` کم‌تعداد یا `<strong>...</strong>` متعادل فقط در صورت نیاز)، **(۲) `cosyvoice_production_script.txt`** شامل **بالا:** تامنیل/تیتر/قلاب + پیشنهاد هوش مصنوعی، **بدنه:** متن کامل هم‌تراز با `clean_tts_script.txt` و هدر اجباری **`Speaker: Mohsen`** و **`Speed: 1.00x`** و تایم‌استمپ‌های محاسبه‌شده از روی **مجموع کلمات گفتاری تقسیم بر ۱۵۲ کلمه در دقیقه** + کدهای انتخابی از کل کتابخانه `A`–`Q` و متن کامل `Instruction:` (بدون `[PAUSE]`)، **پایین:** دیسکریپشن سئوشده (با چپترهای `00:00` منطبق با بدنه در صورت کمک به ناوبری)، تگ‌ها (۳ تا ۵ مورد، مجموعاً حداکثر ۵۰۰ کاراکتر) و هشتگ‌ها (۳ تا ۵ مورد، حداکثر ۶۰ در کل — **به‌همراه یادآوری استعلام زنده سیاست سئوی روز یوتیوب پیش از آپلود**)، و **(۳)** متن کامل فایل‌ها داخل چت دوباره کپی نشده است.'
+            ? '   - **چک ۲ فایل خروجی، چیدمان دقیق و محاسبه ریاضی زمان‌ها:** تأیید کن که **(۱) `clean_tts_script.txt`** فقط متن گفتاری خالص انگلیسی است (بدون تایم‌استمپ/تیتر/تگ/هشتگ/دیسکریپشن/کروشه‌های تدوین؛ `[breath]` کم‌تعداد یا `<strong>...</strong>` متعادل فقط در صورت نیاز)، **(۲) `cosyvoice_production_script.txt`** شامل **بالا:** تامنیل/تیتر/قلاب + پیشنهاد هوش مصنوعی، **بدنه:** متن کامل هم‌تراز با `clean_tts_script.txt` و هدر اجباری **`Speaker: Mohsen`** و **`Speed: 1.00x`** و تایم‌استمپ‌های محاسبه‌شده از روی **مجموع کلمات گفتاری تقسیم بر ۱۵۲ کلمه در دقیقه** + کدهای انتخابی از کل کتابخانه `A`–`Q` و متن کامل `Instruction:` (بدون `[PAUSE]`)، **پایین:** دیسکریپشن سئوشده (با چپترهای `00:00` منطبق با بدنه در صورت کمک به ناوبری)، تگ‌ها (۳ تا ۵ مورد، مجموعاً حداکثر ۵۰۰ کاراکتر) و هشتگ‌ها (۳ تا ۵ مورد، حداکثر ۶۰ هشتگ در کل طبق سقف یوتیوب — **به‌همراه یادآوری استعلام زنده سیاست سئوی روز یوتیوب پیش از آپلود**)، و **(۳)** متن کامل فایل‌ها داخل چت دوباره کپی نشده است.'
             : '   - **چک فایل خروجی و عدم تکرار در چت:** تأیید کن که `clean_tts_script.txt` فقط متن گفتاری خالص انگلیسی است و متن کامل فایل‌ها داخل چت دوباره کپی نشده است.',
         ]
       : []),
@@ -3446,7 +3448,23 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const effectiveVideos = isManualMode && !includeProjectLinksInManual ? [] : videos;
   const effectiveLiveSummary =
     isManualMode || suppressAutoDiscoveryFeeds ? null : liveResearchSummary;
-  const effectiveSession = isManualMode ? null : researchSession;
+  const rawEffectiveSession = isManualMode ? null : researchSession;
+  const effectiveSession: ExternalResearchSession | null = rawEffectiveSession
+    ? {
+        ...rawEffectiveSession,
+        externalSources: rawEffectiveSession.externalSources ?? [],
+        audit: {
+          ...rawEffectiveSession.audit,
+          acceptedVideos: rawEffectiveSession.audit?.acceptedVideos ?? [],
+          acceptedChannels: rawEffectiveSession.audit?.acceptedChannels ?? [],
+          rejectedItems: rawEffectiveSession.audit?.rejectedItems ?? [],
+          webFindings: rawEffectiveSession.audit?.webFindings ?? [],
+          qualityPassed: rawEffectiveSession.audit?.qualityPassed ?? false,
+          completenessNoteFa: rawEffectiveSession.audit?.completenessNoteFa ?? '',
+          refinementNeeded: rawEffectiveSession.audit?.refinementNeeded ?? false,
+        },
+      }
+    : null;
   const effectiveCachedArticles =
     isManualMode && !includeProjectLinksInManual ? undefined : cachedArticles;
   const effectiveVideoTranscripts =
@@ -3473,14 +3491,14 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   if (effectiveProjectDescription) corpusParts.push(effectiveProjectDescription);
 
   if (effectiveSession) {
-    if (effectiveSession.audit.episodeBrief?.unfairAdvantageAngle) {
+    if (effectiveSession.audit?.episodeBrief?.unfairAdvantageAngle) {
       corpusParts.push(effectiveSession.audit.episodeBrief.unfairAdvantageAngle);
     }
-    corpusParts.push(...(effectiveSession.audit.episodeBrief?.seoPrimaryKeywords ?? []));
-    for (const wf of effectiveSession.audit.webFindings) {
+    corpusParts.push(...(effectiveSession.audit?.episodeBrief?.seoPrimaryKeywords ?? []));
+    for (const wf of effectiveSession.audit?.webFindings ?? []) {
       corpusParts.push(wf.title, wf.keyFact);
     }
-    for (const v of effectiveSession.audit.acceptedVideos) {
+    for (const v of effectiveSession.audit?.acceptedVideos ?? []) {
       corpusParts.push(v.title, v.channel);
     }
   }
@@ -3567,10 +3585,10 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const hasResearchSessionIntel = Boolean(
     effectiveSession &&
     (Boolean(effectiveSession.researchSnapshot) ||
-      effectiveSession.audit.webFindings.length > 0 ||
-      effectiveSession.externalSources.length > 0 ||
-      effectiveSession.audit.acceptedVideos.length > 0 ||
-      Boolean(effectiveSession.audit.episodeBrief)),
+      (effectiveSession.audit?.webFindings?.length ?? 0) > 0 ||
+      (effectiveSession.externalSources?.length ?? 0) > 0 ||
+      (effectiveSession.audit?.acceptedVideos?.length ?? 0) > 0 ||
+      Boolean(effectiveSession.audit?.episodeBrief)),
   );
 
   const isEmpty =
@@ -3686,7 +3704,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const hasBenchmarkVideos =
     effectiveVideos.length > 0 ||
     hasBriefYoutubeVideo ||
-    (effectiveSession?.audit.acceptedVideos.length ?? 0) > 0 ||
+    (effectiveSession?.audit?.acceptedVideos?.length ?? 0) > 0 ||
     (effectiveSession?.researchSnapshot?.youtubeSearch.includedCount ?? 0) > 0 ||
     (effectiveSession?.researchSnapshot?.opportunityRadar.includedCount ?? 0) > 0 ||
     (effectiveSession?.researchSnapshot?.pythonScout.includedCount ?? 0) > 0;

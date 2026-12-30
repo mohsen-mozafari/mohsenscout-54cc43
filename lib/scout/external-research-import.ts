@@ -1711,19 +1711,19 @@ export function validateAndImportCurationResponse(params: {
   const pyMap = new Map<string, Record<string, unknown>>();
   const knownEvidenceIds = new Set<string>();
 
-  for (const r of params.snapshot.youtubeSearch.records) {
+  for (const r of params.snapshot.youtubeSearch?.records ?? []) {
     knownEvidenceIds.add(r.videoId);
-    if (isSafeHttpUrl(r.url)) knownEvidenceIds.add(canonicalizeWebUrl(r.url));
+    if (r.url && isSafeHttpUrl(r.url)) knownEvidenceIds.add(canonicalizeWebUrl(r.url));
   }
-  for (const r of params.snapshot.opportunityRadar.records) {
+  for (const r of params.snapshot.opportunityRadar?.records ?? []) {
     knownEvidenceIds.add(r.videoId);
-    if (isSafeHttpUrl(r.url)) knownEvidenceIds.add(canonicalizeWebUrl(r.url));
+    if (r.url && isSafeHttpUrl(r.url)) knownEvidenceIds.add(canonicalizeWebUrl(r.url));
   }
-  for (const c of params.snapshot.channelAnalyzer.channels) {
+  for (const c of params.snapshot.channelAnalyzer?.channels ?? []) {
     knownEvidenceIds.add(c.channelId);
     for (const o of c.topOutliers ?? []) {
       knownEvidenceIds.add(o.videoId);
-      if (isSafeHttpUrl(o.url)) knownEvidenceIds.add(canonicalizeWebUrl(o.url));
+      if (o.url && isSafeHttpUrl(o.url)) knownEvidenceIds.add(canonicalizeWebUrl(o.url));
     }
     for (const av of c.analyzedVideos ?? []) {
       knownEvidenceIds.add(av.videoId);
@@ -2331,22 +2331,22 @@ export function validateAndImportFollowupResponse(params: {
   const chIds = new Set<string>();
 
   if (params.snapshot) {
-    for (const r of params.snapshot.youtubeSearch.records) {
+    for (const r of params.snapshot.youtubeSearch?.records ?? []) {
       ytIds.add(r.videoId);
       knownEvidenceIds.add(r.videoId);
-      if (isSafeHttpUrl(r.url)) knownEvidenceIds.add(canonicalizeWebUrl(r.url));
+      if (r.url && isSafeHttpUrl(r.url)) knownEvidenceIds.add(canonicalizeWebUrl(r.url));
     }
-    for (const r of params.snapshot.opportunityRadar.records) {
+    for (const r of params.snapshot.opportunityRadar?.records ?? []) {
       radarIds.add(r.videoId);
       knownEvidenceIds.add(r.videoId);
-      if (isSafeHttpUrl(r.url)) knownEvidenceIds.add(canonicalizeWebUrl(r.url));
+      if (r.url && isSafeHttpUrl(r.url)) knownEvidenceIds.add(canonicalizeWebUrl(r.url));
     }
-    for (const c of params.snapshot.channelAnalyzer.channels) {
+    for (const c of params.snapshot.channelAnalyzer?.channels ?? []) {
       chIds.add(c.channelId);
       knownEvidenceIds.add(c.channelId);
       for (const o of c.topOutliers ?? []) {
         knownEvidenceIds.add(o.videoId);
-        if (isSafeHttpUrl(o.url)) knownEvidenceIds.add(canonicalizeWebUrl(o.url));
+        if (o.url && isSafeHttpUrl(o.url)) knownEvidenceIds.add(canonicalizeWebUrl(o.url));
       }
       for (const av of c.analyzedVideos ?? []) {
         knownEvidenceIds.add(av.videoId);
