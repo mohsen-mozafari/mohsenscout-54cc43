@@ -936,8 +936,13 @@ const curationResponseSchema = z.object({
       pythonTopic: z.string().optional(),
       channelTargets: z.array(resilientStringSchema).optional(),
       webQueries: z.array(resilientStringSchema).optional(),
+      count: z.number().int().min(5).max(50).optional(),
+      maxResults: z.number().int().min(5).max(50).optional(),
+      channelAnalyzerMaxTargets: z.number().int().min(1).max(10).optional(),
+      channelAnalyzerMaxVideosPerChannel: z.number().int().min(20).max(200).optional(),
     })
-    .optional(),
+    .nullish()
+    .transform((v) => v ?? undefined),
   qualityPassed: z.boolean().default(false),
   refinementNeeded: z.boolean().default(false),
   completenessNote: z.string().optional(),
@@ -996,6 +1001,10 @@ const followupResponseSchema = z.object({
   externalSources: z.array(externalSourceSchema).optional(),
   factClaims: curationResponseSchema.shape.factClaims.optional(),
   rejectedRecords: curationResponseSchema.shape.rejectedRecords.optional(),
+  channelInsights: curationResponseSchema.shape.channelInsights.optional(),
+  candidateAngles: curationResponseSchema.shape.candidateAngles.optional(),
+  titleAndHookSignals: curationResponseSchema.shape.titleAndHookSignals.optional(),
+  productionResearchNeeds: curationResponseSchema.shape.productionResearchNeeds.optional(),
   episodeBrief: curationResponseSchema.shape.episodeBrief.unwrap().partial().optional(),
   warnings: z.array(resilientStringSchema).optional(),
   completenessNote: z.string().optional(),
@@ -2123,6 +2132,11 @@ export function validateAndImportCurationResponse(params: {
           pythonTopic: parsed.data.followupPlan.pythonTopic,
           channelTargets: parsed.data.followupPlan.channelTargets,
           webQueries: parsed.data.followupPlan.webQueries,
+          count: parsed.data.followupPlan.count,
+          maxResults: parsed.data.followupPlan.maxResults,
+          channelAnalyzerMaxTargets: parsed.data.followupPlan.channelAnalyzerMaxTargets,
+          channelAnalyzerMaxVideosPerChannel:
+            parsed.data.followupPlan.channelAnalyzerMaxVideosPerChannel,
         }
       : undefined,
   };

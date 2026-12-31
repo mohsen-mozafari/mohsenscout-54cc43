@@ -1064,7 +1064,7 @@ export function validateTwoFileNarrationConsistency(
         severity: 'warning',
         titleFa: `تعداد تگ‌های SEO بیش از سقف ۵ مورد است (${tagItems.length} تگ)`,
         detailFa:
-          'طبق خط‌پایه YouTube SEO 2025/2026 و هویت V2.1 (پیش از آپلود سیاست روز یوتیوب را به‌صورت زنده در وب بررسی کنید)، حداکثر ۳ تا ۵ تگ برای ابهام‌زدایی و غلط‌های املایی مجاز است.',
+          'طبق خط‌پایه رسمی YouTube SEO و هویت V2.1 (پیش از آپلود سیاست روز یوتیوب را به‌صورت زنده در وب بررسی کنید)، حداکثر ۳ تا ۵ تگ برای ابهام‌زدایی و غلط‌های املایی مجاز است.',
         examples: [`Tags=${tagItems.length}`, tagItems.slice(0, 6).join(', ')],
       });
     }

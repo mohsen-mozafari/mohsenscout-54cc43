@@ -5657,11 +5657,444 @@ import type { Video } from '../lib/scout/youtube';
     assert.ok(p2.persianAuditPrompt.includes('Show How We Know'));
     assert.ok(p2.persianAuditPrompt.includes('جراحی ۴ نقطهٔ ماشینی‌شدن متن'));
     assert.ok(p2.persianAuditPrompt.includes('چک تخصصی صداگذاری هوش مصنوعی (TTS Audit'));
-    assert.ok(p2.persianAuditPrompt.includes('حداکثر ۶۰ هشتگ در کل طبق سقف یوتیوب'));
+    assert.ok(p2.persianAuditPrompt.includes('با استعلام زنده سقف فعلی یوتیوب'));
     assert.ok(p2.persianAuditPrompt.includes('cosyvoice_production_script.txt'));
     assert.ok(
       p2.persianAuditPrompt.length < 4400,
       `persianAuditPrompt len=${p2.persianAuditPrompt.length}`,
+    );
+  });
+
+  void test('Comprehensive 10/10 audit upgrade: Stage B followupPlan, Stage C patch fields, Stage D auditedContentHash, 12-Dimension alignment, timeless SEO, tragic MR2 override, and corrupt videoIntelligence guard', () => {
+    const persianRe = /[\u0600-\u06FF]/;
+
+    // 1. Corrupt/partial snapshot with videoIntelligence missing records array must never throw
+    const snap = buildFourEngineSnapshot({
+      collectedAt: NOW_ISO,
+      youtubeVideos: [],
+      channelAnalyses: [],
+      youtubeRuns: [{ query: 'black hole event horizon', videos: [], retrievedAt: NOW_ISO }],
+    });
+    const corruptSnap = {
+      ...snap,
+      videoIntelligence: {} as NonNullable<typeof snap.videoIntelligence>,
+    };
+    const formattedCorrupt = formatFourEngineSnapshotForExternalAi(corruptSnap);
+    assert.ok(typeof formattedCorrupt === 'string');
+
+    // 2. Stage B package exposes followupPlan and round-trips numeric volume fields + null
+    const stageB = buildCurationRequestPackage({
+      projectId: 'proj-audit-10',
+      topic: 'Black Holes',
+      brief: 'Broad black hole seed topic',
+      snapshot: snap,
+      roundIndex: 1,
+      createdAt: NOW_ISO,
+    });
+    assert.equal(persianRe.test(stageB.content), false);
+    assert.ok(stageB.content.includes('"followupPlan": null'));
+    assert.ok(stageB.content.includes('"channelAnalyzerMaxVideosPerChannel"'));
+
+    const stageBWithNull = validateAndImportCurationResponse({
+      rawText: JSON.stringify({
+        packageType: 'mohsen-scout-external-ai-response',
+        schemaVersion: stageB.metadata.schemaVersion,
+        requestId: stageB.metadata.requestId,
+        projectFingerprint: stageB.metadata.projectFingerprint,
+        stage: 'curation',
+        roundIndex: 1,
+        engineCoverage: [
+          {
+            engineId: 'youtubeSearch',
+            receivedCount: 0,
+            relevantCount: 0,
+            rejectedCount: 0,
+            note: '',
+          },
+          {
+            engineId: 'opportunityRadar',
+            receivedCount: 0,
+            relevantCount: 0,
+            rejectedCount: 0,
+            note: '',
+          },
+          {
+            engineId: 'pythonScout',
+            receivedCount: 0,
+            relevantCount: 0,
+            rejectedCount: 0,
+            note: '',
+          },
+          {
+            engineId: 'channelAnalyzer',
+            receivedCount: 0,
+            relevantCount: 0,
+            rejectedCount: 0,
+            note: '',
+          },
+        ],
+        selectedRecords: [],
+        rejectedRecords: [],
+        externalSources: [],
+        factClaims: [],
+        qualityPassed: false,
+        refinementNeeded: false,
+        followupPlan: null,
+        completenessNote: 'No followup plan needed.',
+      }),
+      expectedRequestId: stageB.metadata.requestId,
+      expectedProjectFingerprint: stageB.metadata.projectFingerprint,
+      snapshot: snap,
+    });
+    assert.equal(stageBWithNull.ok, true);
+    assert.equal(stageBWithNull.audit?.followupPlan, undefined);
+
+    const stageBWithPlan = validateAndImportCurationResponse({
+      rawText: JSON.stringify({
+        packageType: 'mohsen-scout-external-ai-response',
+        schemaVersion: stageB.metadata.schemaVersion,
+        requestId: stageB.metadata.requestId,
+        projectFingerprint: stageB.metadata.projectFingerprint,
+        stage: 'curation',
+        roundIndex: 1,
+        engineCoverage: [
+          {
+            engineId: 'youtubeSearch',
+            receivedCount: 0,
+            relevantCount: 0,
+            rejectedCount: 0,
+            note: '',
+          },
+          {
+            engineId: 'opportunityRadar',
+            receivedCount: 0,
+            relevantCount: 0,
+            rejectedCount: 0,
+            note: '',
+          },
+          {
+            engineId: 'pythonScout',
+            receivedCount: 0,
+            relevantCount: 0,
+            rejectedCount: 0,
+            note: '',
+          },
+          {
+            engineId: 'channelAnalyzer',
+            receivedCount: 0,
+            relevantCount: 0,
+            rejectedCount: 0,
+            note: '',
+          },
+        ],
+        selectedRecords: [],
+        rejectedRecords: [],
+        externalSources: [],
+        factClaims: [],
+        qualityPassed: false,
+        refinementNeeded: true,
+        followupPlan: {
+          reason: 'Need deeper video volume and longer channel baseline.',
+          youtubeQuery: 'black hole information paradox',
+          count: 40,
+          maxResults: 35,
+          channelAnalyzerMaxTargets: 4,
+          channelAnalyzerMaxVideosPerChannel: 150,
+        },
+        completenessNote: 'Expand sample sizes.',
+      }),
+      expectedRequestId: stageB.metadata.requestId,
+      expectedProjectFingerprint: stageB.metadata.projectFingerprint,
+      snapshot: snap,
+    });
+    assert.equal(stageBWithPlan.ok, true);
+    assert.equal(stageBWithPlan.audit?.followupPlan?.count, 40);
+    assert.equal(stageBWithPlan.audit?.followupPlan?.maxResults, 35);
+    assert.equal(stageBWithPlan.audit?.followupPlan?.channelAnalyzerMaxTargets, 4);
+    assert.equal(stageBWithPlan.audit?.followupPlan?.channelAnalyzerMaxVideosPerChannel, 150);
+
+    // 3. Stage C exposes refinement patch fields and round-trips them cleanly
+    const mockSession: ExternalResearchSession = {
+      topic: 'Black Holes',
+      workflowState: 'curation_response_validated',
+      resolvedPillar: 'defies_expectations',
+      resolvedNarrativeMode: 'investigation',
+      selectedCosyCodes: [],
+      roundsCompleted: 1,
+      sufficiencyMet: false,
+      sufficiencyStatus: 'partially_sufficient',
+      sufficiencyReason: 'pending',
+      projectFingerprint: stageB.metadata.projectFingerprint,
+      researchFingerprint: stageB.metadata.projectFingerprint,
+      activeRequestId: stageB.metadata.requestId,
+      researchSnapshot: snap,
+      plan: {
+        source: 'external_ai_validated',
+        rationaleFa: '',
+        youtubeSearch: {
+          query: 'black hole event horizon',
+          order: 'relevance',
+          duration: 'any',
+          days: 0,
+          count: 30,
+          language: 'en',
+          region: '',
+        },
+        opportunityRadar: {
+          query: 'black hole paradox',
+          order: 'viewCount',
+          duration: 'any',
+          days: 365,
+          count: 30,
+          language: 'en',
+          region: '',
+        },
+        pythonScout: {
+          enabled: false,
+          topic: '',
+          since: 'year',
+          length: 'any',
+          sort: 'breakout',
+          maxResults: 30,
+        },
+        channelAnalyzerTargets: [],
+      },
+      audit: {
+        acceptedVideos: [],
+        acceptedChannels: [],
+        rejectedItems: [],
+        webFindings: [],
+        qualityPassed: false,
+        completenessNoteFa: '',
+        refinementNeeded: true,
+        missingRequirements: ['Need sharper paradox angle'],
+      },
+      externalSources: [],
+      searchQueries: [],
+      counts: {
+        youtubeRaw: 0,
+        youtubeAccepted: 0,
+        radarRaw: 0,
+        radarAccepted: 0,
+        pythonRaw: 0,
+        pythonAccepted: 0,
+        channelsRaw: 0,
+        channelsAccepted: 0,
+        webSources: 0,
+        externalSourcesAccepted: 0,
+        invalidRefsRejected: 0,
+        localRuns: 0,
+        cachedRuns: 0,
+        failedRuns: 0,
+      },
+      completedAt: NOW_ISO,
+    };
+    const stageC = buildFollowupRequestPackage({
+      projectId: 'proj-audit-10',
+      topic: 'Black Holes',
+      brief: 'Broad black hole seed topic',
+      session: mockSession,
+      gaps: ['Need sharper paradox angle'],
+      createdAt: NOW_ISO,
+    });
+    assert.equal(persianRe.test(stageC.content), false);
+    for (const key of [
+      '"channelInsights": []',
+      '"candidateAngles": []',
+      '"titleAndHookSignals": []',
+      '"productionResearchNeeds": []',
+      '"disambiguatedSearchQueries": []',
+    ]) {
+      assert.ok(stageC.content.includes(key), `Stage C template missing ${key}`);
+    }
+    const stageCImported = validateAndImportFollowupResponse({
+      rawText: JSON.stringify({
+        packageType: 'mohsen-scout-external-ai-response',
+        schemaVersion: stageC.metadata.schemaVersion,
+        requestId: stageC.metadata.requestId,
+        projectFingerprint: stageC.metadata.projectFingerprint,
+        stage: 'followup',
+        roundIndex: stageC.metadata.roundIndex,
+        channelInsights: ['Top outlier channels frame paradoxes in the first 4 seconds.'],
+        candidateAngles: [
+          {
+            title: 'Why Black Holes Leak Quantum Clues',
+            audienceHook: 'Nothing escapes a black hole—except the evidence.',
+            promise: 'Show the real physics behind Hawking radiation limits.',
+            unfairAdvantage: 'Clear 2D horizon diagram without textbook math.',
+          },
+        ],
+        titleAndHookSignals: ['Viewers ask whether information truly vanishes.'],
+        productionResearchNeeds: ['Verify current ESA/Webb CC BY 4.0 credit text.'],
+        episodeBrief: {
+          disambiguatedSearchQueries: ['hawking radiation black hole information paradox'],
+        },
+        warnings: [],
+        completenessNote: 'Added sharper angle patch.',
+      }),
+      expectedRequestId: stageC.metadata.requestId,
+      expectedProjectFingerprint: stageC.metadata.projectFingerprint,
+      snapshot: snap,
+    });
+    assert.equal(stageCImported.ok, true);
+    assert.equal(stageCImported.data?.candidateAngles?.length, 1);
+    assert.equal(stageCImported.data?.channelInsights?.length, 1);
+    assert.equal(stageCImported.data?.titleAndHookSignals?.length, 1);
+    assert.equal(stageCImported.data?.productionResearchNeeds?.length, 1);
+
+    // 4. Stage D exposes auditedContentHash verbatim in responseTemplate and imports with ZERO missing-hash warning
+    const scriptText = 'A black hole bends light around its dark shadow.';
+    const stageD = buildScriptAuditRequestPackage({
+      projectId: 'proj-audit-10',
+      topic: 'Black Holes',
+      scriptText,
+      cleanScriptText: scriptText,
+      scriptVariant: 'clean_tts',
+      createdAt: NOW_ISO,
+    });
+    assert.equal(persianRe.test(stageD.content), false);
+    assert.ok(
+      stageD.content.includes(`"auditedContentHash": "${stageD.metadata.scriptContentHash}"`),
+      'Stage D template must include auditedContentHash pre-filled with scriptContentHash',
+    );
+    const stageDImported = validateAndImportScriptAuditResponse({
+      rawText: JSON.stringify({
+        packageType: 'mohsen-scout-external-ai-response',
+        schemaVersion: stageD.metadata.schemaVersion,
+        requestId: stageD.metadata.requestId,
+        projectFingerprint: stageD.metadata.projectFingerprint,
+        auditedContentHash: stageD.metadata.scriptContentHash,
+        stage: 'script_audit',
+        roundIndex: 1,
+        overallScore: 94,
+        humanScore: 93,
+        rhythmScore: 92,
+        epistemicScore: 96,
+        ttsScore: 95,
+        policySafetyScore: 98,
+        humanAuthenticityScore: 94,
+        parityScore: 96,
+        dimensionScores: {
+          perplexityNaturalness: 93,
+          burstinessMacroCadence: 92,
+          structuralAntiFingerprint: 94,
+          humanCreatorVoice: 93,
+          antiTemplateMonetization: 97,
+          disclosureAndLicensing: 98,
+          epistemicAndShowHowWeKnow: 96,
+          acousticProsodyCosyVoice: 95,
+          twoFileParityCleanliness: 96,
+          hookAndRetentionEnergy: 92,
+          seoSpokenHierarchy: 95,
+          factAndUnitRigor: 96,
+        },
+        livePolicyChecks: ['Checked current YouTube SEO & YPP policy live.'],
+        postProductionNotes: [],
+        verdictLabel: 'Strong',
+        summary: 'Clean draft.',
+        correctionSummary: 'None.',
+        issues: [],
+        fixPromptEn: '',
+        warnings: [],
+      }),
+      expectedRequestId: stageD.metadata.requestId,
+      expectedProjectFingerprint: stageD.metadata.projectFingerprint,
+      expectedScriptContentHash: stageD.metadata.scriptContentHash,
+    });
+    assert.equal(stageDImported.ok, true);
+    assert.equal(
+      stageDImported.warnings.some((w) => w.includes('auditedContentHash')),
+      false,
+      'Must have ZERO missing auditedContentHash warning when echoed verbatim',
+    );
+
+    // 5. Timeless SEO & 12-Dimension Red Team alignment (zero 2025/2026 or 10 Red Team anywhere)
+    const writer = buildProjectPrompt({
+      project: makeBaseProject('Black Holes'),
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      mode: 'long',
+      workflow: 'single',
+      tone: 'scientific',
+      promptSourceMode: 'manual',
+      manualTopic: 'Black Holes',
+      manualBrief: 'Broad black hole manual brief',
+      capturedAt: NOW,
+    });
+    assert.equal(persianRe.test(writer.prompt), false);
+    assert.equal(/2025\/2026/.test(writer.prompt), false);
+    assert.equal(/10 Red Team/.test(writer.prompt), false);
+    assert.equal(/۱۰ بعد/.test(writer.persianAuditPrompt), false);
+    assert.ok(writer.prompt.includes('12-Dimension Red Team scores (Stage D-aligned:'));
+    assert.ok(writer.prompt.includes('Stage D Deep Audit'));
+    assert.ok(writer.persianAuditPrompt.includes('۱۲ بعد هم‌راستا با Stage D'));
+
+    // 6. Tragedy topic suppresses [laughter]/<laughter> in MR2 (long + short + Stage D), standalone export unchanged
+    const tragedyProject = makeBaseProject('Challenger Disaster');
+    const tragedyLong = buildProjectPrompt({
+      project: tragedyProject,
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      mode: 'long',
+      workflow: 'single',
+      tone: 'cinematic',
+      capturedAt: NOW,
+    });
+    const tragedyShort = buildProjectPrompt({
+      project: tragedyProject,
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      mode: 'short',
+      workflow: 'single',
+      tone: 'cinematic',
+      capturedAt: NOW,
+    });
+    const tragedyStageD = buildScriptAuditRequestPackage({
+      projectId: 'proj-tragedy',
+      topic: 'Challenger Disaster',
+      scriptText: 'On January 28, 1986, the Challenger crew was lost shortly after liftoff.',
+      cleanScriptText: 'On January 28, 1986, the Challenger crew was lost shortly after liftoff.',
+      scriptVariant: 'clean_tts',
+      createdAt: NOW_ISO,
+    });
+    for (const [label, text] of [
+      ['long tragedy', tragedyLong.prompt],
+      ['short tragedy', tragedyShort.prompt],
+      ['stage D tragedy', tragedyStageD.content],
+    ] as const) {
+      assert.ok(
+        text.includes('TRAGIC TOPIC OVERRIDE: ZERO `[laughter]`, `<laughter>`, or dry wit'),
+        `${label} missing explicit tragic override in MR2`,
+      );
+      assert.equal(
+        text.includes('`[laughter]` (no tragedy)'),
+        false,
+        `${label} must not list [laughter] as baseline-tested`,
+      );
+      assert.equal(
+        text.includes('`[laughter]` (never tragedy)'),
+        false,
+        `${label} must not list [laughter] as baseline-tested`,
+      );
+      assert.equal(
+        text.includes('<laughter>...</laughter>'),
+        false,
+        `${label} must not list <laughter>...</laughter> as a tag to test`,
+      );
+    }
+    assert.ok(
+      buildOptimizedCosyVoiceMasterText().includes('`[laughter]` (no tragedy)'),
+      'Default non-tragic MR2 stays unchanged',
+    );
+    assert.ok(
+      buildCosyVoiceExportText().includes('<laughter>...</laughter>'),
+      'Standalone CosyVoice export stays unchanged',
     );
   });
 })();

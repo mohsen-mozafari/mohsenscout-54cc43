@@ -281,10 +281,14 @@ export function resolveTwoTrackYouTubeFilters(params: {
     typeof params.explicitDays === 'number' &&
     Number.isFinite(params.explicitDays) &&
     params.explicitDays > 0;
+  const currentYear = new Date().getUTCFullYear();
+  const hasRecentYearCue = (params.topic.match(/\b20\d{2}\b/g) ?? []).some((token) => {
+    const year = Number(token);
+    return year >= currentYear - 1 && year <= currentYear + 1;
+  });
   const recentCue =
-    /\b(2025|2026|2027|latest|breaking|this week|this month|just discovered|new discovery)\b/i.test(
-      params.topic,
-    );
+    hasRecentYearCue ||
+    /\b(latest|breaking|this week|this month|just discovered|new discovery)\b/i.test(params.topic);
 
   if (hasExplicitDays) {
     const days = Math.round(params.explicitDays!);

@@ -1764,7 +1764,10 @@ export function formatFourEngineSnapshotForPrompt(
     lines.push('- No Channel Analyzer records collected.');
   }
 
-  if (snapshot.videoIntelligence && snapshot.videoIntelligence.records.length > 0) {
+  if (
+    Array.isArray(snapshot.videoIntelligence?.records) &&
+    snapshot.videoIntelligence.records.length > 0
+  ) {
     const filteredVi = filterRejected(snapshot.videoIntelligence.records, (vi) =>
       isVideoRejected(vi.videoId),
     );

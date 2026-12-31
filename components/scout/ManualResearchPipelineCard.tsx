@@ -1980,10 +1980,38 @@ export const ManualResearchPipelineCard = memo(function ManualResearchPipelineCa
           });
         }
       }
+      const mergedFollowupAngles = (() => {
+        if (!res.data.candidateAngles?.length) return prevSession.audit.candidateAngles;
+        const seen = new Set<string>();
+        const combined: NonNullable<ExternalResearchSession['audit']['candidateAngles']> = [];
+        for (const angle of [
+          ...res.data.candidateAngles,
+          ...(prevSession.audit.candidateAngles ?? []),
+        ]) {
+          const key = angle.title.trim().toLowerCase();
+          if (!key || seen.has(key)) continue;
+          seen.add(key);
+          combined.push(angle);
+        }
+        return combined.length > 0 ? combined : prevSession.audit.candidateAngles;
+      })();
       const nextAudit = {
         ...prevSession.audit,
         factClaims: [...(prevSession.audit.factClaims ?? []), ...addedFactClaims],
         rejectedItems: [...prevSession.audit.rejectedItems, ...addedRejectedItems],
+        channelInsights: unionStringArrays(
+          prevSession.audit.channelInsights,
+          res.data.channelInsights,
+        ),
+        titleAndHookSignals: unionStringArrays(
+          prevSession.audit.titleAndHookSignals,
+          res.data.titleAndHookSignals,
+        ),
+        productionResearchNeeds: unionStringArrays(
+          prevSession.audit.productionResearchNeeds,
+          res.data.productionResearchNeeds,
+        ),
+        ...(mergedFollowupAngles ? { candidateAngles: mergedFollowupAngles } : {}),
         ...(mergedEpisodeBrief ? { episodeBrief: mergedEpisodeBrief } : {}),
         gapProgress: mergeGapProgress(prevSession.audit.gapProgress, res.data.gapProgress),
         unresolvedClaimRefsCount:

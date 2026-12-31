@@ -7601,8 +7601,8 @@ Watch more space videos: https://example.org/links
       manualTopic: 'James Webb M87',
       manualBrief: 'Clear scientific overview.',
     });
-    assert.match(longSingle.prompt, /<=60` hashtags total max per YouTube policy/);
-    assert.match(longSingle.persianAuditPrompt, /حداکثر ۶۰ هشتگ در کل طبق سقف یوتیوب/);
+    assert.match(longSingle.prompt, /verify current cap live, baseline `<=60` max/);
+    assert.match(longSingle.persianAuditPrompt, /با استعلام زنده سقف فعلی یوتیوب/);
     assert.ok(longSingle.charCount < LARGE_PROMPT_CHAR_LIMIT);
     assert.ok(
       longSingle.prompt.includes('## CRITICAL TAIL REMINDER (POST-EVIDENCE EXECUTION ANCHOR)'),

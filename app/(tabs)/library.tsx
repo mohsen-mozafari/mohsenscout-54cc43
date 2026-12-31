@@ -1060,7 +1060,7 @@ export default function ProjectsScreen() {
                 </View>
                 <View style={[styles.enginesCard, isWide && styles.enginesCardWide]}>
                   <View style={styles.engineGroupCol}>
-                    <Text style={styles.engineGroupLabel}>News Desks</Text>
+                    <Text style={styles.engineGroupLabel}>News Desks · Manual Read</Text>
                     <View style={styles.engineRowList}>
                       {(
                         [

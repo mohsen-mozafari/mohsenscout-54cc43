@@ -407,9 +407,9 @@ export const SEMANTIC_AXES: readonly SemanticAxisMeta[] = [
     labelFa: 'کشف تازه و رصدهای روز',
     enLabel: 'Timely Breaking Discovery',
     terms: [
-      ['2025', 2.0],
-      ['2026', 2.2],
-      ['2027', 2.2],
+      [String(new Date().getUTCFullYear() - 1), 2.0],
+      [String(new Date().getUTCFullYear()), 2.2],
+      [String(new Date().getUTCFullYear() + 1), 2.2],
       ['breaking', 2.5],
       ['just discovered', 2.7],
       ['just announced', 2.7],

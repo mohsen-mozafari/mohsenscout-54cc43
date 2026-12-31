@@ -376,6 +376,10 @@ export interface FollowupPlanAdvice {
   pythonTopic?: string;
   channelTargets?: string[];
   webQueries?: string[];
+  count?: number;
+  maxResults?: number;
+  channelAnalyzerMaxTargets?: number;
+  channelAnalyzerMaxVideosPerChannel?: number;
 }
 
 export interface ResearchCurationAudit {

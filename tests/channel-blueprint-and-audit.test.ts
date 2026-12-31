@@ -688,7 +688,7 @@ void test('16-point overhaul — Full, Phase 1 & Phase 2 embed complete Identity
       assert.ok(out.prompt.includes('EDSA'));
       assert.ok(out.prompt.includes('Black Holes Are Just ONE Example'));
       assert.ok(out.prompt.includes('Brutal Red Team Self-Attack Loop'));
-      assert.ok(out.prompt.includes('2025/2026 Official YouTube SEO Hierarchy'));
+      assert.ok(out.prompt.includes('Current Official YouTube SEO Hierarchy'));
     }
     assert.ok(out.prompt.includes('Live-Search Current Retention Engineering Best Practices'));
     assert.ok(out.prompt.includes('In-App Data Packet Glossary & Reliability Limits'));

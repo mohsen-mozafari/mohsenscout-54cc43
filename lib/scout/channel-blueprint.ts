@@ -122,7 +122,7 @@ export const CHANNEL_IDENTITY = {
   licenseRule:
     "Verify each asset license individually against current official terms (never assume older terms stayed static). Baseline: ESA general terms exclude commercial/entertainment use without written permission unless explicitly CC BY-SA 3.0 IGO (attribution, link, changes, ShareAlike); ESA/Webb assets are CC BY 4.0 unless an exception is stated on that item's page (logos, music, papers, code, and identifiable persons are excluded) and REQUIRE full visible on-screen or end-credit attribution (description alone is NOT enough). Check current commercial plan terms for any external AI voice or music tool.",
   monetizationPolicy:
-    'Historical baseline ONLY — ALWAYS live-check current YouTube Help/Studio policy before upload: (1) Inauthentic Content (baseline 2025/2026 standards) allows AI tools while demonetizing mass-produced template slop; every video needs original human insight, depth, and a distinct arc. (2) Altered/Synthetic Content disclosure in Studio is required for realistic AI scenes, altered real footage, simulated real-person speech, or prominent AI music — NOT for stylized 2D animation, script aids, captions, audio cleanup, or self-voice clone alone (verify live policy). (3) EDSA context framing protects dramatic space language; check current ad-suitability and appeal rules.',
+    'Historical baseline ONLY — ALWAYS live-check current YouTube Help/Studio policy before upload: (1) Inauthentic Content (verify current policy live) allows AI tools while demonetizing mass-produced template slop; every video needs original human insight, depth, and a distinct arc. (2) Altered/Synthetic Content disclosure in Studio is required for realistic AI scenes, altered real footage, simulated real-person speech, or prominent AI music — NOT for stylized 2D animation, script aids, captions, audio cleanup, or self-voice clone alone (verify live policy). (3) EDSA context framing protects dramatic space language; check current ad-suitability and appeal rules.',
 } as const;
 
 export const CHANNEL_PILLARS: readonly ChannelPillarMeta[] = [
@@ -1299,7 +1299,7 @@ export function buildOptimizedChannelIdentityMasterText(params: {
     `- **Scope:** **${levelMeta.enLabel}** — ${levelMeta.enDirective} *(Pilot #1 = Standard; equal rigor across tiers.)*`,
     `- **Evidence & Sources:** Priority: peer-reviewed/raw data > NASA/ESA/JPL/STScI/ESO/SETI/university > mission brief > science media (context only).`,
     `- **2D Visuals & Humor:** 3 visual languages — Evidence (real footage/data), Explanation (custom 2D vector diagrams/scale/cutaways via Cavalry/Natron/Affinity/Filmora/Audacity — NO 3D dependency), Cinematic Reconstruction. No fixed footage ratio; NO fixed color palette; TV-readable overlays (non-spoken): ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **Humor:** Gentle, earned wit only (NO fixed joke quota; NEVER mock people or joke in tragic topics).`,
-    `- **Ledger, Licensing & Policy:** **11-item Claim–Evidence Ledger** for core claims/title promises/disputes. Per-asset **Asset & License Log** mandatory. **ESA general terms exclude commercial/entertainment use** unless \`CC BY-SA 3.0 IGO\`; **ESA/Webb** \`CC BY 4.0\` requires visible on-screen/end-credit attribution (description alone insufficient; excludes logos/music/code/persons). Verify current commercial TTS/music plans, live **Inauthentic Content**, **Altered/Synthetic Content** disclosure, and **EDSA** framing (2025/2026 = baseline only). **Pre-Publish QC:** 10–15 min continuous voice check, native English editor review, Natron export check. Error protocol: re-verify, update description + pinned comment, trim/re-upload if core claim breaks.`,
+    `- **Ledger, Licensing & Policy:** **11-item Claim–Evidence Ledger** for core claims/title promises/disputes. Per-asset **Asset & License Log** mandatory. **ESA general terms exclude commercial/entertainment use** unless \`CC BY-SA 3.0 IGO\`; **ESA/Webb** \`CC BY 4.0\` requires visible on-screen/end-credit attribution (description alone insufficient; excludes logos/music/code/persons). Verify current commercial TTS/music plans, live **Inauthentic Content**, **Altered/Synthetic Content** disclosure, and **EDSA** framing (embedded notes = starting baselines only; always follow today's verified rules). **Pre-Publish QC:** 10–15 min continuous voice check, native English editor review, Natron export check. Error protocol: re-verify, update description + pinned comment, trim/re-upload if core claim breaks.`,
     ...(!includeTopicGate ? ['', CHANNEL_VOICE_ANCHOR_EN] : []),
     ...(includeTopicGate
       ? [
@@ -1313,10 +1313,11 @@ export function buildOptimizedChannelIdentityMasterText(params: {
 
 export function buildOptimizedCosyVoiceMasterText(
   activeCodes?: readonly CosyVoiceInstructionCode[],
-  options?: { includeFixes?: boolean },
+  options?: { includeFixes?: boolean; isSensitiveTragedy?: boolean },
 ): string {
   const hasFilter = Array.isArray(activeCodes) && activeCodes.length > 0;
   const includeFixes = options?.includeFixes !== false;
+  const isSensitiveTragedy = options?.isSensitiveTragedy === true;
   const activeSet = hasFilter ? new Set<CosyVoiceInstructionCode>(activeCodes) : null;
   const instructionLines = COSYVOICE_INSTRUCTIONS.map((e) => {
     if (!activeSet || activeSet.has(e.code)) {
@@ -1335,7 +1336,9 @@ export function buildOptimizedCosyVoiceMasterText(
     `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
     "- **Narrator Signature:** One calm, curious off-camera science-documentary guide speaking naturally to one viewer with contractions (`it's`, `we're`, `that's`, `doesn't`) and varied sentence endings.",
     '- **Cliché Swaps:** *"This changes everything"* -> *"The new measurements narrow the possibilities, but do not settle the question."* | *"But that\'s not all"* -> state the next clue directly | *"Biggest mystery ahead"* -> name the question | *"Universe has a secret"* -> name the observation.',
-    '- **Inline Tags (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Respect the **3-layer compatibility gap** (paper vs. Python tokenizer vs. quantized GGUF/C++ `cosyvoice.cpp v0.2.1`). Baseline-tested (verify locally): `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: `[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`. Do NOT concatenate the 35 supplementary style notes into `Instruction:`.',
+    isSensitiveTragedy
+      ? '- **Inline Tags (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. **TRAGIC TOPIC OVERRIDE: ZERO `[laughter]`, `<laughter>`, or dry wit anywhere in this episode.** Respect the **3-layer compatibility gap** (paper vs. Python tokenizer vs. quantized GGUF/C++ `cosyvoice.cpp v0.2.1`). Baseline-tested (verify locally): `[breath]`, balanced `<strong>2–5 words</strong>` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: `[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`. Do NOT concatenate the 35 supplementary style notes into `Instruction:`.'
+      : '- **Inline Tags (`Text to synthesize` ONLY):** **NEVER write `[PAUSE]`**. Respect the **3-layer compatibility gap** (paper vs. Python tokenizer vs. quantized GGUF/C++ `cosyvoice.cpp v0.2.1`). Baseline-tested (verify locally): `[breath]`, `[laughter]` (no tragedy), balanced `<strong>2–5 words</strong>` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: `[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`. Do NOT concatenate the 35 supplementary style notes into `Instruction:`.',
     '',
     '### Section-to-Code Map',
     ...COSYVOICE_SECTION_MAP_EN.map((line) => `- ${line}`),
@@ -1380,25 +1383,32 @@ export function buildCompactChannelIdentityMasterText(params: {
     `- **Channel-Wide Portfolio Context (~75% evergreen / ~25% timely across ALL uploads, NOT per video) & This Single Video's Active Brief:** Pillar **${pillarMeta.enLabel}** (${pillarMeta.enDirective}) · Mode **${modeMeta.enLabel}** · Scope **${levelMeta.enLabel}**. Values: ${CHANNEL_IDENTITY.coreValues.join(', ')} + **${CHANNEL_IDENTITY.epistemicStandard}**. Dry earned wit only (zero fixed quota; NEVER in tragedy).`,
     `- **Arc & Sources:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | Separate **${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}**. Priority: peer-reviewed/raw > NASA/ESA/JPL/STScI/ESO/SETI > mission brief > news context only.`,
     `- **2D Visuals & Licensing:** Cinematic + 2D animation (DO NOT lock a fixed color palette; overlays: ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}). **ESA general terms exclude commercial/entertainment use without permission unless \`CC BY-SA 3.0 IGO\`**; **ESA/Webb \`CC BY 4.0\`** needs visible on-screen/end-credit attribution (excludes logos/music/code/identifiable persons).`,
-    `- **Live Policy/SEO:** Verify **Inauthentic Content** (noun-swap test), **Altered/Synthetic Content** disclosure, **EDSA**, commercial TTS/music & live YouTube SEO before upload (2025/2026 = baseline only).`,
+    `- **Live Policy/SEO:** Verify **Inauthentic Content** (noun-swap test), **Altered/Synthetic Content** disclosure, **EDSA**, commercial TTS/music & live YouTube SEO before upload (embedded notes = starting baselines only; follow today's verified rules).`,
   ].join('\n');
 }
 
 export function buildCompactCosyVoiceMasterText(
   activeCodes: readonly CosyVoiceInstructionCode[],
+  options?: { isSensitiveTragedy?: boolean },
 ): string {
+  const isSensitiveTragedy = options?.isSensitiveTragedy === true;
   const chosen = COSYVOICE_INSTRUCTIONS.filter((i) => activeCodes.includes(i.code));
   const fallback = chosen.length > 0 ? chosen : COSYVOICE_INSTRUCTIONS.slice(0, 4);
   const chosenSet = new Set(fallback.map((e) => e.code));
   const otherSummary = COSYVOICE_INSTRUCTIONS.filter((e) => !chosenSet.has(e.code))
     .map((e) => `${e.code}=${e.useForEn}`)
     .join('; ');
+  const testTags = isSensitiveTragedy
+    ? COSYVOICE_META.testRequiredTokenizerTags.filter((t) => !/laughter/i.test(t))
+    : COSYVOICE_META.testRequiredTokenizerTags;
   return [
     `## MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER (${COSYVOICE_META.version} — FOCUSED SET)`,
     `**HOW TO USE:** Pick the single best instruction per semantic section inside \`cosyvoice_production_script.txt\` and copy it **VERBATIM** into \`Instruction:\` (never letter alone; never concatenate two).`,
     `- **Runtime:** \`${COSYVOICE_META.runtime}\` | Speaker: \`${COSYVOICE_META.speaker}\` | Mode: \`${COSYVOICE_META.mode}\` | Speed: \`${COSYVOICE_META.speed}\` | ${COSYVOICE_META.settingsNote}`,
     `- **Golden Rule:** ${COSYVOICE_META.goldenRule}`,
-    `- **Hard TTS Rules (\`Text to synthesize\` ONLY):** **NEVER write \`[PAUSE]\`**. Respect the 3-layer gap (paper vs. tokenizer vs. quantized GGUF/C++ \`cosyvoice.cpp v0.2.1\`). Baseline-tested (verify locally on your GGUF build): \`[breath]\`, \`[laughter]\` (never tragedy), balanced \`<strong>2–5 words</strong>\` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: ${COSYVOICE_META.testRequiredTokenizerTags.map((t) => `\`${t}\``).join(', ')}. Never concatenate supplementary styles into \`Instruction:\`. Natural contractions, one-breath sentences, zero fillers (\`um\`/\`uh\`), zero raw symbols (\`~\`, \`10^\`, \`km/s\`, \`%\`, \`vs.\`), NEVER alter words. **Disclosure Note:** Live-check YouTube Studio Altered/Synthetic Content before upload.`,
+    isSensitiveTragedy
+      ? `- **Hard TTS Rules (\`Text to synthesize\` ONLY):** **NEVER write \`[PAUSE]\`**. **TRAGIC TOPIC OVERRIDE: ZERO \`[laughter]\`, \`<laughter>\`, or dry wit anywhere in this episode.** Respect the 3-layer gap (paper vs. tokenizer vs. quantized GGUF/C++ \`cosyvoice.cpp v0.2.1\`). Baseline-tested (verify locally on your GGUF build): \`[breath]\`, balanced \`<strong>2–5 words</strong>\` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: ${testTags.map((t) => `\`${t}\``).join(', ')}. Never concatenate supplementary styles into \`Instruction:\`. Natural contractions, one-breath sentences, zero fillers (\`um\`/\`uh\`), zero raw symbols (\`~\`, \`10^\`, \`km/s\`, \`%\`, \`vs.\`), NEVER alter words. **Disclosure Note:** Live-check YouTube Studio Altered/Synthetic Content before upload.`
+      : `- **Hard TTS Rules (\`Text to synthesize\` ONLY):** **NEVER write \`[PAUSE]\`**. Respect the 3-layer gap (paper vs. tokenizer vs. quantized GGUF/C++ \`cosyvoice.cpp v0.2.1\`). Baseline-tested (verify locally on your GGUF build): \`[breath]\`, \`[laughter]\` (never tragedy), balanced \`<strong>2–5 words</strong>\` (max 1–2 per ~300w). Tokenizer tags requiring local GGUF/C++ test BEFORE production: ${testTags.map((t) => `\`${t}\``).join(', ')}. Never concatenate supplementary styles into \`Instruction:\`. Natural contractions, one-breath sentences, zero fillers (\`um\`/\`uh\`), zero raw symbols (\`~\`, \`10^\`, \`km/s\`, \`%\`, \`vs.\`), NEVER alter words. **Disclosure Note:** Live-check YouTube Studio Altered/Synthetic Content before upload.`,
     '',
     `### Active Ready-to-Copy Instructions (${fallback.map((e) => e.code).join(', ')})`,
     ...fallback.map((e) => `- **[COSYVOICE ${e.code} — ${e.useForEn}]:** ${e.enInstruction}`),
@@ -1417,6 +1427,7 @@ export function buildChannelAndCosyVoiceBlock(params: {
   narrativeMode: ResolvedNarrativeModeId;
   productionLevel: ProductionLevelId;
   workflow: string;
+  isSensitiveTragedy?: boolean;
 }): { text: string; selectedCosyCodes: CosyVoiceInstructionCode[] } {
   const parts: string[] = [];
   const selectedCosyCodes = selectContextCosyVoiceCodes({
@@ -1461,15 +1472,24 @@ export function buildChannelAndCosyVoiceBlock(params: {
   if (shouldInjectCosyVoice) {
     parts.push('');
     if (params.mode === 'short') {
-      parts.push(buildCompactCosyVoiceMasterText(selectedCosyCodes));
+      parts.push(
+        buildCompactCosyVoiceMasterText(selectedCosyCodes, {
+          isSensitiveTragedy: params.isSensitiveTragedy,
+        }),
+      );
     } else {
       if (selectedCosyCodes.length > 0) {
         parts.push(
-          `**Episode Voice Priority (~${SHARED_SCRIPT_RULES.defaultSpeakerWpm} WPM for realistic timestamps):** Prioritize **${selectedCosyCodes.join(', ')}** (vary naturally across hook, curiosity, evidence, and reveal beats — do NOT stay flat on A/D).`,
+          `**Episode Voice Priority (~${SHARED_SCRIPT_RULES.defaultSpeakerWpm} WPM baseline for timestamps):** Prioritize **${selectedCosyCodes.join(', ')}** (vary naturally across hook, curiosity, evidence, and reveal beats — do NOT stay flat on A/D).`,
           '',
         );
       }
-      parts.push(buildOptimizedCosyVoiceMasterText(selectedCosyCodes, { includeFixes: false }));
+      parts.push(
+        buildOptimizedCosyVoiceMasterText(selectedCosyCodes, {
+          includeFixes: false,
+          isSensitiveTragedy: params.isSensitiveTragedy,
+        }),
+      );
     }
   }
 

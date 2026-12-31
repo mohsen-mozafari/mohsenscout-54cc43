@@ -2873,8 +2873,8 @@ function buildIndependentResearchSection(
     return [
       '# 2. PHASE 2 CONTINUITY, VIRAL VERIFICATION & OUTPERFORM CHECK',
       hasCompletedResearch
-        ? '**STAGES A & B COMPLETE + PHASE 1 LOCKED — ZERO RE-PITCHING:** Reuse Phase 1’s locked winning triangle and Section 6 verified evidence directly *(best run in a fresh chat right after Phase 1 lock)*. Do NOT restart discovery or re-run a 3-angle tournament; verify load-bearing numbers via NASA/ESA/STScI/arXiv and live-check current YouTube policy/SEO/licensing (2025/2026 = baseline only).'
-        : '**CONTINUE FROM PHASE 1:** Reuse Phase 1’s winning angle, SEO keywords, and Section 6 evidence *(best run in a fresh chat right after Phase 1 lock)*; verify numbers via NASA/ESA/STScI/arXiv and live-check current YouTube policy/SEO/licensing (2025/2026 = baseline only).',
+        ? '**STAGES A & B COMPLETE + PHASE 1 LOCKED — ZERO RE-PITCHING:** Reuse Phase 1’s locked winning triangle and Section 6 verified evidence directly *(best run in a fresh chat right after Phase 1 lock)*. Do NOT restart discovery or re-run a 3-angle tournament; verify load-bearing numbers via NASA/ESA/STScI/arXiv and live-check current YouTube policy/SEO/licensing (embedded notes = starting baselines only).'
+        : '**CONTINUE FROM PHASE 1:** Reuse Phase 1’s winning angle, SEO keywords, and Section 6 evidence *(best run in a fresh chat right after Phase 1 lock)*; verify numbers via NASA/ESA/STScI/arXiv and live-check current YouTube policy/SEO/licensing (embedded notes = starting baselines only).',
       mode === 'short'
         ? '**Short-Form Retention:** Hook visually/verbally in 0–1.5s, place a micro-twist at 40–60%, and close with a seamless loop.'
         : '**Live-Search Current Retention Engineering Best Practices:** Apply current 0–30s drop-off fixes, open loops, pattern interrupts, and earned ending payoff.',
@@ -2900,7 +2900,7 @@ function buildIndependentResearchSection(
   if (hasCompletedResearch && workflow !== 'phase1' && mode !== 'audit') {
     return [
       '# 2. LOCKED RESEARCH EXECUTION & OUTPERFORM BRIEF',
-      '**STAGES A & B COMPLETE — DO NOT RESTART DISCOVERY.** Mine Section 6 directly (accepted benchmarks, objections, verified claims, URLs). Focus on: (a) double-checking load-bearing numbers/names/dates, (b) locking a 3-angle tournament (Evidence/Mystery, Counterintuitive Mechanism, Scale/Human Relevance), (c) live-verifying YouTube SEO, YPP, AI disclosure, and licensing updates (2025/2026 rules = baseline, NEVER frozen), and (d) writing a vivid `Show How We Know` script beating attached competitors.',
+      '**STAGES A & B COMPLETE — DO NOT RESTART DISCOVERY.** Mine Section 6 directly (accepted benchmarks, objections, verified claims, URLs). Focus on: (a) double-checking load-bearing numbers/names/dates, (b) locking a 3-angle tournament (Evidence/Mystery, Counterintuitive Mechanism, Scale/Human Relevance), (c) live-verifying current YouTube SEO, YPP, AI disclosure, and licensing rules (embedded notes = starting baselines only, NEVER frozen), and (d) writing a vivid `Show How We Know` script beating attached competitors.',
       requireWebVerification
         ? '**Live Verify:** Confirm primary sources (NASA/ESA/JPL/STScI/arXiv) + current YouTube policy/SEO/licensing; else flag `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]`.'
         : '',
@@ -2925,7 +2925,7 @@ function buildIndependentResearchSection(
     hasVideos
       ? '4. **Competitor Outperform:** Compare the attached reference videos or creator-supplied benchmark URLs (titles, dates, metrics, extracted 0–20s hooks, and chapters) against what curious viewers still crave; lock ONE sharper **Unfair Advantage Angle**.'
       : '4. **White-Space Audit:** Reject the predictable outline and lock ONE sharper **Unfair Advantage Angle**.',
-    '5. **Live Policy/SEO/Licensing Check (Zero Frozen Rules):** Actively verify newest YouTube SEO, **Inauthentic Content**, **Altered / Synthetic Content**, **EDSA**, AI detection, and **ESA `CC BY-SA 3.0 IGO` / ESA-Webb `CC BY 4.0`** / commercial audio rules. Treat 2025/2026 notes in §§4–5 as baseline only.',
+    '5. **Live Policy/SEO/Licensing Check (Zero Frozen Rules):** Actively verify newest YouTube SEO, **Inauthentic Content**, **Altered / Synthetic Content**, **EDSA**, AI detection, and **ESA `CC BY-SA 3.0 IGO` / ESA-Webb `CC BY 4.0`** / commercial audio rules. Treat embedded notes in §§4–5 as starting baselines only — follow today’s verified rules if anything changed.',
   ];
   if (requireWebVerification) {
     lines.push(
@@ -3070,9 +3070,9 @@ function buildFactCheckAndSafetyRules(
     '1. *Numbers/Units/Physics (Black Holes Are Just ONE Example):* Verify values, dates, masses, distances, velocities, temps, error bars, diameter vs. radius, candidate vs. confirmed, and model vs. direct observation.',
     '2. *Policy & Licensing (Baseline Reference — Verify Current Live Updates First):* Live-check **Inauthentic Content** (noun-swap test), **Altered / Synthetic Content** disclosure (`YES` realistic AI/altered footage/real-person speech/prominent AI music; `NO` stylized 2D + own voice clone — verify live), **EDSA**, **ESA `CC BY-SA 3.0 IGO`**, **ESA/Webb `CC BY 4.0`** credit, and commercial TTS/music rights.',
     mode === 'short'
-      ? '3. *2025/2026 Official YouTube SEO Hierarchy (Shorts Baseline — Verify Live):* Spoken keyword in first 3s → Title `<55` chars → 1–2 line summary + source → 3–5 hashtags.'
-      : '3. *2025/2026 Official YouTube SEO Hierarchy (Baseline — Verify Live):* Spoken keyword first 30–60s > Title `<60` chars (Browse curiosity winner + Search A/B variant w/ keyword first 3–5w) > Description (200–250w, keyword first 100–150 chars, sources, optional `00:00` chapters when helpful for navigation) > 3–5 Tags > 3–5 Hashtags. Browse CTR + Retention drive ranking.',
-    '4. *Brutal Red Team Self-Attack Loop:* Before finalizing, cut any beat that drags, repeats, overstates evidence, or fails the noun-swap test (full 12-dimension diagnostic, policy check & line-by-line retention audit run in **Stage D Deep Audit**, keeping your writing energy focused on story and views here).',
+      ? '3. *Current Official YouTube SEO Hierarchy (verify live — embedded defaults are starting baselines only; if platform rules changed, follow today’s verified rules):* Spoken keyword in first 3s → Title `<55` chars → 1–2 line summary + source → 3–5 hashtags (verify current cap live).'
+      : '3. *Current Official YouTube SEO Hierarchy (verify live — embedded defaults are starting baselines only; if platform rules changed, follow today’s verified rules):* Spoken keyword first 30–60s > Title `<60` chars (Browse curiosity winner + Search A/B variant w/ keyword first 3–5w) > Description (200–250w baseline, keyword first 100–150 chars, sources, optional `00:00` chapters when helpful for navigation) > 3–5 Tags (`<=500` chars baseline) > 3–5 Hashtags (verify current cap live). Browse CTR + Retention drive ranking.',
+    '4. *Brutal Red Team Self-Attack Loop:* Before finalizing, cut any beat that drags, repeats, overstates evidence, or fails the noun-swap test (full 12-dimension diagnostic aligned with **Stage D Deep Audit**, keeping your writing energy focused on story and views here).',
   ];
   if (requireWebVerification) {
     lines.push(
@@ -3096,7 +3096,7 @@ function buildFactCheckAndSafetyRules(
     }
   } else if (audit.isManualMode) {
     lines.push(
-      '**Manual Mode Note:** No app packet attached — live-verify every claim/number or flag `[NEEDS VERIFICATION]`.',
+      '**Manual Mode Note:** No Stage B research packet attached — live-verify every factual claim/number or flag `[NEEDS VERIFICATION]`. **Stage D Deep Audit** runs directly against your raw script without a Stage B packet, so live fact-checking is extra critical.',
     );
   }
   return lines.join('\n');
@@ -3137,11 +3137,11 @@ function buildEnglishOutputContract(
         '  2. **`cosyvoice_production_script.txt`:**',
         mode === 'short'
           ? '     - **TOP:** 3 Short Titles (`<55` chars), 0–3s frame, Hook.'
-          : '     - **TOP (Packaging & Recommendations):** Browse-Winner + 2 A/B Titles (`<60` chars; 1 Search keyword-front), 3-Element Mobile-Safe Thumb (2–4w, readable at 168px, zero title overlap), 0–5s Hook, runtime at **~152 WPM**.',
-        `     - **BODY:** Timestamps strictly from **cumulative words ÷ 152 WPM** (${runtimeExample}):\n       \`[00:00–00:45] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x\`\n       \`Instruction: <verbatim text for active codes above; OR [COSYVOICE X] shorthand for summary-only codes — app auto-expands>\`\n       \`Text to synthesize: <exact match to clean_tts_script.txt — ZERO [PAUSE]>\``,
+          : '     - **TOP (Packaging & Recommendations):** Browse-Winner + 2 A/B Titles (`<60` chars; 1 Search keyword-front), 3-Element Mobile-Safe Thumb (2–4w, readable at 168px, zero title overlap), 0–5s Hook, runtime at **~152 WPM baseline** (calibrate to real Mohsen audio).',
+        `     - **BODY:** Timestamps strictly from **cumulative words ÷ 152 WPM baseline** (${runtimeExample}):\n       \`[00:00–00:45] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x\`\n       \`Instruction: <verbatim text for active codes above; OR [COSYVOICE X] shorthand for summary-only codes — app auto-expands>\`\n       \`Text to synthesize: <exact match to clean_tts_script.txt — ZERO [PAUSE]>\``,
         mode === 'short'
-          ? '     - **BOTTOM:** 1–2 line description + source + 3–5 hashtags + `AI Disclosure: YES/NO (live)`, `ESA CC BY-SA 3.0 IGO / ESA-Webb CC BY 4.0`, commercial voice/music check.'
-          : '     - **BOTTOM:** Description (200–250w, keyword first 150 chars) + optional synced `00:00` Chapters + sources + `Tags:` (3–5, `<=500` chars) + `Hashtags:` (3–5, `<=60` hashtags total max per YouTube policy) + **Compact Production Card** (`AI Disclosure: YES/NO`, `Evidence Labels`, `ESA/Webb CC BY 4.0 & ESA CC BY-SA 3.0 IGO`, `Asset Log`, `Pre-Upload: native English media reviewer check, first 45s audio check + 10–15 min continuous voice test, commercial license, Natron 2.5.0 export check`).',
+          ? '     - **BOTTOM:** 1–2 line description + source + 3–5 hashtags (verify current cap live) + `AI Disclosure: YES/NO (live)`, `ESA CC BY-SA 3.0 IGO / ESA-Webb CC BY 4.0`, commercial voice/music check.'
+          : '     - **BOTTOM:** Description (200–250w baseline, keyword first 150 chars) + optional synced `00:00` Chapters + sources + `Tags:` (3–5, `<=500` chars baseline) + `Hashtags:` (3–5; verify current cap live, baseline `<=60` max) + **Compact Production Card** (`AI Disclosure: YES/NO`, `Evidence Labels`, `ESA/Webb CC BY 4.0 & ESA CC BY-SA 3.0 IGO`, `Asset Log`, `Pre-Upload: native English media reviewer check, first 45s audio check + 10–15 min continuous voice test, commercial license, Natron 2.5.0 export check`).',
         `- Fallback **only** if downloads fail: \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` / \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\` and \`${OUTPUT_DELIMITERS.cleanScriptStart}\` / \`${OUTPUT_DELIMITERS.cleanScriptEnd}\` (never both files AND inline text).`,
         '- **Chat:** Concise Audit Summary Report + 2D Cue Map ONLY.',
       ].join('\n')
@@ -3181,7 +3181,7 @@ function buildEnglishOutputContract(
         '- Compact **2D Visual Cue Map**: `Section | [B-ROLL]/2D | [EVIDENCE OVERLAY] | [SFX]/[MUSIC]`.',
         OUTPUT_DELIMITERS.directorScriptEnd,
         OUTPUT_DELIMITERS.researchSourcesStart,
-        '- **Audit Summary:** 10 Red Team scores, full Claim–Evidence Ledger (all load-bearing claims + ESA `CC BY-SA 3.0 IGO` / ESA-Webb `CC BY 4.0`), live YouTube policy verdict (Inauthentic Content, Altered/Synthetic YES/NO, EDSA, SEO), 1 pinned comment, web-search status.',
+        '- **Audit Summary:** **12-Dimension Red Team scores (Stage D-aligned:** Naturalness, Cadence, Anti-Fingerprint, Human Voice, Anti-Template/YPP, Disclosure/Licensing, Evidence/Show-How-We-Know, CosyVoice/TTS, Parity/Layout, Hook/Retention, Live SEO, Facts/Units) · full Claim–Evidence Ledger (all load-bearing claims + ESA `CC BY-SA 3.0 IGO` / ESA-Webb `CC BY 4.0`), live YouTube policy verdict (Inauthentic Content, Altered/Synthetic YES/NO, EDSA, SEO), 1 pinned comment, web-search status.',
         OUTPUT_DELIMITERS.researchSourcesEnd,
       ].join('\n');
     }
@@ -3196,7 +3196,7 @@ function buildEnglishOutputContract(
         '- 2–4s visual cues (`[B-ROLL]`, `[ON-SCREEN TEXT]`, `[SFX]`, `[EVIDENCE OVERLAY]`).',
         OUTPUT_DELIMITERS.directorScriptEnd,
         OUTPUT_DELIMITERS.researchSourcesStart,
-        '- **Audit Summary:** Web status, Claim–Evidence & License (`ESA CC BY-SA 3.0 IGO` / `CC BY 4.0`), 10 Red Team scores, live policy verdict, checklist.',
+        '- **Audit Summary:** Web status, Claim–Evidence & License (`ESA CC BY-SA 3.0 IGO` / `CC BY 4.0`), **12-Dimension Red Team scores (Stage D-aligned:** Naturalness, Cadence, Anti-Fingerprint, Human Voice, Anti-Template/YPP, Disclosure/Licensing, Evidence, CosyVoice/TTS, Parity/Layout, Hook/Retention, Live SEO, Facts/Units), live policy verdict, checklist.',
         OUTPUT_DELIMITERS.researchSourcesEnd,
       ].join('\n');
     }
@@ -3210,7 +3210,7 @@ function buildEnglishOutputContract(
         '5. **Top 3 A/B Combos** (Title + Thumb + Hook + 3–5 Tags + 3–5 Hashtags).',
         OUTPUT_DELIMITERS.packagingEnd,
         OUTPUT_DELIMITERS.researchSourcesStart,
-        '6. **Audit Summary:** Red Team scores, live SEO/Inauthentic/Altered/EDSA/`ESA CC BY-SA 3.0 IGO`/`CC BY 4.0` checks, Source Table, web status, checklist.',
+        '6. **Audit Summary:** **12-Dimension Red Team scores (Stage D-aligned)**, live SEO/Inauthentic/Altered/EDSA/`ESA CC BY-SA 3.0 IGO`/`CC BY 4.0` checks, Source Table, web status, checklist.',
         OUTPUT_DELIMITERS.researchSourcesEnd,
       ].join('\n');
     }
@@ -3234,7 +3234,7 @@ function buildEnglishOutputContract(
       "- Cue Map: `Section | [B-ROLL]/2D | [EVIDENCE OVERLAY: OBSERVED IMAGE | MEASURED DATA | MODEL / SIMULATION | ARTIST'S CONCEPT / RECONSTRUCTION] | [SFX]/[MUSIC]`.",
       OUTPUT_DELIMITERS.directorScriptEnd,
       OUTPUT_DELIMITERS.researchSourcesStart,
-      '- **Audit Summary:** **Internal 3-Angle Winner Lock** (3 lines max) · Web status · **10 Red Team scores** + fixes · Claim–Evidence & License Table (`ESA CC BY-SA 3.0 IGO` / `ESA-Webb CC BY 4.0`) · **Live YouTube Policy Verdict** (Inauthentic, Altered/Synthetic YES/NO, EDSA, Playlist, 1 pinned comment, checklist).',
+      '- **Audit Summary:** **Internal 3-Angle Winner Lock** (3 lines max) · Web status · **12-Dimension Red Team scores (Stage D-aligned:** Naturalness, Cadence, Anti-Fingerprint, Human Voice, Anti-Template/YPP, Disclosure/Licensing, Evidence, CosyVoice/TTS, Parity/Layout, Hook/Retention, Live SEO, Facts/Units) + fixes · Claim–Evidence & License Table (`ESA CC BY-SA 3.0 IGO` / `ESA-Webb CC BY 4.0`) · **Live YouTube Policy Verdict** (Inauthentic, Altered/Synthetic YES/NO, EDSA, Playlist, 1 pinned comment, checklist).',
       OUTPUT_DELIMITERS.researchSourcesEnd,
     ].join('\n');
   })();
@@ -3428,11 +3428,11 @@ export function buildPersianAuditFollowUpPrompt(params: {
       ? [
           '   - **چک تخصصی صداگذاری هوش مصنوعی (TTS Audit — CosyVoice 3):** با `Fun-CosyVoice3` و صدای Mohsen، هر جمله بالای ۲۲ کلمه (یا بالای ۳۰ کلمه)، پرانتز اضافه، نماد خام (`~`, `10^`, `km/s`, `%`, `vs.`)، `[PAUSE]` یا مخفف گنگ را اصلاح کن. درباره **۹ تگ تاییدنشده توکنایزر** (`[quick_breath]`, `[sigh]`, `[cough]`, `[hissing]`, `[vocalized-noise]`, `[lipsmack]`, `[clucking]`, `[noise]`, `<laughter>...</laughter>`) هشدار تست شنیداری محلی بده.',
           includeCosyVoicePlan
-            ? '   - **چک ۲ فایل خروجی و زمان‌ها:** (۱) `clean_tts_script.txt` فقط متن گفتاری خالص انگلیسی است؛ (۲) `cosyvoice_production_script.txt` شامل **بالا:** تامنیل/تیتر/قلاب، **بدنه:** متن کامل هم‌تراز با `clean_tts_script.txt` با **`Speaker: Mohsen`**، **`Speed: 1.00x`**، تایم‌استمپ `÷ ۱۵۲ WPM` و متن کامل `Instruction:` (A–Q، بدون `[PAUSE]`)، **پایین:** دیسکریپشن سئوشده (`00:00` چپترها)، ۳–۵ تگ (`<=۵۰۰` کاراکتر) و ۳–۵ هشتگ (حداکثر ۶۰ هشتگ در کل طبق سقف یوتیوب — با استعلام زنده سئو)؛ و (۳) متن کامل فایل‌ها داخل چت دوباره کپی نشده است.'
+            ? '   - **چک ۲ فایل خروجی و زمان‌ها:** (۱) `clean_tts_script.txt` فقط متن گفتاری خالص انگلیسی است؛ (۲) `cosyvoice_production_script.txt` شامل **بالا:** تامنیل/تیتر/قلاب، **بدنه:** متن کامل هم‌تراز با `clean_tts_script.txt` با **`Speaker: Mohsen`**، **`Speed: 1.00x`**، تایم‌استمپ `÷ ۱۵۲ WPM` (خط‌پایه تا کالیبراسیون واقعی صدا) و متن کامل `Instruction:` (A–Q، بدون `[PAUSE]`)، **پایین:** دیسکریپشن سئوشده (چپترهای اختیاری `00:00`)، ۳–۵ تگ (`<=۵۰۰` کاراکتر خط‌پایه) و ۳–۵ هشتگ (با استعلام زنده سقف فعلی یوتیوب؛ خط‌پایه `<=۶۰` در کل)؛ و (۳) متن کامل فایل‌ها داخل چت دوباره کپی نشده است.'
             : '   - **چک فایل خروجی:** تأیید کن `clean_tts_script.txt` خالص انگلیسی است و متن کامل فایل‌ها داخل چت دوباره کپی نشده است.',
         ]
       : []),
-    '   - **ممیزی V2.1، Red Team و سیاست روز:** کوتاه چک کن: (الف) لحن علمی-سینمایی کنجکاو، اصل **Show How We Know**، طنز طبیعی بدون سهمیه اجباری شوخی و ممنوعیت طنز در موضوعات تراژیک؛ (ب) تفکیک `What We Know / What It Means / What We Still Don’t Know` و برچسب شواهد غیرگفتاری؛ (ج) صداقت امتیاز **Red Team** روی ۱۰ بعد؛ (د) سئوی زنده، **Inauthentic Content**، افشای **Altered/Synthetic Content**، **EDSA** و لایسنس **ESA / ESA-Webb (`CC BY-SA 3.0 IGO` / `CC BY 4.0` روی تصویر یا تیتراژ)** — اگر وب‌سرچ خاموش بود، هشدار چک دستی بده.',
+    '   - **ممیزی V2.1، Red Team (۱۲ بعد Stage D) و سیاست روز:** کوتاه چک کن: (الف) لحن علمی-سینمایی کنجکاو، اصل **Show How We Know**، طنز طبیعی بدون سهمیه اجباری شوخی و ممنوعیت طنز در موضوعات تراژیک؛ (ب) تفکیک `What We Know / What It Means / What We Still Don’t Know` و برچسب شواهد غیرگفتاری؛ (ج) صداقت امتیاز **Red Team** روی **۱۲ بعد هم‌راستا با Stage D** (طبیعی‌بودن، ریتم، ضدالگو، لحن انسانی، ضدقالب/YPP، افشا/لایسنس، شواهد، CosyVoice/TTS، هم‌ترازی ۲ فایل، قلاب/نگهداشت، سئوی زنده، صحت اعداد/واحدها)؛ (د) سئوی زنده، **Inauthentic Content**، افشای **Altered/Synthetic Content**، **EDSA** و لایسنس **ESA / ESA-Webb (`CC BY-SA 3.0 IGO` / `CC BY 4.0` روی تصویر یا تیتراژ)** — اگر وب‌سرچ خاموش بود، هشدار چک دستی بده.',
     '',
     hasScriptOutput
       ? '۳. **نسخهٔ فارسی آمادهٔ ضبط (تیتر/تامنیل برنده + سناریو):**'
@@ -3747,6 +3747,24 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     };
   }
 
+  const topicGuardCorpus = [
+    effectiveProjectName,
+    effectiveProjectDescription,
+    effectiveSession?.topic ?? '',
+    customFocus ?? '',
+    selectedAngle ?? '',
+    ...effectiveStories.map((s) => `${s.title ?? ''} ${s.publisher ?? ''} ${s.url ?? ''}`),
+    ...(effectiveSession?.externalSources ?? []).map((s) => `${s.title ?? ''} ${s.url ?? ''}`),
+    ...(effectiveSession?.audit?.webFindings ?? []).map((w) => `${w.title ?? ''} ${w.url ?? ''}`),
+    ...(effectiveSession?.audit?.factClaims ?? []).map(
+      (c) => `${c.claim ?? ''} ${(c.evidenceRefs ?? []).join(' ')}`,
+    ),
+  ].join(' ');
+  const topicGuardrails = {
+    isSensitiveTragedy: SENSITIVE_TRAGEDY_GUARD_RE.test(topicGuardCorpus),
+    needsEsaWebbCredit: ESA_WEBB_LICENSE_GUARD_RE.test(topicGuardCorpus),
+  };
+
   const channelAndVoice = buildChannelAndCosyVoiceBlock({
     mode,
     tone,
@@ -3754,6 +3772,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     narrativeMode: resolvedNarrativeModeId,
     productionLevel,
     workflow,
+    isSensitiveTragedy: topicGuardrails.isSensitiveTragedy,
   });
 
   const packetBaseInput = {
@@ -3868,24 +3887,6 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     effectiveProjectName,
     'Space Science Episode (Persian title omitted — infer focus from attached data)',
   );
-
-  const topicGuardCorpus = [
-    effectiveProjectName,
-    effectiveProjectDescription,
-    effectiveSession?.topic ?? '',
-    customFocus ?? '',
-    selectedAngle ?? '',
-    ...effectiveStories.map((s) => `${s.title ?? ''} ${s.publisher ?? ''} ${s.url ?? ''}`),
-    ...(effectiveSession?.externalSources ?? []).map((s) => `${s.title ?? ''} ${s.url ?? ''}`),
-    ...(effectiveSession?.audit?.webFindings ?? []).map((w) => `${w.title ?? ''} ${w.url ?? ''}`),
-    ...(effectiveSession?.audit?.factClaims ?? []).map(
-      (c) => `${c.claim ?? ''} ${(c.evidenceRefs ?? []).join(' ')}`,
-    ),
-  ].join(' ');
-  const topicGuardrails = {
-    isSensitiveTragedy: SENSITIVE_TRAGEDY_GUARD_RE.test(topicGuardCorpus),
-    needsEsaWebbCredit: ESA_WEBB_LICENSE_GUARD_RE.test(topicGuardCorpus),
-  };
 
   const sections = [
     buildRoleSection(
