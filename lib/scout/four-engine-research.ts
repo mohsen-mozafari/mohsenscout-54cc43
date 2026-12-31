@@ -964,26 +964,32 @@ export function collectSnapshotUrls(
     urls.push(clean);
   };
 
-  const scanYt = (records: readonly YouTubeSearchEngineRecord[]) => {
+  const scanYt = (records: readonly YouTubeSearchEngineRecord[] | undefined | null) => {
+    if (!Array.isArray(records)) return;
     for (const v of records) {
+      if (!v || typeof v !== 'object') continue;
       if (isVideoExcluded(v.videoId, v.channelId)) continue;
       push(v.url);
     }
   };
-  scanYt(snapshot.youtubeSearch.records);
-  for (const run of snapshot.youtubeSearch.runs ?? []) scanYt(run.records);
+  scanYt(snapshot.youtubeSearch?.records);
+  for (const run of snapshot.youtubeSearch?.runs ?? []) scanYt(run?.records);
 
-  const scanRadar = (records: readonly OpportunityRadarEngineRecord[]) => {
+  const scanRadar = (records: readonly OpportunityRadarEngineRecord[] | undefined | null) => {
+    if (!Array.isArray(records)) return;
     for (const r of records) {
+      if (!r || typeof r !== 'object') continue;
       if (isVideoExcluded(r.videoId, r.channelId)) continue;
       push(r.url);
     }
   };
-  scanRadar(snapshot.opportunityRadar.records);
-  for (const run of snapshot.opportunityRadar.runs ?? []) scanRadar(run.records);
+  scanRadar(snapshot.opportunityRadar?.records);
+  for (const run of snapshot.opportunityRadar?.runs ?? []) scanRadar(run?.records);
 
-  const collectPythonRows = (rows: ReadonlyArray<Record<string, unknown>>) => {
+  const collectPythonRows = (rows: ReadonlyArray<Record<string, unknown>> | undefined | null) => {
+    if (!Array.isArray(rows)) return;
     for (const row of rows) {
+      if (!row || typeof row !== 'object') continue;
       const vidRaw = row['Video ID'] ?? row.video_id ?? row.videoId ?? row.id;
       const vid = typeof vidRaw === 'string' ? vidRaw.trim() : '';
       const chRaw = row['Channel ID'] ?? row.channel_id ?? row.channelId;
@@ -998,14 +1004,18 @@ export function collectSnapshotUrls(
       }
     }
   };
-  collectPythonRows(snapshot.pythonScout.records);
-  for (const run of snapshot.pythonScout.runs ?? []) {
-    collectPythonRows(run.records);
+  collectPythonRows(snapshot.pythonScout?.records);
+  for (const run of snapshot.pythonScout?.runs ?? []) {
+    collectPythonRows(run?.records);
   }
-  for (const ch of snapshot.channelAnalyzer.channels) {
+  for (const ch of Array.isArray(snapshot.channelAnalyzer?.channels)
+    ? snapshot.channelAnalyzer.channels
+    : []) {
+    if (!ch || typeof ch !== 'object') continue;
     if (isChannelExcluded(ch.channelId)) continue;
     push(`https://www.youtube.com/channel/${ch.channelId}`);
-    for (const o of ch.topOutliers ?? []) {
+    for (const o of Array.isArray(ch.topOutliers) ? ch.topOutliers : []) {
+      if (!o || typeof o !== 'object') continue;
       if (isVideoExcluded(o.videoId, ch.channelId)) continue;
       push(o.url);
     }
@@ -1769,8 +1779,8 @@ export function formatFourEngineSnapshotForPrompt(
     Array.isArray(snapshot.videoIntelligence?.records) &&
     snapshot.videoIntelligence.records.length > 0
   ) {
-    const validViRecords = snapshot.videoIntelligence.records.filter((vi) =>
-      Boolean(vi && typeof vi === 'object'),
+    const validViRecords = snapshot.videoIntelligence.records.filter(
+      (vi) => vi && typeof vi === 'object',
     );
     const filteredVi = filterRejected(validViRecords, (vi) => isVideoRejected(vi.videoId));
     if (filteredVi.length > 0) {

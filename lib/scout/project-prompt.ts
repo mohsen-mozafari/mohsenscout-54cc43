@@ -1890,8 +1890,7 @@ function formatEnrichedDataPacketUncached(params: {
           const viTop = snap.videoIntelligence.records
             .filter(
               (vi) =>
-                Boolean(vi && typeof vi === 'object') &&
-                !researchFilters.rejectedVideoIds.has(vi.videoId),
+                vi && typeof vi === 'object' && !researchFilters.rejectedVideoIds.has(vi.videoId),
             )
             .slice(0, 5);
           if (viTop.length > 0) {
@@ -2660,11 +2659,13 @@ function buildRoleSection(
     brief?: string;
     hasResearchSession?: boolean;
     isSensitiveTragedy?: boolean;
+    isManualMode?: boolean;
   },
 ): string {
   const toneCfg = getToneConfig(tone);
   const depthCfg =
     AUDIENCE_DEPTH_OPTIONS.find((item) => item.id === audienceDepth) ?? AUDIENCE_DEPTH_OPTIONS[0];
+  const isManual = Boolean(episodeAnchor?.isManualMode);
   const roleHeadline =
     workflow === 'phase1'
       ? `You are an elite English YouTube viral packaging strategist (CTR titles, thumbnails, and 0–5s hooks) for space & science channels.`
@@ -2680,16 +2681,24 @@ function buildRoleSection(
 
   const missionLine =
     workflow === 'phase1'
-      ? `MISSION (PART 1 OF 2 — CONNECTED PACKAGING PICKER ONLY): For project "${projectName}", turn this topic into the 3 highest-CTR, evidence-backed viral **Title + Thumbnail + 0–5s Hook + SEO Keyword** triangles using Section 6's breakout metrics. Hold your research and SEO choices in mind for **Part 2 (Phase 2)**. Do NOT write the full script yet.`
+      ? isManual
+        ? `MISSION (PART 1 OF 2 — CONNECTED PACKAGING PICKER ONLY): For project "${projectName}" (Manual Mode — no 4-engine metrics attached), use the creator brief in Section 6 + live primary-source/trend search to craft the 3 highest-CTR **Title + Thumbnail + 0–5s Hook + SEO Keyword** triangles. Hold your research and SEO choices in mind for **Part 2 (Phase 2)**. Do NOT write the full script yet.`
+        : `MISSION (PART 1 OF 2 — CONNECTED PACKAGING PICKER ONLY): For project "${projectName}", turn this topic into the 3 highest-CTR, evidence-backed viral **Title + Thumbnail + 0–5s Hook + SEO Keyword** triangles using Section 6's breakout metrics. Hold your research and SEO choices in mind for **Part 2 (Phase 2)**. Do NOT write the full script yet.`
       : workflow === 'phase2'
-        ? `MISSION (PART 2 OF 2 — CONTINUE FROM PHASE 1 & WRITE PURE SCRIPT): Continue seamlessly from Phase 1 in this same chat (everything needed is also embedded below). Write the complete, viral, unmistakably human ENGLISH spoken script (${targetMeta.targetWords}) for "${projectName}" following V2.1 \`Show How We Know\` storytelling (wonder, evidence, honest uncertainty${episodeAnchor?.isSensitiveTragedy ? ', sober respect — ZERO wit/humor' : ', earned wit'}). Spend 90%+ of your response on the two finished files — zero meta-fluff.`
+        ? `MISSION (PART 2 OF 2 — CONTINUE FROM PHASE 1 & WRITE PURE SCRIPT): Continue seamlessly from your locked Phase 1 choice (same chat or fresh chat — everything needed is embedded below). Write the complete, viral, unmistakably human ENGLISH spoken script (${targetMeta.targetWords}) for "${projectName}" following V2.1 \`Show How We Know\` storytelling (wonder, evidence, honest uncertainty${episodeAnchor?.isSensitiveTragedy ? ', sober respect — ZERO wit/humor' : ', earned wit'}). Spend 90%+ of your response on the two finished files — zero meta-fluff.`
         : mode === 'short'
-          ? `MISSION: Turn "${projectName}" into a viral, shareable, factually safe ENGLISH YouTube Short (${targetMeta.targetWords}). Pick the sharpest paradox or anomaly from Section 6 metrics, maximize 0–2s scroll-stop hold, and close with a seamless loop.`
+          ? isManual
+            ? `MISSION: Turn "${projectName}" (Manual Mode — no 4-engine metrics attached) into a viral, shareable, factually safe ENGLISH YouTube Short (${targetMeta.targetWords}). Use the creator brief + live primary-source research to pick the sharpest paradox or anomaly, maximize 0–2s scroll-stop hold, and close with a seamless loop.`
+            : `MISSION: Turn "${projectName}" into a viral, shareable, factually safe ENGLISH YouTube Short (${targetMeta.targetWords}). Pick the sharpest paradox or anomaly from Section 6 metrics, maximize 0–2s scroll-stop hold, and close with a seamless loop.`
           : mode === 'titles'
-            ? `MISSION: Extract the highest-ceiling viral sub-topics and ENGLISH YouTube packaging for "${projectName}" from Section 6's breakout/outlier metrics — honest high-CTR titles, hooks, 2D thumbnails, and SEO keywords.`
+            ? isManual
+              ? `MISSION: Extract the highest-ceiling viral sub-topics and ENGLISH YouTube packaging for "${projectName}" (Manual Mode — no 4-engine metrics attached) using the creator brief + live primary-source/trend research — honest high-CTR titles, hooks, 2D thumbnails, and SEO keywords.`
+              : `MISSION: Extract the highest-ceiling viral sub-topics and ENGLISH YouTube packaging for "${projectName}" from Section 6's breakout/outlier metrics — honest high-CTR titles, hooks, 2D thumbnails, and SEO keywords.`
             : mode === 'audit'
               ? `MISSION: Audit every data gap in "${projectName}", verify core science against primary sources (NASA, ESA, STScI, EHT, arXiv, Nature, ApJ, NASA ADS), separate settled facts from estimates/mysteries, and deliver a pre-recording blueprint.`
-              : `MISSION: Turn "${projectName}" into a viral-caliber, factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) in one run. *(1) Viral Winner Lock:* mine Section 6 to compare 3 distinct angles and lock the strongest Title+Thumbnail+Hook+SEO winner. *(2) Full Production Script:* deliver the vivid, human, V2.1 \`Show How We Know\` 2-file script, SEO, and brief Red Team report.`;
+              : isManual
+                ? `MISSION: Turn "${projectName}" (Manual Mode — no 4-engine metrics attached) into a viral-caliber, factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) in one run. *(1) Viral Winner Lock:* use the creator brief + live primary-source/trend research to compare 3 distinct angles and lock the strongest Title+Thumbnail+Hook+SEO winner. *(2) Full Production Script:* deliver the vivid, human, V2.1 \`Show How We Know\` 2-file script, SEO, and brief Red Team report.`
+                : `MISSION: Turn "${projectName}" into a viral-caliber, factually verified ENGLISH YouTube video script (${targetMeta.targetWords}) in one run. *(1) Viral Winner Lock:* mine Section 6 to compare 3 distinct angles and lock the strongest Title+Thumbnail+Hook+SEO winner. *(2) Full Production Script:* deliver the vivid, human, V2.1 \`Show How We Know\` 2-file script, SEO, and brief Red Team report.`;
 
   const formatLabelEn =
     workflow === 'phase1'
@@ -2766,8 +2775,10 @@ function buildRoleSection(
     lines.push(
       '',
       '**CONTINUITY CONTRACT (PART 1 -> PART 2 HANDOFF):**',
-      '- Treat this message as **Part 1 of a single continuous project session**. Read Section 6 carefully, store the best verified facts, breakout video metrics, and SEO keywords in working memory, and present 3 sharp competing packaging options.',
-      '- **End your reply with one explicit handoff line** asking the creator: *"Pick Option A, B, or C and paste Phase 2 next — I will carry forward the locked winning angle, verified evidence, SEO keywords, and research directly into your finished 2-file script."*',
+      isManual
+        ? '- Treat this message as **Part 1 of a 2-step project flow**. Read the creator brief in Section 6, run live primary-source/trend research (no 4-engine metrics are attached in Manual Mode), and present 3 sharp competing packaging options.'
+        : '- Treat this message as **Part 1 of a 2-step project flow**. Read Section 6 carefully, store the best verified facts, breakout video metrics, and SEO keywords in working memory, and present 3 sharp competing packaging options.',
+      '- **End your reply with one explicit handoff line** asking the creator: *"Pick Option A, B, or C and paste Phase 2 next (same chat is simplest; a fresh chat also works self-contained with the locked fields) — I will carry forward the locked winning angle, verified evidence, and SEO keywords into your finished 2-file script."*',
     );
   }
   if (workflow === 'phase2') {
@@ -2791,9 +2802,11 @@ function buildRoleSection(
     }
     lines.push(
       '',
-      '**PHASE 1 -> PHASE 2 CONTINUITY (SAME CONVERSATION HANDOFF):**',
+      '**PHASE 1 -> PHASE 2 CONTINUITY (SAME CHAT OR FRESH CHAT):**',
       '- If Phase 1 appears earlier in this chat, **preserve its verified research notes, competitor gaps, trend insights, and SEO keyword choices** and build straight on top of them (never waste output re-listing Phase 1 options or repeating Step 1).',
-      '- If you are starting in a fresh chat without Phase 1 history, treat Section 6 below + the locked fields below as complete self-contained instructions.',
+      isManual
+        ? '- If you are starting in a fresh chat without Phase 1 history, treat the creator brief in Section 6 + the locked fields below + live primary-source verification as complete self-contained instructions.'
+        : '- If you are starting in a fresh chat without Phase 1 history, treat Section 6 below + the locked fields below as complete self-contained instructions.',
     );
     if (handoffLines.length > 0) {
       lines.push(
@@ -2820,12 +2833,14 @@ function buildRoleSection(
         '**MISSING PHASE 1 LOCK WARNING (ALL PHASE 1 HANDOFF FIELDS ARE EMPTY):**',
         briefAngle
           ? `- No locked Title/Angle, Thumbnail Text, 0–5s Hook, or CosyVoice Opening Code was passed from Phase 1. Anchor the opening promise and narrative arc around Stage B \`episodeBrief.unfairAdvantageAngle\`: "${briefAngle}", and lock ONE Title (<60 chars), 2–4w Thumbnail Text, 0–5s Hook (zero overlap), and primary CosyVoice code (A–Q) before drafting.`
-          : '- No locked Title/Angle, Thumbnail Text, 0–5s Hook, or CosyVoice Opening Code was passed from Phase 1. Derive ONE sharp curiosity gap directly from Section 6 verified facts and lock ONE Title (<60 chars), 2–4w Thumbnail Text, 0–5s Hook (zero content-word overlap), and primary CosyVoice code (A–Q) before drafting.',
+          : isManual
+            ? '- No locked Title/Angle, Thumbnail Text, 0–5s Hook, or CosyVoice Opening Code was passed from Phase 1. Derive ONE sharp curiosity gap from the creator brief + live primary-source verification and lock ONE Title (<60 chars), 2–4w Thumbnail Text, 0–5s Hook (zero content-word overlap), and primary CosyVoice code (A–Q) before drafting.'
+            : '- No locked Title/Angle, Thumbnail Text, 0–5s Hook, or CosyVoice Opening Code was passed from Phase 1. Derive ONE sharp curiosity gap directly from Section 6 verified facts and lock ONE Title (<60 chars), 2–4w Thumbnail Text, 0–5s Hook (zero content-word overlap), and primary CosyVoice code (A–Q) before drafting.',
       );
     } else if (missingLockFields.length > 0) {
       lines.push(
         '',
-        `**PARTIAL PHASE 1 LOCK WARNING (Missing: ${missingLockFields.join(', ')}):** Keep the locked field(s) above intact without re-pitching alternatives, and lock the missing field(s) from earlier Phase 1 history or Section 6 verified evidence with zero Title/Thumbnail/Hook overlap.`,
+        `**PARTIAL PHASE 1 LOCK WARNING (Missing: ${missingLockFields.join(', ')}):** Keep the locked field(s) above intact without re-pitching alternatives, and lock the missing field(s) from earlier Phase 1 history or ${isManual ? 'the creator brief + live primary-source verification' : 'Section 6 verified evidence'} with zero Title/Thumbnail/Hook overlap.`,
       );
     }
   }
@@ -2866,7 +2881,9 @@ function buildIndependentResearchSection(
       '# 2. PACKAGING & VIRAL SUB-TOPIC PROTOCOL (NO FULL SCRIPT)',
       hasCompletedResearch
         ? '**STAGES A & B COMPLETE — DO NOT RESTART DISCOVERY.** Mine Section 6 metrics, accepted benchmarks, objections, and verified claims to deliver high-CTR honest titles, 2D thumbnail blueprints, and 0–15s spoken hooks ONLY (do NOT write a full script).'
-        : '**VIRAL PACKAGING FOCUS:** Mine Section 6 metrics for the sharpest honest Title + Thumbnail + 0–15s Hook triangles — do NOT write a full spoken script.',
+        : isManualMode
+          ? '**VIRAL PACKAGING FOCUS (MANUAL MODE — NO 4-ENGINE METRICS):** Use the creator brief + live web/trend research for the sharpest honest Title + Thumbnail + 0–15s Hook triangles (never invent view/outlier metrics; do NOT write a full spoken script).'
+          : '**VIRAL PACKAGING FOCUS:** Mine Section 6 metrics for the sharpest honest Title + Thumbnail + 0–15s Hook triangles — do NOT write a full spoken script.',
       requireWebVerification
         ? '**Live Verify:** Check current English space-science title/thumbnail patterns and live YouTube SEO/YPP rules; else flag `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]`.'
         : '',
@@ -2878,8 +2895,10 @@ function buildIndependentResearchSection(
     return [
       '# 2. PHASE 2 CONTINUITY, VIRAL VERIFICATION & OUTPERFORM CHECK',
       hasCompletedResearch
-        ? '**STAGES A & B COMPLETE + PHASE 1 LOCKED — ZERO RE-PITCHING:** Reuse Phase 1’s locked winning triangle and Section 6 verified evidence directly *(best run in a fresh chat right after Phase 1 lock)*. Do NOT restart discovery or re-run a 3-angle tournament; verify load-bearing numbers via NASA/ESA/STScI/arXiv and live-check current YouTube policy/SEO/licensing (embedded notes = starting baselines only).'
-        : '**CONTINUE FROM PHASE 1:** Reuse Phase 1’s winning angle, SEO keywords, and Section 6 evidence *(best run in a fresh chat right after Phase 1 lock)*; verify numbers via NASA/ESA/STScI/arXiv and live-check current YouTube policy/SEO/licensing (embedded notes = starting baselines only).',
+        ? '**STAGES A & B COMPLETE + PHASE 1 LOCKED — ZERO RE-PITCHING:** Reuse Phase 1’s locked winning triangle and Section 6 verified evidence directly *(same chat is simplest; a fresh chat also works self-contained with all locked fields)*. Do NOT restart discovery or re-run a 3-angle tournament; verify load-bearing numbers via NASA/ESA/STScI/arXiv and live-check current YouTube policy/SEO/licensing (embedded notes = starting baselines only).'
+        : isManualMode
+          ? '**CONTINUE FROM PHASE 1 (MANUAL MODE — NO 4-ENGINE METRICS):** Reuse Phase 1’s locked winning angle, SEO keywords, and creator brief *(same chat is simplest; a fresh chat also works self-contained with all locked fields)*. Verify every load-bearing claim live via NASA/ESA/STScI/arXiv and live-check current YouTube policy/SEO/licensing (embedded notes = starting baselines only).'
+          : '**CONTINUE FROM PHASE 1:** Reuse Phase 1’s winning angle, SEO keywords, and Section 6 evidence *(same chat is simplest; a fresh chat also works self-contained with all locked fields)*; verify numbers via NASA/ESA/STScI/arXiv and live-check current YouTube policy/SEO/licensing (embedded notes = starting baselines only).',
       mode === 'short'
         ? '**Short-Form Retention:** Hook visually/verbally in 0–1.5s, place a micro-twist at 40–60%, and close with a seamless loop.'
         : '**Live-Search Current Retention Engineering Best Practices:** Apply current 0–30s drop-off fixes, open loops, pattern interrupts, and earned ending payoff.',
@@ -2895,7 +2914,9 @@ function buildIndependentResearchSection(
       '# 2. VIRAL SUB-TOPIC LOCK & FAST VERIFICATION (SHORTS)',
       hasCompletedResearch
         ? '**STAGES A & B COMPLETE — DO NOT RESTART DISCOVERY.** Mine Section 6 (`views`, `viewsPerDay`, `viewsPerSub`, `relativeToMedian`, `outlierRatio`, comments) for the single sharpest paradox, anomaly, or counterintuitive visual fact.'
-        : '**AI-OWNED SUB-TOPIC:** Reject generic "3 facts" Shorts. Mine Section 6 (`views`, `viewsPerDay`, `viewsPerSub`, `relativeToMedian`, `outlierRatio`, comments) for the single sharpest paradox, anomaly, or counterintuitive visual fact.',
+        : isManualMode
+          ? '**AI-OWNED SUB-TOPIC (MANUAL MODE — NO 4-ENGINE METRICS):** Reject generic "3 facts" Shorts. Derive the single sharpest paradox, anomaly, or counterintuitive visual fact from the creator brief + live primary-source research (never invent view/outlier metrics).'
+          : '**AI-OWNED SUB-TOPIC:** Reject generic "3 facts" Shorts. Mine Section 6 (`views`, `viewsPerDay`, `viewsPerSub`, `relativeToMedian`, `outlierRatio`, comments) for the single sharpest paradox, anomaly, or counterintuitive visual fact.',
       requireWebVerification
         ? '**Fast Live Check:** Verify core number/mechanism (NASA/ESA/STScI/arXiv/Nature/ApJ) + current Shorts SEO, YPP/Altered-Content disclosure, and ESA licensing (never frozen). Else flag `[WEB SEARCH UNAVAILABLE]` + `[SEARCH QUERY: ...]`.'
         : '**Verification:** Anchor strictly to verified science; flag uncertainty `[NEEDS VERIFICATION]`.',
@@ -2915,7 +2936,9 @@ function buildIndependentResearchSection(
   }
   const lines = [
     '# 2. AI-OWNED VIRAL TOPIC SELECTION, DEEP RESEARCH & OUTPERFORM PROTOCOL',
-    '**YOU OWN THE VIRAL SUB-TOPIC (NEVER BLAME A BROAD SEED):** Serve Channel Identity V2.1 — investigative Space Science Entertainment, NOT dry lectures. Compare **3 distinct angles** from Section 6 metrics (`views`, `viewsPerDay`, `viewsPerSub`, `relativeToMedian`, `outlierRatio`, hook words, comment objections) across 5 gates: Demand, Curiosity Paradox, White-Space, Primary Science, V2.1 Fit. Reject "101" summaries.',
+    isManualMode
+      ? '**YOU OWN THE VIRAL SUB-TOPIC (MANUAL MODE — NO 4-ENGINE METRICS):** Serve Channel Identity V2.1 — investigative Space Science Entertainment, NOT dry lectures. Compare **3 distinct angles** using the creator brief + live web/trend search (never hallucinate `views`/`outlierRatio` metrics) across 5 gates: Demand, Curiosity Paradox, White-Space, Primary Science, V2.1 Fit. Reject "101" summaries.'
+      : '**YOU OWN THE VIRAL SUB-TOPIC (NEVER BLAME A BROAD SEED):** Serve Channel Identity V2.1 — investigative Space Science Entertainment, NOT dry lectures. Compare **3 distinct angles** from Section 6 metrics (`views`, `viewsPerDay`, `viewsPerSub`, `relativeToMedian`, `outlierRatio`, hook words, comment objections) across 5 gates: Demand, Curiosity Paradox, White-Space, Primary Science, V2.1 Fit. Reject "101" summaries.',
     isManualMode
       ? '**STANDARD:** If achievable in 20 minutes from Wikipedia, you failed. Research independently from primary sources.'
       : '**STANDARD:** If achievable in 20 minutes by watching the attached reference videos, you failed. Use Section 6 as a seed and go deeper.',
@@ -2946,6 +2969,7 @@ function buildHumanEnglishAndViralRules(
   workflow: PromptWorkflow = 'single',
   targetLength?: PromptTargetLength,
   isSensitiveTragedy = false,
+  isManualMode = false,
 ): string {
   if (workflow === 'phase1') {
     return [
@@ -3008,7 +3032,7 @@ function buildHumanEnglishAndViralRules(
     '# 3. NATURAL HUMAN-VOICE & RETENTION RULES (LEAN STORY-FIRST)',
     `- **POSITIVE STORYTELLING & \`Show How We Know\` (V2.1):** Sound like a sharp friend reasoning live from real evidence — match the **Voice Anchor** above. Use everyday physical analogies, **\`BUT / THEREFORE\` causal turns** (NEVER flat \`AND THEN\` chronologies), ${isSensitiveTragedy ? 'sober, respectful clarity (ZERO wit, humor, or jokes in this tragic episode)' : 'dry earned wit (never in tragedy)'}, and clear \`What We Know / What It Means / What We Still Don't Know\`. Zero Persian, zero \`![...](...)\`.`,
     '- **Dual-Coding (Eye ≠ Ear):** Visuals/graphics carry raw numbers, diagrams, and labels; narration delivers meaning, human scale, and consequence — never read on-screen text verbatim.',
-    '- **BANNED AI vocabulary & clichés (`WP:AISIGNS`):** Skip *"delve", "tapestry", "testament to", "unlock the secrets", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "cosmic dance", "furthermore", "moreover", "in conclusion", "what if I told you", "Let that sink in", "And that changes everything"*, negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, and puffery.',
+    '- **BANNED AI vocabulary & clichés (`WP:AISIGNS` / current AI-writing guides):** Skip *"delve", "tapestry", "testament to", "unlock the secrets", "mind-boggling", "buckle up", "let\'s dive in", "game-changer", "realm", "cosmic dance", "furthermore", "moreover", "in conclusion", "what if I told you", "Let that sink in", "And that changes everything"*, negative parallelisms (*"not just X, but Y"*), "Stack of No’s", Rule-of-Three stacks, and puffery.',
     '- **No Bow-Tie Paragraph Closers, No False Agency & No Inflated `-ing` Tails:** Name the mission/instrument/paper; end on the fact. Mix 3–6w beats with 15–22 word sentences.',
     '- **Hard Em-Dash Cap, Repetition Check & No Mic-Drop Slop / No Staging, Hollow Pivots, or Vague Attributions:** Follow exact caps below; zero absolutes.',
     includeCosyVoicePlan
@@ -3021,7 +3045,7 @@ function buildHumanEnglishAndViralRules(
   if (mode === 'long') {
     lines.push(
       '- **Dynamic Story Arc (Anti-Template — V2.1 §8):** Pick the structure that fits THIS topic instead of a factory mold: **`Investigation Mode`** (*Detective Anomaly* for weird data, or *Competing Explanations* for real scientific debates) OR **`Mechanism & Scale Mode`** (*Mission Timeline / Real Crisis* for spacecraft events, or *Scale & Mechanism Reveal* for settled physics — zero fake debate!).',
-      '- **0–30s Escalation Rule & Delayed Payoff (`BUT / THEREFORE`):** 0–5s Click Confirmation + contradiction (zero greeting, zero title echo) → 5–15s visual/evidence stake → 15–30s central question. **NEVER resolve the central hook early:** stack rising twists, place a **curiosity re-hook / pattern interrupt every 60–90s** (~25%, ~50%, and ~75% retention checkpoints), weave **1–2 Section 6 comment objections** organically, deliver an **earned midpoint perspective flip**, pay off the hook promise around ~70–85%, and close with 1 natural **binge bridge** (zero generic recap).',
+      `- **0–30s Escalation Rule & Delayed Payoff (\`BUT / THEREFORE\`):** 0–5s Click Confirmation + contradiction (zero greeting, zero title echo) → 5–15s visual/evidence stake → 15–30s central question. **NEVER resolve the central hook early:** stack rising twists, place a **curiosity re-hook / pattern interrupt every 60–90s** (~25%, ~50%, and ~75% retention checkpoints), weave **1–2 ${isManualMode ? 'common viewer objections from live research or the manual brief' : 'Section 6 comment objections'}** organically, deliver an **earned midpoint perspective flip**, pay off the hook promise around ~70–85%, and close with 1 natural **binge bridge** (zero generic recap).`,
       '- **Documentary Breathing Pacing:** Aim for conversational ~135–150 spoken WPM in rhythm (leave thought-boundary pauses after heavy numbers/reveals so complex physics lands cleanly); keep timestamp math calibrated to the active `÷ 152 WPM` baseline until measured on the 10–15m `Mohsen` audio sample.',
       targetLength === '8-10m'
         ? '  - **Active Act Beat Map (`8-10m`):** **1,200–1,550w** total *(flexible guide, not a rigid factory template; adapt act balance to the chosen arc — typical: A1 120–160 · A2 320–420 · A3 360–460 · A4 260–340 · A5 140–170)*.'
@@ -3049,7 +3073,9 @@ function buildFactCheckAndSafetyRules(
     const p1Lines = [
       '# 4. PACKAGING FACT-SAFETY, SEO & ANTI-HALLUCINATION GATE (PHASE 1)',
       '- **Status Tags:** `[PACKET]`, `[VERIFIED]`, `[ESTIMATE / DEBATED]`, or `[NEEDS VERIFICATION]`. Never invent metrics, dates, quotes, papers, or URLs.',
-      '- **URL Allowlist:** Cite `https://...` ONLY if in Section 6 Allowlist or live-verified now; else `[SEARCH QUERY: ...]`.',
+      audit.isManualMode
+        ? '- **URL Allowlist:** Cite `https://...` ONLY if supplied in Section 6 or live-verified now; else `[SEARCH QUERY: ...]`.'
+        : '- **URL Allowlist:** Cite `https://...` ONLY if in Section 6 Allowlist or live-verified now; else `[SEARCH QUERY: ...]`.',
       '- **Live SEO & Policy Hygiene:** Titles `<60` chars (Browse curiosity winner + Search A/B variant w/ keyword first 3–5w), zero clickbait; live-check YouTube SEO, **Inauthentic Content**, and **Altered / Synthetic Content** updates; else `[WEB SEARCH UNAVAILABLE]`.',
     ];
     if (topicGuardrails.isSensitiveTragedy) {
@@ -3073,7 +3099,9 @@ function buildFactCheckAndSafetyRules(
   const lines = [
     '# 4. MULTI-STAGE FACT-CHECK, LIVE-VERIFIED YOUTUBE POLICY, SEO & RED TEAM GATE',
     '**Status Tags:** `[PACKET]` (attached data) · `[VERIFIED]` (NASA/ESA/STScI/EHT/CERN/arXiv/Nature/ApJ + year) · `[ESTIMATE / DEBATED]` (hedge naturally) · `[NEEDS VERIFICATION]` (flag explicitly).',
-    '**Anti-Hallucination & Link Allowlist Rule:** NEVER invent URLs, DOIs, arXiv IDs, papers, authors, quotes, or unattached transcripts. Output `https://...` ONLY if verbatim in Section 6 Allowlist OR live-verified right now; else `[SEARCH QUERY: ...]`.',
+    audit.isManualMode
+      ? '**Anti-Hallucination & Link Allowlist Rule:** NEVER invent URLs, DOIs, arXiv IDs, papers, authors, quotes, or unattached transcripts. Output `https://...` ONLY if live-verified right now (no research Allowlist attached in Manual Mode unless you supplied links); else `[SEARCH QUERY: ...]`.'
+      : '**Anti-Hallucination & Link Allowlist Rule:** NEVER invent URLs, DOIs, arXiv IDs, papers, authors, quotes, or unattached transcripts. Output `https://...` ONLY if verbatim in Section 6 Allowlist OR live-verified right now; else `[SEARCH QUERY: ...]`.',
     '**4 Mandatory Passes:**',
     '1. *Numbers/Units/Physics (Black Holes Are Just ONE Example):* Verify values, dates, masses, distances, velocities, temps, error bars, diameter vs. radius, candidate vs. confirmed, and model vs. direct observation.',
     '2. *Policy & Licensing (Baseline Reference — Verify Current Live Updates First):* Live-check **Inauthentic Content** (noun-swap test), **Altered / Synthetic Content** disclosure (`YES` realistic AI/altered footage/real-person speech/prominent AI music; `NO` stylized 2D + own voice clone — verify live), **EDSA**, **ESA `CC BY-SA 3.0 IGO`**, **ESA/Webb `CC BY 4.0`** credit, and commercial TTS/music rights.',
@@ -3118,6 +3146,7 @@ function buildEnglishOutputContract(
   includeCosyVoicePlan = true,
   targetLength?: PromptTargetLength,
   isSensitiveTragedy = false,
+  isManualMode = false,
 ): string {
   const runtimeExample =
     mode === 'short'
@@ -3150,7 +3179,7 @@ function buildEnglishOutputContract(
         `     - **BODY:** Timestamps strictly from **cumulative words ÷ 152 WPM baseline** (${runtimeExample}):\n       \`[00:00–00:45] | Section: Hook | Code: [COSYVOICE X] | Speaker: Mohsen | Speed: 1.00x\`\n       \`Instruction: <verbatim text for active codes above; OR [COSYVOICE X] shorthand for summary-only codes — app auto-expands>\`\n       \`Text to synthesize: <exact match to clean_tts_script.txt — ZERO [PAUSE]>\``,
         mode === 'short'
           ? '     - **BOTTOM:** 1–2 line description + source + 3–5 hashtags (verify current cap live) + `AI Disclosure: YES/NO (live)`, `ESA CC BY-SA 3.0 IGO / ESA-Webb CC BY 4.0`, commercial voice/music check.'
-          : '     - **BOTTOM:** Description (200–250w baseline, keyword first 150 chars) + optional synced `00:00` Chapters + sources + `Tags:` (3–5, `<=500` chars baseline) + `Hashtags:` (3–5; verify current cap live, baseline `<=60` max) + **Compact Production Card** (`AI Disclosure: YES/NO`, `Evidence Labels`, `ESA/Webb CC BY 4.0 & ESA CC BY-SA 3.0 IGO`, `Asset Log`, `Pre-Upload: native English media reviewer check, first 45s audio check + 10–15 min continuous voice test, commercial license, Natron 2.5.0 export check`).',
+          : '     - **BOTTOM:** Description (200–250w baseline, keyword first 150 chars) + optional synced `00:00` Chapters + sources + `Tags:` (3–5, `<=500` chars baseline) + `Hashtags:` (3–5; verify current cap live, baseline `<=60` max) + **Compact Production Card** (`AI Disclosure: YES/NO`, `Evidence Labels`, `ESA/Webb CC BY 4.0 & ESA CC BY-SA 3.0 IGO`, `Asset Log`, `Pre-Upload: native English media reviewer check, first 45s audio check + ~3 min listener feedback check + 10–15 min continuous voice test, commercial license, Natron export check`).',
         `- Fallback **only** if downloads fail: \`${OUTPUT_DELIMITERS.cosyTimedScriptStart}\` / \`${OUTPUT_DELIMITERS.cosyTimedScriptEnd}\` and \`${OUTPUT_DELIMITERS.cleanScriptStart}\` / \`${OUTPUT_DELIMITERS.cleanScriptEnd}\` (never both files AND inline text).`,
         '- **Chat:** Concise Audit Summary Report + 2D Cue Map ONLY.',
       ].join('\n')
@@ -3168,7 +3197,9 @@ function buildEnglishOutputContract(
       return [
         '**ULTRA-CRISP OUTPUT RULE (PART 1 OF 2 — ~550w max, ZERO full script, NO images):**',
         OUTPUT_DELIMITERS.packagingStart,
-        '1. **V2.1 Fit + Breakout Data Note (3 lines)** — cite Section 6 metrics + live trend/policy note (or `[WEB SEARCH UNAVAILABLE]`).',
+        isManualMode
+          ? '1. **V2.1 Fit + Live Trend Note (3 lines)** — cite the creator brief + live trend/policy note (Manual Mode — no 4-engine metrics attached; else `[WEB SEARCH UNAVAILABLE]`).'
+          : '1. **V2.1 Fit + Breakout Data Note (3 lines)** — cite Section 6 metrics + live trend/policy note (or `[WEB SEARCH UNAVAILABLE]`).',
         '2. **3 Competing Packaging Triangles** (Option A = *Intuition-Breaking Paradox*, Option B = *Scale / Stakes / Human Connection*, Option C = *Open Cosmic Mystery / Unresolved Clue*):',
         '   - **Misconception Flipped (1 line):** *"Most people assume X; real evidence shows Y"* (honest, zero bait-and-switch)',
         '   - **Title** (`<60` chars; Browse curiosity winner + at least 1 Search variant w/ keyword first 3–5w) · **Thumbnail Text** (2–4w, zero overlap) · **Thumbnail Visual** (2D **3-Element Mobile-Safe** at 168px: focal+contrast+dark text zone)',
@@ -3285,10 +3316,14 @@ export function buildPersianAuditFollowUpPrompt(params: {
   persianStyle?: PersianOutputStyle;
   includeCosyVoicePlan?: boolean;
   selectedCosyCodes?: readonly CosyVoiceInstructionCode[];
+  isSensitiveTragedy?: boolean;
+  includePersianRewrite?: boolean;
 }): string {
   const persianStyle: PersianOutputStyle = params.persianStyle ?? 'natural';
   const workflow: PromptWorkflow = params.workflow ?? 'single';
   const includeCosyVoicePlan = params.includeCosyVoicePlan ?? true;
+  const isSensitiveTragedy = params.isSensitiveTragedy === true;
+  const includePersianRewrite = params.includePersianRewrite ?? true;
   const session = params.audit?.isManualMode ? null : (params.researchSession ?? null);
   const hasScriptOutput =
     workflow !== 'phase1' && (params.mode === 'long' || params.mode === 'short');
@@ -3420,9 +3455,14 @@ export function buildPersianAuditFollowUpPrompt(params: {
         ? `\nخلاصه تحقیق زنده داخلی انجام‌شده در برنامه روی «${params.liveResearchSummary.topicQuery}»: ${params.liveResearchSummary.liveNewsCount} خبر زنده، ${params.liveResearchSummary.fullArticlesCount} مقاله کامل، ${params.liveResearchSummary.transcriptCount} زیرنویس، ${params.liveResearchSummary.chapterVideoCount} نقشه فصل، ${params.liveResearchSummary.commentVideoCount} رشته کامنت.`
         : '';
 
+  const tragedyWarningLine = isSensitiveTragedy
+    ? '⚠️ **هشدار فعال موضوع تراژیک (V2.1 Tragic Override):** این اپیزود درباره حادثه یا فاجعه واقعی است — **صفر شوخی، صفر کنایه و صفر `[laughter]` / `<laughter>`** در کل متن انگلیسی و فارسی؛ فقط لحن محترم، دقیق و علمی.'
+    : '';
+
   return [
     `# ممیزی فارسی خروجی (${params.projectName})`,
     `خروجی انگلیسی بالا برای «${params.projectName}» را **فشرده و ۱۰۰٪ فارسی** ممیزی کن (بدون تصویر Markdown مثل \`![...](...)\`):`,
+    tragedyWarningLine,
     modeTaskNote,
     liveSweepLine,
     '',
@@ -3441,15 +3481,19 @@ export function buildPersianAuditFollowUpPrompt(params: {
             : '   - **چک فایل خروجی:** تأیید کن `clean_tts_script.txt` خالص انگلیسی است و متن کامل فایل‌ها داخل چت دوباره کپی نشده است.',
         ]
       : []),
-    '   - **ممیزی V2.1، Red Team (۱۲ بعد Stage D) و سیاست روز:** کوتاه چک کن: (الف) لحن علمی-سینمایی کنجکاو، اصل **Show How We Know**، طنز طبیعی بدون سهمیه اجباری شوخی و ممنوعیت طنز در موضوعات تراژیک؛ (ب) تفکیک `What We Know / What It Means / What We Still Don’t Know` و برچسب شواهد غیرگفتاری؛ (ج) صداقت امتیاز **Red Team** روی **۱۲ بعد هم‌راستا با Stage D** (طبیعی‌بودن، ریتم، ضدالگو، لحن انسانی، ضدقالب/YPP، افشا/لایسنس، شواهد، CosyVoice/TTS، هم‌ترازی ۲ فایل، قلاب/نگهداشت، سئوی زنده، صحت اعداد/واحدها)؛ (د) سئوی زنده، **Inauthentic Content**، افشای **Altered/Synthetic Content**، **EDSA** و لایسنس **ESA / ESA-Webb (`CC BY-SA 3.0 IGO` / `CC BY 4.0` روی تصویر یا تیتراژ)** — اگر وب‌سرچ خاموش بود، هشدار چک دستی بده.',
+    `   - **ممیزی V2.1، Red Team (۱۲ بعد Stage D) و سیاست روز:** کوتاه چک کن: (الف) لحن علمی-سینمایی کنجکاو، اصل **Show How We Know**، ${isSensitiveTragedy ? '**رعایت قطعی موضوع تراژیک (صفر طنز، صفر کنایه، صفر `[laughter]` و عدم استفاده از کد `J`)**' : 'طنز طبیعی بدون سهمیه اجباری شوخی و ممنوعیت طنز در موضوعات تراژیک'}؛ (ب) تفکیک \`What We Know / What It Means / What We Still Don’t Know\` و برچسب شواهد غیرگفتاری؛ (ج) صداقت امتیاز **Red Team** روی **۱۲ بعد هم‌راستا با Stage D** (طبیعی‌بودن، ریتم، ضدالگو، لحن انسانی، ضدقالب/YPP، افشا/لایسنس، شواهد، CosyVoice/TTS، هم‌ترازی ۲ فایل، قلاب/نگهداشت، سئوی زنده، صحت اعداد/واحدها)؛ (د) سئوی زنده، **Inauthentic Content**، افشای **Altered/Synthetic Content**، **EDSA** و لایسنس **ESA / ESA-Webb (\`CC BY-SA 3.0 IGO\` / \`CC BY 4.0\` روی تصویر یا تیتراژ)** — اگر وب‌سرچ خاموش بود، هشدار چک دستی بده.`,
     '',
-    hasScriptOutput
-      ? '۳. **نسخهٔ فارسی آمادهٔ ضبط (تیتر/تامنیل برنده + سناریو):**'
-      : '۳. **نسخهٔ فارسی خلاصهٔ خروجی اصلی:**',
-    `   - ${translationDirective}`,
-    '   - جداول متای تکراری و دیسکریپشن بلند را دوباره ترجمه نکن.',
-    '',
-    '۴. **چک‌لیست کوتاه قبل از ضبط:**',
+    ...(includePersianRewrite
+      ? [
+          hasScriptOutput
+            ? '۳. **نسخهٔ فارسی آمادهٔ ضبط (اختیاری برای مرور لحن و ریتم — تیتر/تامنیل برنده + سناریو):**'
+            : '۳. **نسخهٔ فارسی خلاصهٔ خروجی اصلی:**',
+          `   - ${translationDirective}`,
+          '   - جداول متای تکراری و دیسکریپشن بلند را دوباره ترجمه نکن.',
+          '',
+          '۴. **چک‌لیست کوتاه قبل از ضبط:**',
+        ]
+      : ['۳. **چک‌لیست کوتاه قبل از ضبط:**']),
     '   - فقط `[x]` انجام‌شده و `[ ]` باقی‌مانده (چک زنده AI disclosure، سئو/مانیتایز، اعتباردهی ESA / ESA-Webb و Asset & License Log):',
     dynamicGapLines,
     glossaryLines,
@@ -3929,6 +3973,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
         brief: effectiveProjectDescription,
         hasResearchSession: Boolean(effectiveSession && !isManualMode),
         isSensitiveTragedy: topicGuardrails.isSensitiveTragedy,
+        isManualMode,
       },
     ),
     ...(channelAndVoice.text ? [channelAndVoice.text] : []),
@@ -3974,6 +4019,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       workflow,
       targetLength,
       topicGuardrails.isSensitiveTragedy,
+      isManualMode,
     ),
     buildFactCheckAndSafetyRules(
       audit,
@@ -3990,6 +4036,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
       effectiveIncludeCosyVoicePlan,
       targetLength,
       topicGuardrails.isSensitiveTragedy,
+      isManualMode,
     ),
     section6Header,
   ];
@@ -4052,6 +4099,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     persianStyle,
     includeCosyVoicePlan: effectiveIncludeCosyVoicePlan,
     selectedCosyCodes: channelAndVoice.selectedCosyCodes,
+    isSensitiveTragedy: topicGuardrails.isSensitiveTragedy,
   });
   const charCount = prompt.length;
 

@@ -3155,7 +3155,7 @@ import type { Video } from '../lib/scout/youtube';
     assert.match(built.prompt, /1,350w ≈ `08:53`/);
 
     // 3) V2.1 Appendix A Pre-Upload Checks present in Compact Production Card
-    assert.match(built.prompt, /Natron 2\.5\.0 export check/);
+    assert.match(built.prompt, /Natron export check/);
     assert.match(built.prompt, /10–15 min continuous voice test/);
     assert.match(built.prompt, /native English media reviewer check/);
 
