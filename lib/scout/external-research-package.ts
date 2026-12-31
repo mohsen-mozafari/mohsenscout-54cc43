@@ -1480,8 +1480,8 @@ export function buildScriptAuditRequestPackage(params: {
     params.scriptVariant ??
     (hasBothFiles
       ? 'both'
-      : (/^\s*Text to synthesize:/im.test(params.scriptText) &&
-            /^\s*Instruction:\s*/im.test(params.scriptText)) ||
+      : (/^\s*\*{0,2}Text(?:\s+to\s+synthesize)?\*{0,2}\s*:\*{0,2}/im.test(params.scriptText) &&
+            /^\s*\*{0,2}Instruction\*{0,2}\s*:\*{0,2}/im.test(params.scriptText)) ||
           /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/.test(params.scriptText)
         ? 'cosyvoice_timed'
         : 'clean_tts');
@@ -1693,7 +1693,9 @@ export function buildScriptAuditRequestPackage(params: {
     '',
     params.prefs?.selectedAngle ||
     params.prefs?.selectedThumbnailText ||
-    params.prefs?.selectedOpeningHook
+    params.prefs?.selectedThumbnailVisual ||
+    params.prefs?.selectedOpeningHook ||
+    params.prefs?.selectedOpeningCode
       ? [
           '## Creative & Packaging Lock (Verify Script Delivers This Exact Promise)',
           params.prefs.selectedAngle

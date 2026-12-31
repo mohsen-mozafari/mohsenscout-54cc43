@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { ChannelAnalysis, RankedChannelVideo } from '../lib/scout/channel-analysis';
 import {
+  buildChannelIdentityExportText,
   buildCompactChannelIdentityMasterText,
   buildCompactCosyVoiceMasterText,
   buildCosyVoiceCodeMenuText,
@@ -6635,5 +6636,139 @@ import type { Video } from '../lib/scout/youtube';
       1,
       `Expected 1 auth consistency error, got ${authErrors.length}: ${authErrors.join(' | ')}`,
     );
+  });
+
+  void test('V15 final-script bug hunt round 2: Box 2 extraction, tag-punctuation parity, bold metadata/SEO/chapters, URL fragment hashtags, Stage D bold variant/lock, and tragic exports', () => {
+    const codeB = COSYVOICE_INSTRUCTIONS.find((e) => e.code === 'B')?.enInstruction ?? '';
+
+    // 1. resolveTwoFileAuditPair strips delimiters & AI chatter from Box 2 CosyVoice file
+    const resolvedBox2 = resolveTwoFileAuditPair(
+      'Saturn rings look ancient, yet they may be young.',
+      [
+        "Sure! Here's your production file:",
+        OUTPUT_DELIMITERS.cosyTimedScriptStart,
+        '[00:00–00:06] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
+        'Instruction: [COSYVOICE B]',
+        'Text to synthesize: Saturn rings look ancient, yet they may be young.',
+        OUTPUT_DELIMITERS.cosyTimedScriptEnd,
+        'Hope this helps!',
+      ].join('\n'),
+    );
+    assert.equal(resolvedBox2.hasBothFiles, true);
+    assert.equal(resolvedBox2.pairErrorFa, undefined);
+    assert.equal(
+      /Sure!|Hope this helps|COSYVOICE_TIMED_SCRIPT/.test(resolvedBox2.cosyVoiceScriptText),
+      false,
+    );
+    assert.ok(resolvedBox2.cosyVoiceScriptText.includes(codeB));
+
+    // 2. [breath] before punctuation does NOT cause dangling space mismatch in clean extraction or 2-file parity
+    const cosyWithBreathComma = [
+      '[00:00–00:08] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
+      `Instruction: ${codeB}`,
+      'Text to synthesize: Look closer [breath], and the math flips.',
+    ].join('\n');
+    const cleanRecovered = extractCleanScriptFromAiOutput(cosyWithBreathComma);
+    assert.equal(cleanRecovered.cleanText, 'Look closer, and the math flips.');
+    const breathParity = validateTwoFileNarrationConsistency(
+      cosyWithBreathComma,
+      'Look closer, and the math flips.',
+    );
+    assert.equal(breathParity.exactOrderedMatch, true);
+
+    // 3. Bold colon-inside SEO/Chapters/Tags/Hashtags + URL fragment #anchor ignored as hashtag
+    const cosyBoldBottom = [
+      '**Winning Title:** Young Rings Mystery',
+      '**Thumbnail Text:** YOUNG?',
+      '',
+      '[00:00–00:10] | Section: Hook | Code: [COSYVOICE B] | Speaker: **Mohsen** | Speed: **1.00x**',
+      `**Instruction:** ${codeB}`,
+      '**Text to synthesize:** Saturn rings are bright ice.',
+      '',
+      '**Description:** Read more at https://science.nasa.gov/saturn#rings-overview today. #Saturn #Space',
+      '**Chapters:**',
+      '00:00 Hook',
+      '00:10 Turn',
+      '00:25 Close',
+      '**Tags:** saturn rings, cassini, nasa, space, ice',
+      '**Hashtags:** #Saturn #Cassini',
+    ].join('\n');
+    const boldBottomAudit = validateTwoFileNarrationConsistency(
+      cosyBoldBottom,
+      'Saturn rings are bright ice.',
+    );
+    assert.equal(
+      boldBottomAudit.issues.some((i) => i.id === 'missing-top-or-bottom-layout'),
+      false,
+    );
+    assert.equal(
+      boldBottomAudit.issues.some((i) => i.id === 'cosy-speaker-mismatch'),
+      false,
+    );
+    assert.equal(
+      boldBottomAudit.issues.some((i) => i.id === 'cosy-speed-mismatch'),
+      false,
+    );
+    // 2 tags in Hashtags + 2 inline in Description (#overview from URL must NOT count!) = 4 <= 5
+    assert.equal(
+      boldBottomAudit.issues.some((i) => i.id === 'seo-hashtags-cap-exceeded'),
+      false,
+    );
+    // Bold Chapters: block WAS parsed (00:10 and 00:25 have no body section, confirming parser ran)
+    assert.equal(
+      boldBottomAudit.issues.some((i) => i.id === 'chapter-body-mismatch'),
+      true,
+    );
+
+    // 4. Clean metadata leak detector catches bold colon-inside Instruction:/Text:/Title:
+    const leakAudit = validateTwoFileNarrationConsistency(
+      cosyWithBreathComma,
+      '**Instruction:** leaked\n**Winning Title:** leaked\nLook closer, and the math flips.',
+    );
+    assert.equal(
+      leakAudit.issues.some((i) => i.id === 'clean-metadata-leak'),
+      true,
+    );
+
+    // 5. Stage D auto-detects bold/short CosyVoice variant and honors selectedThumbnailVisual / selectedOpeningCode alone
+    const stageDBold = buildScriptAuditRequestPackage({
+      projectId: 'proj_v15',
+      topic: 'Saturn Rings',
+      scriptText: `**Instruction:** ${codeB}\n**Text:** Ice particles drift around Saturn.`,
+      prefs: {
+        mode: 'long',
+        longLength: '12-15m',
+        pillar: 'defies_expectations',
+        narrativeMode: 'investigation',
+        productionLevel: 'standard',
+        tone: 'casual',
+        audienceDepth: 'broad',
+        workflow: 'single',
+        selectedThumbnailVisual: 'Split cutaway of Saturn ring ice particles',
+        updatedAt: Date.now(),
+      },
+      requestId: 'aud_v15',
+      createdAt: '2026-12-31T14:00:00.000Z',
+    });
+    assert.match(stageDBold.content, /Submitted Script Variant\*\*: `cosyvoice_timed`/);
+    assert.match(stageDBold.content, /## Creative & Packaging Lock/);
+    assert.match(stageDBold.content, /Split cutaway of Saturn ring ice particles/);
+
+    // 6. Tragic exported standalone reference files exclude playful wording, laughter, I, and J
+    const tragicIdExport = buildChannelIdentityExportText({
+      pillar: 'defies_expectations',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      isSensitiveTragedy: true,
+    });
+    assert.equal(/Playful When Appropriate/i.test(tragicIdExport), false);
+    assert.match(tragicIdExport, /Sober & Respectful/);
+
+    const tragicCosyExport = buildCosyVoiceExportText(['A', 'I', 'J', 'G'], {
+      isSensitiveTragedy: true,
+    });
+    assert.equal(/### I —|### J —/i.test(tragicCosyExport), false);
+    assert.match(tragicCosyExport, /AVOID I and J in tragic episodes/);
+    assert.match(tragicCosyExport, /ZERO \[laughter\]/);
   });
 })();

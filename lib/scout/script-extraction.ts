@@ -557,6 +557,10 @@ function sanitizeCleanTtsText(raw: string): { text: string; strippedCount: numbe
       .replace(BARE_LINE_START_TIMESTAMP_RANGE_RE, '')
       .replace(TIMESTAMP_RANGE_GLOBAL_RE, ' ')
       .replace(/\[\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]/g, ' ')
+      .replace(
+        new RegExp(`([ \\t]*)(?:${CLEAN_TTS_INLINE_TAG_RE.source})([ \\t]*)(?=[,.!?;:])`, 'gi'),
+        '',
+      )
       .replace(CLEAN_TTS_INLINE_TAG_RE, ' ')
       .replace(CLEAN_TTS_HTML_TAG_RE, '')
       .replace(/\*{2,}/g, '')

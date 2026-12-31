@@ -182,9 +182,10 @@ export function resolveTwoFileAuditPair(
           'کادر دوم (`CosyVoice`) هدرهای معتبر `Instruction:` و `Text to synthesize:` را ندارد. مطمئن شوید فایل کامل `cosyvoice_production_script.txt` را جای‌گذاری کرده‌اید.',
       };
     }
+    const cosyPair = extractCosyVoiceTimedScriptFromAiOutput(pairTrim);
     return {
       cleanScriptText: cleanPrimary.cleanText || primaryTrim,
-      cosyVoiceScriptText: hydrateCosyVoiceInstructions(pairTrim).text,
+      cosyVoiceScriptText: cosyPair.text || hydrateCosyVoiceInstructions(pairTrim).text,
       hasBothFiles: true,
     };
   }

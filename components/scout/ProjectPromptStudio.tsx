@@ -64,6 +64,7 @@ import {
   COSYVOICE_META,
   NARRATIVE_MODES,
   PRODUCTION_LEVELS,
+  SENSITIVE_TRAGEDY_GUARD_RE,
   type ProductionLevelId,
   type ResolvedChannelPillarId,
   type ResolvedNarrativeModeId,
@@ -692,7 +693,7 @@ export function ProjectPromptStudio({
     if (!trimmedMain) return '';
     const pair = resolveTwoFileAuditPair(trimmedMain, effectivePairText);
     return computeScriptContentHash(
-      pair.hasBothFiles ? pair.cleanScriptText : trimmedMain,
+      pair.hasBothFiles ? pair.cleanScriptText : pair.cosyVoiceScriptText || trimmedMain,
       pair.hasBothFiles ? pair.cosyVoiceScriptText : '',
     );
   }, [scriptCheckInput, effectivePairText]);
@@ -712,7 +713,8 @@ export function ProjectPromptStudio({
       activeExternalScriptAudit,
       resolved
         ? {
-            cleanScriptText: resolved.cleanScriptText || trimmedMain,
+            cleanScriptText:
+              resolved.cleanScriptText || (resolved.cosyVoiceScriptText ? undefined : trimmedMain),
             cosyVoiceScriptText: resolved.cosyVoiceScriptText || undefined,
           }
         : undefined,
@@ -1182,7 +1184,9 @@ export function ProjectPromptStudio({
               activeExternalScriptAudit,
               pair
                 ? {
-                    cleanScriptText: pair.cleanScriptText || latestMainScript,
+                    cleanScriptText:
+                      pair.cleanScriptText ||
+                      (pair.cosyVoiceScriptText ? undefined : latestMainScript),
                     cosyVoiceScriptText: pair.cosyVoiceScriptText || undefined,
                   }
                 : undefined,
@@ -1271,7 +1275,9 @@ export function ProjectPromptStudio({
               activeExternalScriptAudit,
               pair
                 ? {
-                    cleanScriptText: pair.cleanScriptText || latestMainScript,
+                    cleanScriptText:
+                      pair.cleanScriptText ||
+                      (pair.cosyVoiceScriptText ? undefined : latestMainScript),
                     cosyVoiceScriptText: pair.cosyVoiceScriptText || undefined,
                   }
                 : undefined,
@@ -1279,15 +1285,30 @@ export function ProjectPromptStudio({
             );
           })()
         : filteredExternalFixPrompt;
+    const isTragicExport = SENSITIVE_TRAGEDY_GUARD_RE.test(
+      [
+        resolvedProjectCopy.topic,
+        resolvedProjectCopy.brief,
+        project.name,
+        project.description,
+        selectedAngle,
+        selectedOpeningHook,
+      ]
+        .filter(Boolean)
+        .join(' '),
+    );
     const content =
       kind === 'identity'
         ? buildChannelIdentityExportText({
             pillar: activeBuilt.resolvedPillar.id,
             narrativeMode: activeBuilt.resolvedNarrativeMode.id,
             productionLevel: activeBuilt.resolvedProductionLevel.id,
+            isSensitiveTragedy: isTragicExport,
           })
         : kind === 'cosyvoice'
-          ? buildCosyVoiceExportText(activeBuilt.embeddedCosyVoiceCodes)
+          ? buildCosyVoiceExportText(activeBuilt.embeddedCosyVoiceCodes, {
+              isSensitiveTragedy: isTragicExport,
+            })
           : kind === 'cosyTimed'
             ? (latestCosyTimedExtraction?.text ?? '')
             : kind === 'clean'
@@ -1465,13 +1486,16 @@ export function ProjectPromptStudio({
       return;
     }
     const { cleanScriptText, cosyVoiceScriptText, hasBothFiles } = resolvedPair;
+    const singleFileCosy = !hasBothFiles && cosyVoiceScriptText.trim().length > 0;
     const contentHash = computeScriptContentHash(
-      hasBothFiles ? cleanScriptText : text,
+      hasBothFiles ? cleanScriptText : singleFileCosy ? cosyVoiceScriptText : text,
       hasBothFiles ? cosyVoiceScriptText : '',
     );
     const auditPayloadText = hasBothFiles
       ? `${cleanScriptText}\n\n=== COSYVOICE PRODUCTION SCRIPT ===\n${cosyVoiceScriptText}`
-      : text;
+      : singleFileCosy
+        ? cosyVoiceScriptText
+        : text;
     const unifiedAuditTopic = resolvedProjectCopy.topic;
     const unifiedAuditBrief = resolvedProjectCopy.brief;
     const nextFingerprint = computeResearchIdentityFingerprintFromPrefs({

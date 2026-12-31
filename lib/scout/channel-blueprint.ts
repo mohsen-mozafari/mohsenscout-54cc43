@@ -1534,6 +1534,7 @@ export function buildChannelIdentityExportText(params: {
   pillar: ResolvedChannelPillarId;
   narrativeMode: ResolvedNarrativeModeId;
   productionLevel: ProductionLevelId;
+  isSensitiveTragedy?: boolean;
 }): string {
   return buildOptimizedChannelIdentityMasterText(params).replace(
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — FULL OPTIMIZED)',
@@ -1543,26 +1544,40 @@ export function buildChannelIdentityExportText(params: {
 
 export function buildCosyVoiceExportText(
   activeCodes?: readonly CosyVoiceInstructionCode[],
+  options?: { isSensitiveTragedy?: boolean },
 ): string {
+  const isSensitiveTragedy = options?.isSensitiveTragedy === true;
   if (!activeCodes || activeCodes.length === 0) {
-    return buildOptimizedCosyVoiceMasterText().replace(
+    return buildOptimizedCosyVoiceMasterText(undefined, { isSensitiveTragedy }).replace(
       `## MASTER REFERENCE 2 — COSYVOICE 3 VOICE-DELIVERY MASTER (${COSYVOICE_META.version} — FULL A–Q)`,
       `# CosyVoice 3 Channel Voice Master — ${COSYVOICE_META.version}`,
     );
   }
-  const entries = COSYVOICE_INSTRUCTIONS.filter((i) => activeCodes.includes(i.code));
+  const entries = COSYVOICE_INSTRUCTIONS.filter(
+    (i) =>
+      activeCodes.includes(i.code) && !(isSensitiveTragedy && (i.code === 'I' || i.code === 'J')),
+  );
+  const testTags = isSensitiveTragedy
+    ? COSYVOICE_META.testRequiredTokenizerTags.filter((t) => !/laughter/i.test(t))
+    : COSYVOICE_META.testRequiredTokenizerTags;
   return [
     `# CosyVoice 3 Channel Voice Master — ${COSYVOICE_META.version}`,
     `Runtime: ${COSYVOICE_META.runtime}`,
     `Speaker: ${COSYVOICE_META.speaker} | Mode: ${COSYVOICE_META.mode} | Speed: ${COSYVOICE_META.speed}`,
     `Settings: ${COSYVOICE_META.settingsNote}`,
     `Golden Rule: ${COSYVOICE_META.goldenRule}`,
-    'DO NOT use [PAUSE] inside Text to synthesize (may be read aloud). Confirmed inline tokens: [breath], [laughter], <strong>short phrase</strong>.',
-    `Test locally in GGUF/C++ BEFORE production before using unverified tokenizer tags: ${COSYVOICE_META.testRequiredTokenizerTags.join(', ')}.`,
+    isSensitiveTragedy
+      ? 'DO NOT use [PAUSE] inside Text to synthesize (may be read aloud). TRAGIC TOPIC OVERRIDE: ZERO [laughter], <laughter>, or dry wit/playful tone; AVOID codes I and J. Confirmed inline tokens: [breath], <strong>short phrase</strong>.'
+      : 'DO NOT use [PAUSE] inside Text to synthesize (may be read aloud). Confirmed inline tokens: [breath], [laughter], <strong>short phrase</strong>.',
+    `Test locally in GGUF/C++ BEFORE production before using unverified tokenizer tags: ${testTags.join(', ')}.`,
     'Disclosure Note: Self-voice clone alone + stylized 2D graphics normally need no AI disclosure; realistic synthetic scenes, altered real footage, simulated real-person speech, or prominent AI music DO require YouTube Studio Altered/Synthetic Content disclosure (live-verify current Studio policy before upload).',
     '',
     '## Section-to-Code Guide',
-    ...COSYVOICE_SECTION_MAP_EN.map((line) => `- ${line}`),
+    ...COSYVOICE_SECTION_MAP_EN.map((line) =>
+      isSensitiveTragedy && /\bI or J\b/.test(line)
+        ? '- Brief dry humor: AVOID I and J in tragic episodes — use sober delivery (A, G, M, or O)'
+        : `- ${line}`,
+    ),
     '',
     '## Ready-to-Copy Instructions',
     ...entries.flatMap((e) => [`### ${e.code} — ${e.useForEn}`, e.enInstruction, '']),

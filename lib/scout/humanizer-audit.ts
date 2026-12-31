@@ -239,8 +239,11 @@ const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> =
     regex: /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/g,
   },
   { label: '[COSYVOICE X]', regex: /\[COSYVOICE\s+[A-Z0-9]+\]/gi },
-  { label: 'Instruction:', regex: /^\s*Instruction\s*:/gim },
-  { label: 'Text to synthesize:', regex: /^\s*Text to synthesize\s*:/gim },
+  { label: 'Instruction:', regex: /^\s*\*{0,2}Instruction\*{0,2}\s*:\*{0,2}/gim },
+  {
+    label: 'Text to synthesize:',
+    regex: /^\s*\*{0,2}Text(?:\s+to\s+synthesize)?\*{0,2}\s*:\*{0,2}/gim,
+  },
   {
     label: 'Visual/SFX/Cue tag',
     regex:
@@ -268,7 +271,7 @@ const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> =
   {
     label: 'Packaging/SEO/Producer header',
     regex:
-      /^\s*(?:[*_]{0,2}|#{1,4}\s*)?(?:Title|Winning Title|Thumbnail|Thumbnail Text|Thumbnail Visual|Description|YouTube Description|SEO Description|SEO Keywords?|Primary SEO Keyword|Keywords?|Chapters|Tags|Hashtags|Pinned Comment|Alternate Titles?|SEO Package|Speaker|Speed|Code|Section|Notes?(?:\s+for\s+[a-z][a-z0-9 _-]*)?|Producer\s+Notes?|Production\s+Notes?|Editor(?:'s|’s)?\s+Notes?|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log)\s*(?:[*_]{0,2})\s*:/gim,
+      /^\s*(?:[*_]{0,2}|#{1,4}\s*)?(?:Title|Winning Title|Thumbnail|Thumbnail Text|Thumbnail Visual|Description|YouTube Description|SEO Description|SEO Keywords?|Primary SEO Keyword|Keywords?|Chapters|Tags|Hashtags|Pinned Comment|Alternate Titles?|SEO Package|Speaker|Speed|Code|Section|Notes?(?:\s+for\s+[a-z][a-z0-9 _-]*)?|Producer\s+Notes?|Production\s+Notes?|Editor(?:'s|’s)?\s+Notes?|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log)[*_]{0,2}\s*:\s*[*_]{0,2}/gim,
   },
 ];
 
@@ -283,12 +286,22 @@ function parseClockToSeconds(raw: string): number | undefined {
   return undefined;
 }
 
+function cleanHeaderMetaValue(value?: string): string | undefined {
+  const cleaned = value
+    ?.trim()
+    .replace(/^\*{1,2}|\*{1,2}$/g, '')
+    .trim();
+  return cleaned || undefined;
+}
+
 function parseHeaderSpeakerSpeed(line: string): { speaker?: string; speed?: string } {
   const speakerMatch = line.match(/\bSpeaker\s*:\s*([^|\n]+)/i);
   const speedMatch = line.match(/\bSpeed\s*:\s*([^|\n]+)/i);
+  const speaker = cleanHeaderMetaValue(speakerMatch?.[1]);
+  const speed = cleanHeaderMetaValue(speedMatch?.[1]);
   return {
-    ...(speakerMatch?.[1]?.trim() ? { speaker: speakerMatch[1].trim() } : {}),
-    ...(speedMatch?.[1]?.trim() ? { speed: speedMatch[1].trim() } : {}),
+    ...(speaker ? { speaker } : {}),
+    ...(speed ? { speed } : {}),
   };
 }
 
@@ -586,7 +599,14 @@ function isCosyInstructionValid(code: string, instruction: string, allowBrief: b
 function normalizeForExactSpokenComparison(raw: string): string {
   return raw
     .replace(/\r\n?/g, '\n')
-    .replace(COSY_NON_SPOKEN_TAG_RE, ' ')
+    .replace(
+      new RegExp(`([ \\t]*)(?:${COSY_NON_SPOKEN_TAG_RE.source})([ \\t]*)(?=[,.!?;:])`, 'gi'),
+      '',
+    )
+    .replace(
+      new RegExp(`([ \\t]*)(?:${COSY_NON_SPOKEN_TAG_RE.source})([ \\t]*)`, 'gi'),
+      (_m, pre: string, post: string) => (pre || post ? ' ' : ''),
+    )
     .replace(/<\/?(?:strong|laughter)>/gi, '')
     .replace(/\s+/g, ' ')
     .trim();
@@ -1022,21 +1042,20 @@ export function validateTwoFileNarrationConsistency(
   }
 
   const hasTopTitle =
-    /^(?:[-*•]\s*)?(?:\*\*)?(?:Winning\s+Title|Title)(?:\s*\([^)]*\))?\s*:?(?:\*\*)?\s*[:-]?\s*\S/im.test(
+    /^(?:[-*•]\s*)?(?:\*\*)?(?:Winning\s+Title|Title)(?:\s*\([^)]*\))?\*{0,2}\s*:\*{0,2}\s*\S/im.test(
       unwrappedCosy,
     ) || /(?:Winning\s+Title|Title)[^\n:]{0,20}:\s*\S/i.test(unwrappedCosy);
   const hasTopThumb =
-    /^(?:[-*•]\s*)?(?:\*\*)?Thumbnail(?:\s+(?:Text|Visual|Concept))?(?:\s*\([^)]*\))?\s*:?(?:\*\*)?\s*[:-]?\s*\S/im.test(
+    /^(?:[-*•]\s*)?(?:\*\*)?Thumbnail(?:\s+(?:Text|Visual|Concept))?(?:\s*\([^)]*\))?\*{0,2}\s*:\*{0,2}\s*\S/im.test(
       unwrappedCosy,
     ) || /Thumbnail(?:\s+(?:Text|Visual|Concept))?[^\n:]{0,30}:\s*\S/i.test(unwrappedCosy);
   const hasTopPackaging = hasTopTitle && hasTopThumb;
   const hasBottomDesc =
-    /^(?:[-*•]\s*)?(?:\*\*)?(?:YouTube\s+)?Description(?:\s*\([^)]*\))?\s*:?(?:\*\*)?/im.test(
+    /^(?:[-*•]\s*)?(?:\*\*)?(?:YouTube\s+|SEO\s+)?Description(?:\s*\([^)]*\))?\*{0,2}\s*:\*{0,2}/im.test(
       unwrappedCosy,
     );
-  const hasBottomChapters = /(?:^(?:[-*•]\s*)?(?:\*\*)?Chapters?\s*:|^\s*00:00\b)/im.test(
-    unwrappedCosy,
-  );
+  const hasBottomChapters =
+    /(?:^(?:[-*•]\s*)?(?:\*\*)?Chapters?\*{0,2}\s*:\*{0,2}|^\s*00:00\b)/im.test(unwrappedCosy);
   const hasBottomSeo = hasBottomDesc && hasBottomChapters;
   if (sections.length > 0 && (!hasTopPackaging || !hasBottomSeo)) {
     const missingParts = [
@@ -1057,7 +1076,7 @@ export function validateTwoFileNarrationConsistency(
 
   // Enforce YouTube Tags (<= 5 & <= 500 chars) and Hashtags (<= 5; >60 across Description + Hashtags invalidates all hashtags)
   const tagsLineMatch = unwrappedCosy.match(
-    /^\s*(?:[-*•]\s*)?(?:\*\*)?Tags?(?:\s*\([^)]*\))?(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+)$/im,
+    /^\s*(?:[-*•]\s*)?(?:\*\*)?Tags?(?:\s*\([^)]*\))?\*{0,2}\s*:\s*\*{0,2}\s*(.+)$/im,
   );
   if (tagsLineMatch?.[1]) {
     const rawTagsStr = tagsLineMatch[1].trim();
@@ -1088,12 +1107,13 @@ export function validateTwoFileNarrationConsistency(
   }
 
   const descBlockMatch = unwrappedCosy.match(
-    /(?:^|\n)\s*(?:[-*•]\s*)?(?:\*\*)?(?:YouTube\s+|SEO\s+)?Description(?:\s*\([^)]*\))?(?:\*\*)?\s*:\s*([\s\S]*?)(?=\n\s*(?:[-*•]\s*)?(?:\*\*)?(?:Chapters?|Tags?|Hashtags?|Pinned\s+Comment|Sources?|References?|Compact\s+Production|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log|===|---)\s*(?::|\n)|$)/im,
+    /(?:^|\n)\s*(?:[-*•]\s*)?(?:\*\*)?(?:YouTube\s+|SEO\s+)?Description(?:\s*\([^)]*\))?\*{0,2}\s*:\*{0,2}\s*([\s\S]*?)(?=\n\s*(?:[-*•]\s*)?(?:\*\*)?(?:Chapters?|Tags?|Hashtags?|Pinned\s+Comment|Sources?|References?|Compact\s+Production|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log|===|---)\*{0,2}\s*(?::|\n)|$)/im,
   );
+  const descWithoutUrls = (descBlockMatch?.[1] ?? '').replace(/https?:\/\/\S+/gi, ' ');
   const descInlineHashtags =
-    descBlockMatch?.[1]?.match(/#(?=[a-z0-9_\p{L}]*[a-z_\p{L}])[a-z0-9_\p{L}]+/giu) ?? [];
+    descWithoutUrls.match(/#(?=[a-z0-9_\p{L}]*[a-z_\p{L}])[a-z0-9_\p{L}]+/giu) ?? [];
   const hashtagsLineMatch = unwrappedCosy.match(
-    /^\s*(?:[-*•]\s*)?(?:\*\*)?Hashtags?(?:\s*\([^)]*\))?(?:\*\*)?\s*:\s*(?:\*\*)?\s*(.+)$/im,
+    /^\s*(?:[-*•]\s*)?(?:\*\*)?Hashtags?(?:\s*\([^)]*\))?\*{0,2}\s*:\s*\*{0,2}\s*(.+)$/im,
   );
   const rawHashtagLine = hashtagsLineMatch?.[1]?.trim() ?? '';
   const lineHashMatches = rawHashtagLine ? rawHashtagLine.match(/#[^\s,;#]+/g) : null;
@@ -1287,7 +1307,7 @@ export function validateTwoFileNarrationConsistency(
 
   // Verify BODY vs BOTTOM Chapters timestamp alignment & YouTube chapter rules when a Chapters: block exists
   const chaptersSectionMatch = unwrappedCosy.match(
-    /(?:^|\n)\s*(?:[-*•]\s*)?(?:\*\*)?Chapters?(?:\s*\([^)]*\))?(?:\*\*)?\s*:\s*\n([\s\S]{1,2500})/i,
+    /(?:^|\n)\s*(?:[-*•]\s*)?(?:\*\*)?Chapters?(?:\s*\([^)]*\))?\*{0,2}\s*:\*{0,2}\s*\n([\s\S]{1,2500})/i,
   );
   if (chaptersSectionMatch?.[1]) {
     const chapterLines = chaptersSectionMatch[1].split('\n');
