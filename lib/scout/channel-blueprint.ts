@@ -404,7 +404,7 @@ export const SENSITIVE_TRAGEDY_GUARD_RE =
   /\b(apollo 1|challenger|columbia|disaster|tragedy|fatal|crew lost|lost their lives|loss of life|lose their lives|perish|victims|memorial|mourning|death toll|died|extinction)\b|فاجعه|مرگ|کشته‌شد|انقراض/i;
 
 export const ESA_WEBB_LICENSE_GUARD_RE =
-  /\b(esa|esa\/webb|esawebb|euclid|juice|ariel|gaia)\b|esawebb\.org|esa\.int/i;
+  /\b(esa\/webb|esa-webb|esawebb|euclid|juice|ariel|gaia|cc by-sa 3\.0 igo)\b|esawebb\.org|esa\.int|\besa\s+(?:image|imagery|photo|video|footage|credit|attribution|license|cc\s*by)\b/i;
 
 export interface PillarDetectionResult {
   id: ResolvedChannelPillarId;
@@ -1279,11 +1279,13 @@ export function buildOptimizedChannelIdentityMasterText(params: {
   narrativeMode: ResolvedNarrativeModeId;
   productionLevel: ProductionLevelId;
   includeTopicGate?: boolean;
+  isSensitiveTragedy?: boolean;
 }): string {
   const pillarMeta = getChannelPillarMeta(params.pillar);
   const modeMeta = getNarrativeModeMeta(params.narrativeMode);
   const levelMeta = getProductionLevelMeta(params.productionLevel);
   const includeTopicGate = params.includeTopicGate !== false;
+  const isSensitiveTragedy = params.isSensitiveTragedy === true;
   return [
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — FULL OPTIMIZED)',
     "**HOW TO USE THIS REFERENCE:** Write **Investigative Space-Science Entertainment** (`Show How We Know`) — Scientific at Its Core, Cinematic in Experience, Playful When Appropriate; never a dry lecture. Follow `Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding`, ground claims with everyday analogies, and separate `What We Know | What It Means | What We Still Don't Know`.",
@@ -1298,7 +1300,7 @@ export function buildOptimizedChannelIdentityMasterText(params: {
     `- **Mode:** **${modeMeta.enLabel}** — ${modeMeta.enDirective} *(Flexible, not a factory template; no fake competing hypotheses.)*`,
     `- **Scope:** **${levelMeta.enLabel}** — ${levelMeta.enDirective} *(Pilot #1 = Standard; equal rigor across tiers.)*`,
     `- **Evidence & Sources:** Priority: peer-reviewed/raw data > NASA/ESA/JPL/STScI/ESO/SETI/university > mission brief > science media (context only).`,
-    `- **2D Visuals & Humor:** 3 visual languages — Evidence (real footage/data), Explanation (custom 2D vector diagrams/scale/cutaways via Cavalry/Natron/Affinity/Filmora/Audacity — NO 3D dependency), Cinematic Reconstruction. No fixed footage ratio; NO fixed color palette; TV-readable overlays (non-spoken): ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **Humor:** Gentle, earned wit only (NO fixed joke quota; NEVER mock people or joke in tragic topics).`,
+    `- **2D Visuals & Humor:** 3 visual languages — Evidence (real footage/data), Explanation (custom 2D vector diagrams/scale/cutaways via Cavalry/Natron/Affinity/Filmora/Audacity — NO 3D dependency), Cinematic Reconstruction. No fixed footage ratio; NO fixed color palette; TV-readable overlays (non-spoken): ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}. **Humor:** ${isSensitiveTragedy ? 'ZERO wit, humor, jokes, or sarcastic asides in this tragic episode.' : 'Gentle, earned wit only (NO fixed joke quota; NEVER mock people or joke in tragic topics).'}`,
     `- **Ledger, Licensing & Policy:** **11-item Claim–Evidence Ledger** for core claims/title promises/disputes. Per-asset **Asset & License Log** mandatory. **ESA general terms exclude commercial/entertainment use** unless \`CC BY-SA 3.0 IGO\`; **ESA/Webb** \`CC BY 4.0\` requires visible on-screen/end-credit attribution (description alone insufficient; excludes logos/music/code/persons). Verify current commercial TTS/music plans, live **Inauthentic Content**, **Altered/Synthetic Content** disclosure, and **EDSA** framing (embedded notes = starting baselines only; always follow today's verified rules). **Pre-Publish QC:** 10–15 min continuous voice check, native English editor review, Natron export check. Error protocol: re-verify, update description + pinned comment, trim/re-upload if core claim breaks.`,
     ...(!includeTopicGate ? ['', CHANNEL_VOICE_ANCHOR_EN] : []),
     ...(includeTopicGate
@@ -1320,6 +1322,9 @@ export function buildOptimizedCosyVoiceMasterText(
   const isSensitiveTragedy = options?.isSensitiveTragedy === true;
   const activeSet = hasFilter ? new Set<CosyVoiceInstructionCode>(activeCodes) : null;
   const instructionLines = COSYVOICE_INSTRUCTIONS.map((e) => {
+    if (isSensitiveTragedy && e.code === 'J') {
+      return `- **[COSYVOICE J — AVOID IN TRAGIC EPISODES]:** Do NOT use warm smile or amused wonder in tragic/fatal episodes; use sober, respectful delivery (\`A\`, \`G\`, \`M\`, or \`O\`) instead.`;
+    }
     if (!activeSet || activeSet.has(e.code)) {
       return `- **[COSYVOICE ${e.code} — ${e.useForEn}]:** ${e.enInstruction}`;
     }
@@ -1372,15 +1377,17 @@ export function buildCompactChannelIdentityMasterText(params: {
   pillar: ResolvedChannelPillarId;
   narrativeMode: ResolvedNarrativeModeId;
   productionLevel: ProductionLevelId;
+  isSensitiveTragedy?: boolean;
 }): string {
   const pillarMeta = getChannelPillarMeta(params.pillar);
   const modeMeta = getNarrativeModeMeta(params.narrativeMode);
   const levelMeta = getProductionLevelMeta(params.productionLevel);
+  const isSensitiveTragedy = params.isSensitiveTragedy === true;
   return [
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — COMPACT CORE)',
     `**HOW TO USE THIS REFERENCE:** ${CHANNEL_IDENTITY.niche} — **${CHANNEL_IDENTITY.positioning}** (\`${CHANNEL_IDENTITY.editorialRule}\`) — Scientific at Its Core, Cinematic in Experience, Playful When Appropriate; never a textbook or internal-label dump.`,
     `- **Identity & Boundaries:** ${CHANNEL_IDENTITY.workingName} | ${CHANNEL_IDENTITY.promise} | Audience: global curious non-specialists (family-safe, NO mascot, NO clickbait/conspiracy/UFO-belief/routine news; UAP physics-only). Never clone Kurzgesagt, Astrum, SEA, PBS Space Time, Melodysheep, Cool Worlds, or Anton Petrov.`,
-    `- **Channel-Wide Portfolio Context (~75% evergreen / ~25% timely across ALL uploads, NOT per video) & This Single Video's Active Brief:** Pillar **${pillarMeta.enLabel}** (${pillarMeta.enDirective}) · Mode **${modeMeta.enLabel}** · Scope **${levelMeta.enLabel}**. Values: ${CHANNEL_IDENTITY.coreValues.join(', ')} + **${CHANNEL_IDENTITY.epistemicStandard}**. Dry earned wit only (zero fixed quota; NEVER in tragedy).`,
+    `- **Channel-Wide Portfolio Context (~75% evergreen / ~25% timely across ALL uploads, NOT per video) & This Single Video's Active Brief:** Pillar **${pillarMeta.enLabel}** (${pillarMeta.enDirective}) · Mode **${modeMeta.enLabel}** · Scope **${levelMeta.enLabel}**. Values: ${CHANNEL_IDENTITY.coreValues.join(', ')} + **${CHANNEL_IDENTITY.epistemicStandard}**. ${isSensitiveTragedy ? 'ZERO wit, humor, or jokes in this tragic episode.' : 'Dry earned wit only (zero fixed quota; NEVER in tragedy).'}`,
     `- **Arc & Sources:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | Separate **${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}**. Priority: peer-reviewed/raw > NASA/ESA/JPL/STScI/ESO/SETI > mission brief > news context only.`,
     `- **2D Visuals & Licensing:** Cinematic + 2D animation (DO NOT lock a fixed color palette; overlays: ${CHANNEL_IDENTITY.evidenceOverlays.map((t) => `\`[${t}]\``).join(', ')}). **ESA general terms exclude commercial/entertainment use without permission unless \`CC BY-SA 3.0 IGO\`**; **ESA/Webb \`CC BY 4.0\`** needs visible on-screen/end-credit attribution (excludes logos/music/code/identifiable persons).`,
     `- **Live Policy/SEO:** Verify **Inauthentic Content** (noun-swap test), **Altered/Synthetic Content** disclosure, **EDSA**, commercial TTS/music & live YouTube SEO before upload (embedded notes = starting baselines only; follow today's verified rules).`,
@@ -1449,6 +1456,7 @@ export function buildChannelAndCosyVoiceBlock(params: {
         pillar: params.pillar,
         narrativeMode: params.narrativeMode,
         productionLevel: params.productionLevel,
+        isSensitiveTragedy: params.isSensitiveTragedy,
       }),
     );
   } else {
@@ -1459,6 +1467,7 @@ export function buildChannelAndCosyVoiceBlock(params: {
         narrativeMode: params.narrativeMode,
         productionLevel: params.productionLevel,
         includeTopicGate: !isLockedScriptMode,
+        isSensitiveTragedy: params.isSensitiveTragedy,
       }),
     );
   }
@@ -1540,9 +1549,13 @@ export function buildCosyVoiceExportText(
   ].join('\n');
 }
 
-export function buildSharedExactConstraintsText(mode: 'long' | 'short' = 'long'): string {
+export function buildSharedExactConstraintsText(
+  mode: 'long' | 'short' = 'long',
+  options?: { isSensitiveTragedy?: boolean },
+): string {
   const r = SHARED_SCRIPT_RULES;
   const isShort = mode === 'short';
+  const isSensitiveTragedy = options?.isSensitiveTragedy === true;
   return [
     `  - **Exact Numeric Pass-100 Constraints (Verified by Stage D External AI Script Audit):**`,
     `    - Spoken sentence length: target **${r.targetSentenceWordsMin}–${r.targetSentenceWordsMax} words**, hard preferred cap **${r.maxSpokenSentenceWords} words** (rare dense clause max ${r.criticalSentenceWords} words; split anything longer for clean CosyVoice breath!).`,
@@ -1562,7 +1575,7 @@ export function buildSharedExactConstraintsText(mode: 'long' | 'short' = 'long')
     `    - Rhetorical questions: max **${r.maxRhetoricalQuestionsPer150Words} per ~150 words** (never one per paragraph).`,
     `    - Natural contractions: REQUIRED in spoken English (\`it's, don't, doesn't, we're, that's, can't, wouldn't\`).`,
     `    - Bow-tie paragraph closers: keep **under ${Math.round(r.maxBowTieCloserRatio * 100)}%** of paragraphs ending with a neat summary/slogan sentence.`,
-    `    - Zero markdown (\`**\`, \`#\`, bullet symbols), zero raw URLs, zero parentheses \`(...)\`, zero filler \`um\`/\`uh\`, zero unspeakable symbols (\`~\`, \`10^\`, \`m/s^2\`, \`km/s\`, \`ly\`, \`-180C\`, \`3x\`, \`%\`, \`vs.\`, \`e.g.\`) inside spoken narration. If inline CosyVoice tokens are used, keep ONLY sparse \`[breath]\` / earned \`[laughter]\` or strictly balanced \`<strong>...</strong>\` — ZERO editing brackets (\`[B-ROLL]\`, \`[SFX]\`, \`[COSYVOICE X]\`, \`[PAUSE]\`).`,
+    `    - Zero markdown (\`**\`, \`#\`, bullet symbols), zero raw URLs, zero parentheses \`(...)\`, zero filler \`um\`/\`uh\`, zero unspeakable symbols (\`~\`, \`10^\`, \`m/s^2\`, \`km/s\`, \`ly\`, \`-180C\`, \`3x\`, \`%\`, \`vs.\`, \`e.g.\`) inside spoken narration. If inline CosyVoice tokens are used, keep ONLY sparse \`[breath]\`${isSensitiveTragedy ? ' (ZERO `[laughter]` in tragic episodes)' : ' / earned `[laughter]`'} or strictly balanced \`<strong>...</strong>\` — ZERO editing brackets (\`[B-ROLL]\`, \`[SFX]\`, \`[COSYVOICE X]\`, \`[PAUSE]\`).`,
     `    - Zero unhedged overclaims (*"100% certain"*, *"know for sure"*, *"definitely aliens"*, *"every scientist agrees"*, *"proves beyond a doubt"*).`,
   ].join('\n');
 }

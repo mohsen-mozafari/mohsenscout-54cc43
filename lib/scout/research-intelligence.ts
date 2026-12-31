@@ -509,6 +509,7 @@ export function clusterHookAndCommentGaps(
   let totalCommentsScanned = 0;
 
   for (const item of intel) {
+    if (!item || typeof item !== 'object') continue;
     const hookText = (item.openingHook ?? item.transcriptExcerpt ?? '').trim();
     if (hookText.length >= 16) {
       const pattern = classifyOpeningHook(hookText);

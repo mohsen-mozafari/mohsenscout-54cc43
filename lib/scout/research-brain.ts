@@ -1461,8 +1461,9 @@ export function synthesizeFourEngineBrain(params: {
 
   const allViComments: string[] = [];
   for (const vi of snapshot.videoIntelligence?.records ?? []) {
-    for (const c of vi.topComments ?? []) {
-      allViComments.push(c);
+    if (!vi || typeof vi !== 'object' || !Array.isArray(vi.topComments)) continue;
+    for (const c of vi.topComments) {
+      if (typeof c === 'string') allViComments.push(c);
     }
   }
   const audienceSignals = classifyAudienceComments(allViComments);

@@ -532,6 +532,7 @@ function sanitizeCleanTtsText(raw: string): { text: string; strippedCount: numbe
       continue;
     }
     const stripped = line
+      .replace(/[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, '')
       .replace(BARE_LINE_START_TIMESTAMP_RANGE_RE, '')
       .replace(TIMESTAMP_RANGE_GLOBAL_RE, ' ')
       .replace(/\[\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]/g, ' ')

@@ -360,6 +360,7 @@ function buildFullIdentitySection(params: {
   resolvedNarrativeMode?: ResolvedNarrativeModeId;
   resolvedProductionLevel?: ProductionLevelId;
   stageRole?: 'discovery' | 'script_audit';
+  isSensitiveTragedy?: boolean;
 }): string {
   const resolved = resolveIdentityContext(params);
   const stageRole = params.stageRole ?? 'discovery';
@@ -370,6 +371,7 @@ function buildFullIdentitySection(params: {
       narrativeMode: resolved.resolvedNarrative,
       productionLevel: resolved.productionLevel,
       includeTopicGate: stageRole !== 'script_audit',
+      isSensitiveTragedy: params.isSensitiveTragedy,
     }),
     '',
     `Active Creator Brief: Pillar=${getChannelPillarMeta(resolved.resolvedPillar).enLabel} | Narrative=${getNarrativeModeMeta(resolved.resolvedNarrative).enLabel} | Production Level=${getProductionLevelMeta(resolved.productionLevel).enLabel}`,
@@ -1627,16 +1629,16 @@ export function buildScriptAuditRequestPackage(params: {
     '1. **`perplexityNaturalness`:** Hunt predictable textbook phrasing and superficial synonym-swaps; detectors catch robotic skeletons.',
     '2. **`burstinessMacroCadence`:** Demand jagged human cadence (3–6w punches beside 15–22w lines, rare <=30w clauses); flag metronome runs and symmetric paragraphs.',
     '3. **`structuralAntiFingerprint` (`WP:AISIGNS` & RLHF Tells):** Catch **negative parallelisms** (*"not just X, but Y"*), **"Stack of No’s"** (*"No X. No Y. Just Z."*), **Rule of Three** stacks, puffery (*"testament/pivotal/quietly reshaped"*), trailing `-ing` tails, trailer aphorisms, bow-tie wrap symmetry, and em-dash overuse (`>2` per ~500w) or sterile flatness.',
-    '4. **`humanCreatorVoice`:** Require natural contractions, fresh physical analogies, thinking-out-loud reasoning, earned wit only when fitting (NEVER in tragedy per V2.1), zero throat-clearing (*"In this video/Welcome back/Let’s dive in"*), zero stock transitions (*"delve/furthermore/moreover/at its core/ultimately"*).',
+    `4. **\`humanCreatorVoice\`:** Require natural contractions, fresh physical analogies, thinking-out-loud reasoning, ${isSensitiveTragedy ? 'ZERO wit, humor, or jokes (tragic episode per V2.1)' : 'earned wit only when fitting (NEVER in tragedy per V2.1)'}, zero throat-clearing (*"In this video/Welcome back/Let’s dive in"*), zero stock transitions (*"delve/furthermore/moreover/at its core/ultimately"*).`,
     '5. **`antiTemplateMonetization` (Inauthentic Content):** Run the **noun-swap test** (could a factory swap the planet name for 50 clones?). Require an original investigative angle, topic-matched arc variety (not a rigid factory 5-act mold), transformative synthesis, and clean **EDSA** framing.',
     '6. **`disclosureAndLicensing`:** Check YouTube Studio **Altered/Synthetic Content** disclosure live (per Master Ref 2 baseline), **ESA `CC BY-SA 3.0 IGO` / ESA-Webb `CC BY 4.0`** visible credit (per Master Ref 1), and commercial voice/music plan.',
     '7. **`epistemicAndShowHowWeKnow`:** Separate `What We Know / What It Means / What We Still Don’t Know`. Name the real telescope/instrument/paper (no *"scientists say"*), preserve error bars/candidate labels, keep evidence tags non-spoken.',
-    '8. **`acousticProsodyCosyVoice`:** Enforce Master Ref 2 rules verbatim — every `Instruction:` matches one A–Q directive verbatim, ZERO `[PAUSE]`, balanced `<strong>`, flag unverified tokenizer tags listed in Master Ref 2, split long monotone blocks, flag **sibilant** clusters (`/s/ /sh/ /z/`), OOV pronunciations (`JWST`, `K2-18b`, `TRAPPIST-1`, `Sgr A*`), and raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`). Put DAW/EQ/ducking tips ONLY in `postProductionNotes[]`.',
+    '8. **`acousticProsodyCosyVoice`:** Enforce Master Ref 2 rules verbatim — every `Instruction:` matches one A–Q directive verbatim (note: `[COSYVOICE X]` shorthand is auto-expanded by the app on import; flag bare shorthand ONLY if it reaches final TTS unexpanded), ZERO `[PAUSE]`, balanced `<strong>`, flag unverified tokenizer tags listed in Master Ref 2, split long monotone blocks, flag **sibilant** clusters (`/s/ /sh/ /z/`), OOV pronunciations (`JWST`, `K2-18b`, `TRAPPIST-1`, `Sgr A*`), and raw symbols (`~`, `10^`, `km/s`, `%`, `vs.`). Put DAW/EQ/ducking tips ONLY in `postProductionNotes[]`.',
     '9. **`twoFileParityCleanliness`:** ' +
       (hasBothFiles
         ? 'Diff `clean_tts_script.txt` vs every `Text to synthesize:` block in `cosyvoice_production_script.txt` sentence-by-sentence (ignoring only approved inline CosyVoice tokens). Verify `cumulative spoken words ÷ ~152 WPM` timestamps and 1:1 BODY-to-BOTTOM chapter sync; report metadata leaks.'
         : 'Single file supplied: verify structural cleanliness, zero metadata leaks (`clean_tts`), or full TOP/BODY/BOTTOM layout + verbatim A–Q + `cumulative spoken words ÷ ~152 WPM` timestamps (`cosyvoice_timed`). Score `parityScore` accordingly.'),
-    '10. **`hookAndRetentionEnergy` (Ruthless YouTube Editor Pass):** Audit the **first 45 seconds** with maximum rigor (highest drop-off leverage). Diagnose **exact retention drop-off spots** (0–5s drag/missing Click Confirmation, 0–30s over-explaining, flat `AND THEN` lists instead of **`BUT / THEREFORE`** causal turns, dead chapter bridges, dual-coding violations where narration reads on-screen numbers verbatim, premature payoff before ~70%, flat midpoint without a flip, weak ending/missing binge bridge). Require **curiosity re-hooks every 60–90s** (long-form) or seamless loop (short-form). Verify **Title + Thumbnail (2–4w) + 0–5s Hook synergy**: zero verbatim title echo in the hook, breaks default viewer assumption immediately, and pays off its core promise at a clear beat. Flag fluff lines viewers swipe past — NEVER dull energy to pass detection.',
+    '10. **`hookAndRetentionEnergy` (Ruthless YouTube Editor Pass):** Audit the **first 45 seconds** with maximum rigor (highest drop-off leverage). Diagnose **exact retention drop-off spots** (0–5s drag/missing Click Confirmation, 0–30s over-explaining, flat `AND THEN` lists instead of **`BUT / THEREFORE`** causal turns, dead chapter bridges, dual-coding violations where narration reads on-screen numbers verbatim, premature payoff before ~70%, flat midpoint without a flip, weak ending/missing binge bridge). Require **curiosity re-hooks every 60–90s** (long-form) or seamless loop (short-form). Verify **Title + 3-Element Mobile-Safe Thumbnail (readable at 168px; 2–4w text max, focal + contrast + dark clean space) + 0–5s Hook synergy**: zero verbatim title echo in the hook, passes the **Dinner Table Test** (*"wait, how?"* for non-experts), breaks default viewer assumption immediately, and pays off its core promise at a clear beat. Flag fluff lines viewers swipe past — NEVER dull energy to pass detection.',
     '11. **`seoSpokenHierarchy`:** Live-check current official YouTube SEO rules first (embedded notes = starting baseline only — override if platform rules changed): spoken primary keyword in first 30–60s, keyword-front A/B title (`<60` chars), keyword in first 150 chars of description, optional synced `00:00` chapters, 3–5 tags (`<=500` chars), 3–5 hashtags (verify current cap live; baseline `>60` fails if unchanged).',
     '12. **`factAndUnitRigor`:** Cross-check numbers, dates, distances, masses, temperatures, radius vs diameter, and error bars; mark unverified claims `[NEEDS VERIFICATION]`.',
     '',
@@ -1673,6 +1675,7 @@ export function buildScriptAuditRequestPackage(params: {
       prefs: params.prefs,
       resolvedProductionLevel: resolvedIdentity.productionLevel,
       stageRole: 'script_audit',
+      isSensitiveTragedy,
     }),
     '',
     buildOptimizedCosyVoiceMasterText(undefined, {

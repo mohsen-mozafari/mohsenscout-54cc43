@@ -1015,6 +1015,7 @@ export function collectSnapshotUrls(
     }
   }
   for (const vi of snapshot.videoIntelligence?.records ?? []) {
+    if (!vi || typeof vi !== 'object') continue;
     if (isVideoExcluded(vi.videoId)) continue;
     if (vi.url) push(vi.url);
   }
@@ -1768,9 +1769,10 @@ export function formatFourEngineSnapshotForPrompt(
     Array.isArray(snapshot.videoIntelligence?.records) &&
     snapshot.videoIntelligence.records.length > 0
   ) {
-    const filteredVi = filterRejected(snapshot.videoIntelligence.records, (vi) =>
-      isVideoRejected(vi.videoId),
+    const validViRecords = snapshot.videoIntelligence.records.filter((vi) =>
+      Boolean(vi && typeof vi === 'object'),
     );
+    const filteredVi = filterRejected(validViRecords, (vi) => isVideoRejected(vi.videoId));
     if (filteredVi.length > 0) {
       lines.push(
         '',

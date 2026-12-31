@@ -1088,8 +1088,12 @@ export function mergeSnapshots(
 
   // Video Intelligence (dedupe by videoId, prefer captions)
   const viMap = new Map<string, VideoIntelligenceRecord>();
-  for (const v of prevSnap.videoIntelligence?.records ?? []) viMap.set(v.videoId, v);
+  for (const v of prevSnap.videoIntelligence?.records ?? []) {
+    if (!v || typeof v !== 'object' || typeof v.videoId !== 'string') continue;
+    viMap.set(v.videoId, v);
+  }
   for (const v of nextSnap.videoIntelligence?.records ?? []) {
+    if (!v || typeof v !== 'object' || typeof v.videoId !== 'string') continue;
     const existing = viMap.get(v.videoId);
     viMap.set(v.videoId, existing ? mergeVideoIntelRecord(existing, v) : v);
   }
