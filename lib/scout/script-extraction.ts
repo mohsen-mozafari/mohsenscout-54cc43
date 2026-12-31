@@ -33,7 +33,7 @@ const TIMESTAMP_RANGE_GLOBAL_RE =
 const BARE_LINE_START_TIMESTAMP_RANGE_RE =
   /^\s*\d{1,2}:\d{2}(?::\d{2})?\s*[–—-]\s*\d{1,2}:\d{2}(?::\d{2})?\s*/;
 const CLEAN_TTS_METADATA_LINE_RE =
-  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log|Sources?|References?)\s*:\s*\S/i;
+  /^(?:[*_]{0,2}|#{1,4}\s*)?(?:Winning\s+Title|Alternate\s+Titles?|Title|Thumbnail(?:\s+(?:Text|Visual|Concept))?|YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log|Sources?|References?|Speaker|Speed|Code|Section)[*_]{0,2}\s*:\s*[*_]{0,2}\s*\S/i;
 
 const EDITING_CUE_RE =
   /\[(?:B-ROLL|ON-SCREEN\s*TEXT|SFX|PAUSE|MUSIC\s*SHIFT|PATTERN\s*INTERRUPT|EVIDENCE\s*OVERLAY|COSYVOICE|INSTRUCTION|OBSERVED\s*IMAGE|MEASURED\s*DATA|MODEL\s*\/?\s*SIMULATION|ARTIST'?S?\s*CONCEPT|RECONSTRUCTION|CUT|VISUAL|CHAPTER|SCENE|NOTE)(?:[:\s][^\]]*)?\]/gi;
@@ -216,7 +216,7 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       continue;
     }
 
-    const instrMatch = trimmed.match(/^Instruction\s*:\s*(.*)$/i);
+    const instrMatch = trimmed.match(/^\*{0,2}Instruction\*{0,2}\s*:\*{0,2}\s*(.*)$/i);
     if (instrMatch) {
       if (!current) {
         current = {
@@ -232,7 +232,9 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       continue;
     }
 
-    const textMatch = trimmed.match(/^Text(?:\s+to\s+synthesize)?\s*:\s*(.*)$/i);
+    const textMatch = trimmed.match(
+      /^\*{0,2}Text(?:\s+to\s+synthesize)?\*{0,2}\s*:\*{0,2}\s*(.*)$/i,
+    );
     if (textMatch) {
       if (!current) {
         current = {
@@ -270,7 +272,9 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       prevLineBlank = !trimmed;
       continue;
     }
-    const headerMetaMatch = trimmed.match(/^(Code|Speaker|Speed)\s*:\s*(.*)$/i);
+    const headerMetaMatch = trimmed.match(
+      /^\*{0,2}(Code|Speaker|Speed)\*{0,2}\s*:\*{0,2}\s*(.*)$/i,
+    );
     if (headerMetaMatch && mode !== 'text') {
       const key = headerMetaMatch[1].toLowerCase();
       const val = headerMetaMatch[2]?.trim() ?? '';
@@ -305,8 +309,10 @@ export function isLikelyCosyVoiceProductionScript(raw: string): boolean {
   const normalized = raw.replace(/\r\n/g, '\n').trim();
   if (!normalized) return false;
   const hasTimestamp = TIMESTAMP_RANGE_RE.test(normalized);
-  const hasInstruction = /^\s*Instruction\s*:/im.test(normalized);
-  const hasTextToSynth = /^\s*Text(?:\s+to\s+synthesize)?\s*:/im.test(normalized);
+  const hasInstruction = /^\s*\*{0,2}Instruction\*{0,2}\s*:\*{0,2}/im.test(normalized);
+  const hasTextToSynth = /^\s*\*{0,2}Text(?:\s+to\s+synthesize)?\*{0,2}\s*:\*{0,2}/im.test(
+    normalized,
+  );
   const hasCosyCode = /\[COSYVOICE\s+[A-Q0-9]+\]/i.test(normalized);
   const hasStartDelim = normalized
     .toLowerCase()
@@ -325,10 +331,11 @@ const COSY_INSTRUCTION_MAP = new Map(
   COSYVOICE_INSTRUCTIONS.map((entry) => [entry.code.toUpperCase(), entry.enInstruction]),
 );
 const COSY_INSTRUCTION_SHORTHAND_RE =
-  /^(\s*Instruction\s*:\s*)(?:\[\s*COSYVOICE\s+([A-Q])(?:\s*[—–-][^\]]*)?\s*\]|COSYVOICE\s+([A-Q])|([A-Q]))\s*$/i;
+  /^(\s*\*{0,2}Instruction\*{0,2}\s*:\*{0,2}\s*)`?(?:\[\s*COSYVOICE\s+([A-Q])(?:\s*[—–-][^\]]*)?\s*\]|COSYVOICE\s+([A-Q])|([A-Q]))`?\.?\s*$/i;
 
 /**
- * Expands unambiguous bare shorthand lines like `Instruction: [COSYVOICE B]` or `Instruction: K`
+ * Expands unambiguous bare shorthand lines like `Instruction: [COSYVOICE B]`,
+ * `**Instruction:** [COSYVOICE B]`, ``Instruction: `[COSYVOICE B]` ``, or `Instruction: K`
  * into the canonical verbatim A–Q CosyVoice 3 instruction text. Leaves full prose instructions
  * and spoken `Text to synthesize:` narration untouched.
  */
@@ -350,10 +357,13 @@ export function hydrateCosyVoiceInstructions(rawText: string): {
     }
     if (
       COSY_SECTION_HEADER_RE.test(trimmed) ||
-      /^\s*Section\s*:/i.test(trimmed) ||
-      /^\s*Instruction\s*:/i.test(trimmed)
+      /^\s*\*{0,2}Section\*{0,2}\s*:\*{0,2}/i.test(trimmed) ||
+      /^\s*\*{0,2}Instruction\*{0,2}\s*:\*{0,2}/i.test(trimmed)
     ) {
-      if (/^\s*Instruction\s*:/i.test(trimmed) && (!inSpokenText || prevLineBlank)) {
+      if (
+        /^\s*\*{0,2}Instruction\*{0,2}\s*:\*{0,2}/i.test(trimmed) &&
+        (!inSpokenText || prevLineBlank)
+      ) {
         const match = COSY_INSTRUCTION_SHORTHAND_RE.exec(line);
         const code = (match?.[2] ?? match?.[3] ?? match?.[4] ?? '').toUpperCase();
         const canonical = code ? COSY_INSTRUCTION_MAP.get(code) : undefined;
@@ -364,13 +374,16 @@ export function hydrateCosyVoiceInstructions(rawText: string): {
           return `${match[1]}${canonical}`;
         }
       }
-      if (COSY_SECTION_HEADER_RE.test(trimmed) || /^\s*Section\s*:/i.test(trimmed)) {
+      if (
+        COSY_SECTION_HEADER_RE.test(trimmed) ||
+        /^\s*\*{0,2}Section\*{0,2}\s*:\*{0,2}/i.test(trimmed)
+      ) {
         inSpokenText = false;
       }
       prevLineBlank = false;
       return line;
     }
-    if (/^\s*Text(?:\s+to\s+synthesize)?\s*:/i.test(trimmed)) {
+    if (/^\s*\*{0,2}Text(?:\s+to\s+synthesize)?\*{0,2}\s*:\*{0,2}/i.test(trimmed)) {
       inSpokenText = true;
       prevLineBlank = false;
       return line;
@@ -412,9 +425,11 @@ export function extractCosyVoiceTimedScriptFromAiOutput(
   }
 
   const timestampMatches = normalized.match(TIMESTAMP_RANGE_GLOBAL_RE) ?? [];
-  const sectionLineMatches = normalized.match(/^\s*Section\s*:/gim) ?? [];
-  const hasInstructionLine = /^\s*Instruction\s*:/im.test(normalized);
-  const hasTextToSynthLine = /^\s*Text(?:\s+to\s+synthesize)?\s*:/im.test(normalized);
+  const sectionLineMatches = normalized.match(/^\s*\*{0,2}Section\*{0,2}\s*:\*{0,2}/gim) ?? [];
+  const hasInstructionLine = /^\s*\*{0,2}Instruction\*{0,2}\s*:\*{0,2}/im.test(normalized);
+  const hasTextToSynthLine = /^\s*\*{0,2}Text(?:\s+to\s+synthesize)?\*{0,2}\s*:\*{0,2}/im.test(
+    normalized,
+  );
   if (
     (timestampMatches.length > 0 && (hasInstructionLine || hasTextToSynthLine)) ||
     (hasInstructionLine && hasTextToSynthLine)
@@ -454,7 +469,9 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
   for (let i = 0; i < lines.length; i += 1) {
     const line = lines[i];
     const trimmed = line.trim();
-    const synthMatch = trimmed.match(/^Text(?:\s+to\s+synthesize)?\s*:\s*(.*)$/i);
+    const synthMatch = trimmed.match(
+      /^\*{0,2}Text(?:\s+to\s+synthesize)?\*{0,2}\s*:\*{0,2}\s*(.*)$/i,
+    );
     if (synthMatch) {
       flushPara();
       inTextBlock = true;
@@ -476,13 +493,14 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
       (!inTextBlock ||
         COSY_INLINE_CODE_RE.test(trimmed) ||
         /\|\s*(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed) ||
-        /^(?:Instruction|Section|Code|Speaker|Speed|Text(?:\s+to\s+synthesize)?)\s*:/i.test(
+        /^\*{0,2}(?:Instruction|Section|Code|Speaker|Speed|Text(?:\s+to\s+synthesize)?)\*{0,2}\s*:\*{0,2}/i.test(
           nextNonEmptyLine,
         ));
     const isHardHeader =
       tsLooksLikeHeader ||
-      /^Instruction\s*:/i.test(trimmed) ||
-      ((prevLineBlank || !inTextBlock) && /^(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed));
+      /^\*{0,2}Instruction\*{0,2}\s*:\*{0,2}/i.test(trimmed) ||
+      ((prevLineBlank || !inTextBlock) &&
+        /^\*{0,2}(?:Section|Code|Speaker|Speed)\*{0,2}\s*:\*{0,2}/i.test(trimmed));
     if (
       isHardHeader ||
       isCosyStopFooterLine(trimmed, prevLineBlank, inTextBlock, nextNonEmptyLine)
@@ -533,6 +551,9 @@ function sanitizeCleanTtsText(raw: string): { text: string; strippedCount: numbe
     }
     const stripped = line
       .replace(/[\u200B-\u200F\u202A-\u202E\u2060\u2066-\u2069\uFEFF]/g, '')
+      .replace(/^#{1,6}\s+/, '')
+      .replace(/\[([^\]]+)\]\((https?:\/\/[^)]+)\)/gi, '$1')
+      .replace(/https?:\/\/\S+/gi, ' ')
       .replace(BARE_LINE_START_TIMESTAMP_RANGE_RE, '')
       .replace(TIMESTAMP_RANGE_GLOBAL_RE, ' ')
       .replace(/\[\s*\d{1,2}:\d{2}(?::\d{2})?\s*\]/g, ' ')
@@ -612,30 +633,39 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
     } else {
       const recovered = extractSpokenLinesFromRawCosyFile(working);
       if (recovered) {
-        return {
-          cleanText: recovered,
-          extracted: true,
-          extractionMode: 'stripped_meta',
-          strippedReasonsFa: ['فقط متن‌های «Text to synthesize» از فایل CosyVoice جدا شد'],
-          strippedChars: Math.max(0, normalized.length - recovered.length),
-        };
+        const sanitizedRecovered = sanitizeCleanTtsText(recovered).text;
+        if (sanitizedRecovered) {
+          return {
+            cleanText: sanitizedRecovered,
+            extracted: true,
+            extractionMode: 'stripped_meta',
+            strippedReasonsFa: [
+              'فقط متن‌های «Text to synthesize» از فایل CosyVoice جدا و پاک‌سازی شد',
+            ],
+            strippedChars: Math.max(0, normalized.length - sanitizedRecovered.length),
+          };
+        }
       }
     }
   }
 
   if (
-    (/\b(?:Instruction|Section)\s*:/im.test(working) || TIMESTAMP_RANGE_RE.test(working)) &&
-    /^\s*Text(?:\s+to\s+synthesize)?\s*:/im.test(working)
+    (/\*{0,2}(?:Instruction|Section)\*{0,2}\s*:\*{0,2}/im.test(working) ||
+      TIMESTAMP_RANGE_RE.test(working)) &&
+    /^\s*\*{0,2}Text(?:\s+to\s+synthesize)?\*{0,2}\s*:\*{0,2}/im.test(working)
   ) {
     const recovered = extractSpokenLinesFromRawCosyFile(working);
     if (recovered) {
-      return {
-        cleanText: recovered,
-        extracted: true,
-        extractionMode: 'stripped_meta',
-        strippedReasonsFa: ['فقط متن‌های «Text to synthesize» از فایل CosyVoice جدا شد'],
-        strippedChars: Math.max(0, normalized.length - recovered.length),
-      };
+      const sanitizedRecovered = sanitizeCleanTtsText(recovered).text;
+      if (sanitizedRecovered) {
+        return {
+          cleanText: sanitizedRecovered,
+          extracted: true,
+          extractionMode: 'stripped_meta',
+          strippedReasonsFa: ['فقط متن‌های «Text to synthesize» از فایل CosyVoice جدا و پاک‌سازی شد'],
+          strippedChars: Math.max(0, normalized.length - sanitizedRecovered.length),
+        };
+      }
     }
   }
 
@@ -742,11 +772,16 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
     };
   }
 
+  const sanitizedCandidate = sanitizeCleanTtsText(candidate);
+  const finalCandidate = sanitizedCandidate.text;
+  if (sanitizedCandidate.strippedCount > 0) {
+    strippedReasonsFa.push('تگ‌های تولیدی/غیرگفتاری، لینک‌ها و متادیتا از فایل تمیز TTS پاک شدند');
+  }
   return {
-    cleanText: candidate,
+    cleanText: finalCandidate || candidate,
     extracted: true,
     extractionMode: 'stripped_meta',
     strippedReasonsFa,
-    strippedChars: Math.max(0, normalized.length - candidate.length),
+    strippedChars: Math.max(0, normalized.length - (finalCandidate || candidate).length),
   };
 }

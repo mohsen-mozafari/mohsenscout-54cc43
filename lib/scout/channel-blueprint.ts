@@ -941,11 +941,16 @@ export function selectContextCosyVoiceCodes(params: {
   pillar: ResolvedChannelPillarId;
   narrativeMode: ResolvedNarrativeModeId;
   mode: string;
+  isSensitiveTragedy?: boolean;
 }): CosyVoiceInstructionCode[] {
-  const rawBase = TONE_TO_COSYVOICE_CODES[params.tone] ?? TONE_TO_COSYVOICE_CODES.casual;
+  const isSensitiveTragedy = params.isSensitiveTragedy === true;
+  const rawBase = (TONE_TO_COSYVOICE_CODES[params.tone] ?? TONE_TO_COSYVOICE_CODES.casual).filter(
+    (c) => !(isSensitiveTragedy && (c === 'I' || c === 'J')),
+  );
+  const safeBase: CosyVoiceInstructionCode[] = rawBase.length > 0 ? rawBase : ['A', 'G', 'P'];
   if (params.mode === 'short') {
     const hookCode: CosyVoiceInstructionCode =
-      params.tone === 'mindblowing' || rawBase.includes('C')
+      params.tone === 'mindblowing' || safeBase.includes('C')
         ? 'C'
         : params.tone === 'scientific' || params.tone === 'casual' || params.tone === 'calm'
           ? 'A'
@@ -955,7 +960,7 @@ export function selectContextCosyVoiceCodes(params: {
               ? 'K'
               : 'B';
     const toneCore: CosyVoiceInstructionCode =
-      rawBase.find((c) => c !== hookCode && c !== 'F' && c !== 'P' && c !== 'Q') ?? 'E';
+      safeBase.find((c) => c !== hookCode && c !== 'F' && c !== 'P' && c !== 'Q') ?? 'E';
     const contextCore: CosyVoiceInstructionCode =
       params.pillar === 'worlds_beyond_earth'
         ? 'N'
@@ -972,11 +977,11 @@ export function selectContextCosyVoiceCodes(params: {
   //   3. Discovery / Reveal slot (F)
   //   4. Ending slot (P or Q)
   const hookCode: CosyVoiceInstructionCode =
-    rawBase.includes('C') || params.tone === 'mindblowing' ? 'C' : 'B';
-  const endingCode: CosyVoiceInstructionCode = rawBase.includes('Q') ? 'Q' : 'P';
+    safeBase.includes('C') || params.tone === 'mindblowing' ? 'C' : 'B';
+  const endingCode: CosyVoiceInstructionCode = safeBase.includes('Q') ? 'Q' : 'P';
 
   const coreSet = new Set<CosyVoiceInstructionCode>();
-  for (const code of rawBase) {
+  for (const code of safeBase) {
     if (code !== 'B' && code !== 'C' && code !== 'F' && code !== 'P' && code !== 'Q') {
       coreSet.add(code);
     }
@@ -984,6 +989,11 @@ export function selectContextCosyVoiceCodes(params: {
   if (params.pillar === 'worlds_beyond_earth') coreSet.add('N');
   if (params.narrativeMode === 'investigation') coreSet.add('G');
   if (params.pillar === 'defies_expectations') coreSet.add('O');
+  if (isSensitiveTragedy) {
+    coreSet.delete('I');
+    coreSet.delete('J');
+    if (coreSet.size === 0) coreSet.add('A');
+  }
 
   return Array.from(
     new Set<CosyVoiceInstructionCode>([hookCode, ...Array.from(coreSet), 'F', endingCode]),
@@ -1288,7 +1298,7 @@ export function buildOptimizedChannelIdentityMasterText(params: {
   const isSensitiveTragedy = params.isSensitiveTragedy === true;
   return [
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — FULL OPTIMIZED)',
-    "**HOW TO USE THIS REFERENCE:** Write **Investigative Space-Science Entertainment** (`Show How We Know`) — Scientific at Its Core, Cinematic in Experience, Playful When Appropriate; never a dry lecture. Follow `Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding`, ground claims with everyday analogies, and separate `What We Know | What It Means | What We Still Don't Know`.",
+    `**HOW TO USE THIS REFERENCE:** Write **Investigative Space-Science Entertainment** (\`Show How We Know\`) — Scientific at Its Core, Cinematic in Experience, ${isSensitiveTragedy ? 'Sober & Respectful (ZERO playfulness or humor in this tragic episode)' : 'Playful When Appropriate'}; never a dry lecture. Follow \`Wonder -> Question -> Evidence -> Discovery / Explanation -> Understanding\`, ground claims with everyday analogies, and separate \`What We Know | What It Means | What We Still Don't Know\`.`,
     '',
     `- **Identity & Promise:** ${CHANNEL_IDENTITY.workingName} | **Niche:** ${CHANNEL_IDENTITY.niche} | **Signature:** **${CHANNEL_IDENTITY.editorialRule}** | **Promise:** ${CHANNEL_IDENTITY.promise} | Off-camera narrator guide (no visual host/mascot).`,
     `- **Values & Voice:** ${CHANNEL_IDENTITY.coreValues.join(', ')} (+ **${CHANNEL_IDENTITY.epistemicStandard}**). Smart-friend warmth — curious, clear, never childish, hypey, or academic. Never clone **Kurzgesagt**, **Astrum**, **SEA**, **PBS Space Time**, **Melodysheep**, **Cool Worlds**, or **Anton Petrov**.`,
@@ -1322,8 +1332,8 @@ export function buildOptimizedCosyVoiceMasterText(
   const isSensitiveTragedy = options?.isSensitiveTragedy === true;
   const activeSet = hasFilter ? new Set<CosyVoiceInstructionCode>(activeCodes) : null;
   const instructionLines = COSYVOICE_INSTRUCTIONS.map((e) => {
-    if (isSensitiveTragedy && e.code === 'J') {
-      return `- **[COSYVOICE J — AVOID IN TRAGIC EPISODES]:** Do NOT use warm smile or amused wonder in tragic/fatal episodes; use sober, respectful delivery (\`A\`, \`G\`, \`M\`, or \`O\`) instead.`;
+    if (isSensitiveTragedy && (e.code === 'I' || e.code === 'J')) {
+      return `- **[COSYVOICE ${e.code} — AVOID IN TRAGIC EPISODES]:** Do NOT use humor, playful tone, or warm amused smile in tragic/fatal episodes; use sober, respectful delivery (\`A\`, \`G\`, \`M\`, or \`O\`) instead.`;
     }
     if (!activeSet || activeSet.has(e.code)) {
       return `- **[COSYVOICE ${e.code} — ${e.useForEn}]:** ${e.enInstruction}`;
@@ -1362,11 +1372,15 @@ export function buildOptimizedCosyVoiceMasterText(
   ].join('\n');
 }
 
-export function buildCosyVoiceCodeMenuText(): string {
+export function buildCosyVoiceCodeMenuText(options?: { isSensitiveTragedy?: boolean }): string {
+  const isSensitiveTragedy = options?.isSensitiveTragedy === true;
   return [
     `### CosyVoice 3 Code Menu (${COSYVOICE_META.version} — Pick EXACTLY ONE Code A–Q)`,
     '- Choose strictly from the 17 codes below (never invent `R–Z` or combine two codes):',
     ...COSYVOICE_INSTRUCTIONS.map((e) => {
+      if (isSensitiveTragedy && (e.code === 'I' || e.code === 'J')) {
+        return `  - \`[COSYVOICE ${e.code}]\` — **AVOID IN TRAGIC EPISODES:** Do NOT pick humor, playful tone, or warm amused smile for tragic/fatal episodes; use sober, respectful codes (\`A\`, \`G\`, \`M\`, or \`O\`).`;
+      }
       const firstSentence = e.enInstruction.split(/\.\s/)[0]?.replace(/\.$/, '') ?? '';
       return `  - \`[COSYVOICE ${e.code}]\` — **${e.useForEn}:** ${firstSentence}.`;
     }),
@@ -1385,7 +1399,7 @@ export function buildCompactChannelIdentityMasterText(params: {
   const isSensitiveTragedy = params.isSensitiveTragedy === true;
   return [
     '## MASTER REFERENCE 1 — CHANNEL IDENTITY & EDITORIAL DNA (V2.1 — COMPACT CORE)',
-    `**HOW TO USE THIS REFERENCE:** ${CHANNEL_IDENTITY.niche} — **${CHANNEL_IDENTITY.positioning}** (\`${CHANNEL_IDENTITY.editorialRule}\`) — Scientific at Its Core, Cinematic in Experience, Playful When Appropriate; never a textbook or internal-label dump.`,
+    `**HOW TO USE THIS REFERENCE:** ${CHANNEL_IDENTITY.niche} — **${CHANNEL_IDENTITY.positioning}** (\`${CHANNEL_IDENTITY.editorialRule}\`) — Scientific at Its Core, Cinematic in Experience, ${isSensitiveTragedy ? 'Sober & Respectful (ZERO playfulness or humor in this tragic episode)' : 'Playful When Appropriate'}; never a textbook or internal-label dump.`,
     `- **Identity & Boundaries:** ${CHANNEL_IDENTITY.workingName} | ${CHANNEL_IDENTITY.promise} | Audience: global curious non-specialists (family-safe, NO mascot, NO clickbait/conspiracy/UFO-belief/routine news; UAP physics-only). Never clone Kurzgesagt, Astrum, SEA, PBS Space Time, Melodysheep, Cool Worlds, or Anton Petrov.`,
     `- **Channel-Wide Portfolio Context (~75% evergreen / ~25% timely across ALL uploads, NOT per video) & This Single Video's Active Brief:** Pillar **${pillarMeta.enLabel}** (${pillarMeta.enDirective}) · Mode **${modeMeta.enLabel}** · Scope **${levelMeta.enLabel}**. Values: ${CHANNEL_IDENTITY.coreValues.join(', ')} + **${CHANNEL_IDENTITY.epistemicStandard}**. ${isSensitiveTragedy ? 'ZERO wit, humor, or jokes in this tragic episode.' : 'Dry earned wit only (zero fixed quota; NEVER in tragedy).'}`,
     `- **Arc & Sources:** ${CHANNEL_IDENTITY.narrativeArc.join(' -> ')} | Separate **${CHANNEL_IDENTITY.epistemicLayers.join(' | ')}**. Priority: peer-reviewed/raw > NASA/ESA/JPL/STScI/ESO/SETI > mission brief > news context only.`,
@@ -1399,11 +1413,18 @@ export function buildCompactCosyVoiceMasterText(
   options?: { isSensitiveTragedy?: boolean },
 ): string {
   const isSensitiveTragedy = options?.isSensitiveTragedy === true;
-  const chosen = COSYVOICE_INSTRUCTIONS.filter((i) => activeCodes.includes(i.code));
+  const chosen = COSYVOICE_INSTRUCTIONS.filter(
+    (i) =>
+      activeCodes.includes(i.code) && !(isSensitiveTragedy && (i.code === 'I' || i.code === 'J')),
+  );
   const fallback = chosen.length > 0 ? chosen : COSYVOICE_INSTRUCTIONS.slice(0, 4);
   const chosenSet = new Set(fallback.map((e) => e.code));
   const otherSummary = COSYVOICE_INSTRUCTIONS.filter((e) => !chosenSet.has(e.code))
-    .map((e) => `${e.code}=${e.useForEn}`)
+    .map((e) =>
+      isSensitiveTragedy && (e.code === 'I' || e.code === 'J')
+        ? `${e.code}=AVOID in tragic episodes`
+        : `${e.code}=${e.useForEn}`,
+    )
     .join('; ');
   const testTags = isSensitiveTragedy
     ? COSYVOICE_META.testRequiredTokenizerTags.filter((t) => !/laughter/i.test(t))
@@ -1442,6 +1463,7 @@ export function buildChannelAndCosyVoiceBlock(params: {
     pillar: params.pillar,
     narrativeMode: params.narrativeMode,
     mode: params.mode,
+    isSensitiveTragedy: params.isSensitiveTragedy,
   });
 
   const isLongFullScript =

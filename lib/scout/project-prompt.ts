@@ -2761,8 +2761,15 @@ function buildRoleSection(
     '',
     ...anchorLines,
     '',
-    `**Selected Voice / Tone — ${toneCfg.id.toUpperCase()} (${toneCfg.enLabel}):**`,
-    toneCfg.voiceProfile,
+    ...(episodeAnchor?.isSensitiveTragedy && toneCfg.id === 'casual'
+      ? [
+          `**Selected Voice / Tone — ${toneCfg.id.toUpperCase()} (Warm, Clear & Respectful Documentary — Tragic Topic Override):**`,
+          'Warm, grounded, clear YouTube documentary narrator guiding one curious viewer with sober respect and natural contractions. ZERO dry wit, playfulness, humor, or ironic asides anywhere in this tragic episode.',
+        ]
+      : [
+          `**Selected Voice / Tone — ${toneCfg.id.toUpperCase()} (${toneCfg.enLabel}):**`,
+          toneCfg.voiceProfile,
+        ]),
     `**Audience & Scientific Depth Target:** ${depthCfg.enDirective}`,
     `**Tone Guardrail:** ${toneCfg.avoid}`,
     mode === 'long' && workflow !== 'phase1'
@@ -3209,7 +3216,7 @@ function buildEnglishOutputContract(
         '4. **Closing Line:** *"Reply with A, B, or C and paste Phase 2 next — I will carry forward the locked winning angle, verified evidence, SEO keywords, and research directly into your finished 2-file production script."*',
         OUTPUT_DELIMITERS.packagingEnd,
         '',
-        buildCosyVoiceCodeMenuText(),
+        buildCosyVoiceCodeMenuText({ isSensitiveTragedy }),
       ].join('\n');
     }
     if (workflow === 'phase2') {
@@ -3481,7 +3488,7 @@ export function buildPersianAuditFollowUpPrompt(params: {
             : '   - **چک فایل خروجی:** تأیید کن `clean_tts_script.txt` خالص انگلیسی است و متن کامل فایل‌ها داخل چت دوباره کپی نشده است.',
         ]
       : []),
-    `   - **ممیزی V2.1، Red Team (۱۲ بعد Stage D) و سیاست روز:** کوتاه چک کن: (الف) لحن علمی-سینمایی کنجکاو، اصل **Show How We Know**، ${isSensitiveTragedy ? '**رعایت قطعی موضوع تراژیک (صفر طنز، صفر کنایه، صفر `[laughter]` و عدم استفاده از کد `J`)**' : 'طنز طبیعی بدون سهمیه اجباری شوخی و ممنوعیت طنز در موضوعات تراژیک'}؛ (ب) تفکیک \`What We Know / What It Means / What We Still Don’t Know\` و برچسب شواهد غیرگفتاری؛ (ج) صداقت امتیاز **Red Team** روی **۱۲ بعد هم‌راستا با Stage D** (طبیعی‌بودن، ریتم، ضدالگو، لحن انسانی، ضدقالب/YPP، افشا/لایسنس، شواهد، CosyVoice/TTS، هم‌ترازی ۲ فایل، قلاب/نگهداشت، سئوی زنده، صحت اعداد/واحدها)؛ (د) سئوی زنده، **Inauthentic Content**، افشای **Altered/Synthetic Content**، **EDSA** و لایسنس **ESA / ESA-Webb (\`CC BY-SA 3.0 IGO\` / \`CC BY 4.0\` روی تصویر یا تیتراژ)** — اگر وب‌سرچ خاموش بود، هشدار چک دستی بده.`,
+    `   - **ممیزی V2.1، Red Team (۱۲ بعد Stage D) و سیاست روز:** کوتاه چک کن: (الف) لحن علمی-سینمایی کنجکاو، اصل **Show How We Know**، ${isSensitiveTragedy ? '**رعایت قطعی موضوع تراژیک (صفر طنز، صفر کنایه، صفر `[laughter]` و عدم استفاده از کدهای `I` و `J`)**' : 'طنز طبیعی بدون سهمیه اجباری شوخی و ممنوعیت طنز در موضوعات تراژیک'}؛ (ب) تفکیک \`What We Know / What It Means / What We Still Don’t Know\` و برچسب شواهد غیرگفتاری؛ (ج) صداقت امتیاز **Red Team** روی **۱۲ بعد هم‌راستا با Stage D** (طبیعی‌بودن، ریتم، ضدالگو، لحن انسانی، ضدقالب/YPP، افشا/لایسنس، شواهد، CosyVoice/TTS، هم‌ترازی ۲ فایل، قلاب/نگهداشت، سئوی زنده، صحت اعداد/واحدها)؛ (د) سئوی زنده، **Inauthentic Content**، افشای **Altered/Synthetic Content**، **EDSA** و لایسنس **ESA / ESA-Webb (\`CC BY-SA 3.0 IGO\` / \`CC BY 4.0\` روی تصویر یا تیتراژ)** — اگر وب‌سرچ خاموش بود، هشدار چک دستی بده.`,
     '',
     ...(includePersianRewrite
       ? [

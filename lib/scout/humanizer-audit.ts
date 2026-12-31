@@ -387,7 +387,7 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       continue;
     }
 
-    const instrMatch = trimmed.match(/^Instruction\s*:\s*(.*)$/i);
+    const instrMatch = trimmed.match(/^\*{0,2}Instruction\*{0,2}\s*:\*{0,2}\s*(.*)$/i);
     if (instrMatch) {
       if (!current) {
         current = {
@@ -403,7 +403,9 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       continue;
     }
 
-    const textMatch = trimmed.match(/^Text(?:\s+to\s+synthesize)?\s*:\s*(.*)$/i);
+    const textMatch = trimmed.match(
+      /^\*{0,2}Text(?:\s+to\s+synthesize)?\*{0,2}\s*:\*{0,2}\s*(.*)$/i,
+    );
     if (textMatch) {
       if (!current) {
         current = {
@@ -443,7 +445,9 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       prevLineBlank = !trimmed;
       continue;
     }
-    const headerMetaMatch = trimmed.match(/^(Code|Speaker|Speed)\s*:\s*(.*)$/i);
+    const headerMetaMatch = trimmed.match(
+      /^\*{0,2}(Code|Speaker|Speed)\*{0,2}\s*:\*{0,2}\s*(.*)$/i,
+    );
     if (headerMetaMatch && mode !== 'text') {
       const key = headerMetaMatch[1].toLowerCase();
       const val = headerMetaMatch[2]?.trim() ?? '';
@@ -722,7 +726,7 @@ export function validateTwoFileNarrationConsistency(
     }
     if (
       /^(?:TOP|BOTTOM)\s*[:—\-–]/i.test(trimmed) ||
-      /^(?:\*\*)?(?:Compact Production Card|SEO|Packaging|AI Disclosure|Evidence Labels?|ESA\s*\/\s*Webb|Asset Log|Description|Chapters?|Tags?|Hashtags?|Winning Title|A\/B Titles?|Thumbnail|Opening Hook|Primary Source)/i.test(
+      /^(?:#{1,4}\s*)?(?:\*\*)?(?:Compact\s+Production\s+Card|SEO(?:\s+Package)?|Packaging|AI\s+Disclosure|Evidence\s+Labels?|ESA\s*\/\s*Webb|Asset\s+Log|Description|Chapters?|Tags?|Hashtags?|Winning\s+Title|A\/B\s+Titles?|Thumbnail(?:\s+(?:Text|Visual|Concept))?|Opening\s+Hook|Primary\s+Source)\s*(?:\*\*)?\s*:/i.test(
         trimmed,
       )
     ) {
@@ -738,9 +742,12 @@ export function validateTwoFileNarrationConsistency(
       insideSpokenBlock = false;
       continue;
     }
-    if (/^Instruction\s*:/i.test(trimmed) || /^Text to synthesize\s*:/i.test(trimmed)) {
+    if (
+      /^\*{0,2}Instruction\*{0,2}\s*:\*{0,2}/i.test(trimmed) ||
+      /^\*{0,2}Text(?:\s+to\s+synthesize)?\*{0,2}\s*:\*{0,2}/i.test(trimmed)
+    ) {
       insideMetadataBlock = false;
-      insideSpokenBlock = /^Text to synthesize\s*:/i.test(trimmed);
+      insideSpokenBlock = /^\*{0,2}Text(?:\s+to\s+synthesize)?\*{0,2}\s*:\*{0,2}/i.test(trimmed);
       continue;
     }
     if (insideMetadataBlock || insideSpokenBlock) continue;

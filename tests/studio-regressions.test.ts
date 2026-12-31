@@ -4,6 +4,7 @@ import path from 'node:path';
 import test from 'node:test';
 import type { ChannelAnalysis, RankedChannelVideo } from '../lib/scout/channel-analysis';
 import {
+  buildCompactChannelIdentityMasterText,
   buildCompactCosyVoiceMasterText,
   buildCosyVoiceCodeMenuText,
   buildCosyVoiceExportText,
@@ -6399,7 +6400,7 @@ import type { Video } from '../lib/scout/youtube';
       capturedAt: v13Now.getTime(),
     });
     assert.ok(tragicOut.persianAuditPrompt.includes('هشدار فعال موضوع تراژیک'));
-    assert.ok(tragicOut.persianAuditPrompt.includes('عدم استفاده از کد `J`'));
+    assert.ok(tragicOut.persianAuditPrompt.includes('عدم استفاده از کدهای `I` و `J`'));
 
     const leanFa = buildPersianAuditFollowUpPrompt({
       projectName: 'JWST K2-18b',
@@ -6435,5 +6436,204 @@ import type { Video } from '../lib/scout/youtube';
     });
     assert.equal(persianRe.test(stageD.content), false);
     assert.match(stageD.content, /or current authoritative AI-writing indicator guides/i);
+  });
+
+  void test('V14 final-script bug hunt: tragic casual/code-I override, all 3 clean-TTS sanitize paths, bold/backtick shorthand, strayLines, and single audit error', () => {
+    const v14Now = new Date('2026-12-31T13:00:00Z');
+    const persianRe = /[\u0600-\u06FF\uFB50-\uFDFF\uFE70-\uFEFF]/;
+
+    // 1. Tragic + tone='casual' blocks BOTH codes I and J and eliminates Playful / dry wit everywhere
+    const tragicCodes = selectContextCosyVoiceCodes({
+      pillar: 'defies_expectations',
+      narrativeMode: 'investigation',
+      mode: 'long',
+      tone: 'casual',
+      isSensitiveTragedy: true,
+    });
+    assert.equal(tragicCodes.includes('I'), false, 'Tragic episodes must exclude CosyVoice I');
+    assert.equal(tragicCodes.includes('J'), false, 'Tragic episodes must exclude CosyVoice J');
+
+    const compactIdTragic = buildCompactChannelIdentityMasterText({
+      pillar: 'defies_expectations',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      isSensitiveTragedy: true,
+    });
+    assert.equal(compactIdTragic.includes('Playful When Appropriate'), false);
+    assert.match(compactIdTragic, /Sober & Respectful/);
+
+    const fullIdTragic = buildOptimizedChannelIdentityMasterText({
+      pillar: 'defies_expectations',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      isSensitiveTragedy: true,
+    });
+    assert.equal(fullIdTragic.includes('Playful When Appropriate'), false);
+    assert.match(fullIdTragic, /Sober & Respectful/);
+
+    const fullCosyTragic = buildOptimizedCosyVoiceMasterText(undefined, {
+      isSensitiveTragedy: true,
+    });
+    assert.match(fullCosyTragic, /COSYVOICE I — AVOID IN TRAGIC EPISODES/);
+    assert.match(fullCosyTragic, /COSYVOICE J — AVOID IN TRAGIC EPISODES/);
+
+    const compactCosyTragic = buildCompactCosyVoiceMasterText(['A', 'I', 'J', 'P'], {
+      isSensitiveTragedy: true,
+    });
+    assert.equal(compactCosyTragic.includes('[COSYVOICE I —'), false);
+    assert.equal(compactCosyTragic.includes('[COSYVOICE J —'), false);
+    assert.match(compactCosyTragic, /I=AVOID in tragic episodes/);
+    assert.match(compactCosyTragic, /J=AVOID in tragic episodes/);
+
+    const tragicProj = makeBaseProject('Apollo 1 Cabin Fire');
+    tragicProj.description = 'Fatal 1967 launch pad fire honoring the three astronauts lost.';
+    const tragicOut = buildProjectPrompt({
+      project: tragicProj,
+      promptSourceMode: 'manual',
+      manualTopic: 'Apollo 1 Cabin Fire',
+      manualBrief: 'Fatal 1967 launch pad fire honoring the three astronauts lost.',
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      mode: 'long',
+      workflow: 'single',
+      tone: 'casual',
+      audienceDepth: 'broad',
+      targetLength: '12-15m',
+      capturedAt: v14Now.getTime(),
+    });
+    assert.equal(persianRe.test(tragicOut.prompt), false);
+    assert.equal(tragicOut.prompt.includes('Lightly Playful'), false);
+    assert.equal(tragicOut.prompt.includes('dry, understated wit'), false);
+    assert.equal(tragicOut.prompt.includes('Playful When Appropriate'), false);
+    assert.match(tragicOut.prompt, /Tragic Topic Override/);
+    assert.ok(tragicOut.persianAuditPrompt.includes('عدم استفاده از کدهای `I` و `J`'));
+
+    const tragicPhase1Menu = buildCosyVoiceCodeMenuText({ isSensitiveTragedy: true });
+    assert.equal(/lightly playful|Subtle intelligent humor/i.test(tragicPhase1Menu), false);
+    assert.match(tragicPhase1Menu, /\[COSYVOICE I\]` — \*\*AVOID IN TRAGIC EPISODES:/);
+    assert.match(tragicPhase1Menu, /\[COSYVOICE J\]` — \*\*AVOID IN TRAGIC EPISODES:/);
+
+    // 2. extractCleanScriptFromAiOutput sanitizes ALL 3 return paths (delimited, CosyVoice recovery, didStrip=true)
+    const strippedPathInput = [
+      "Sure! Here's your narration:",
+      'Winning Title: The Hidden Ocean of Enceladus',
+      'Thumbnail Text: ALIEN SEA?',
+      'Speaker: Mohsen',
+      'Speed: 1.00x',
+      'Code: [COSYVOICE B]',
+      'Section: Hook',
+      '## Cold Open',
+      '[B-ROLL: ice plumes] [PAUSE] <strong>Hot rock</strong> heats water inside [Cassini](https://nasa.gov/enceladus) data https://example.org/raw',
+      '---',
+      'Sources: https://nasa.gov',
+    ].join('\n');
+    const strippedOut = extractCleanScriptFromAiOutput(strippedPathInput);
+    assert.equal(strippedOut.extractionMode, 'stripped_meta');
+    assert.equal(
+      /\[B-ROLL|\[PAUSE\]|<strong>|https?:\/\/|Winning Title|Thumbnail Text|Speaker:|Speed:|Code:|Section:|##/.test(
+        strippedOut.cleanText,
+      ),
+      false,
+    );
+    assert.ok(strippedOut.cleanText.includes('Hot rock heats water inside Cassini data'));
+
+    const cosyRecoveryInput = [
+      '[00:00–00:12] | Section: Hook | Code: [COSYVOICE B]',
+      '**Instruction:** [COSYVOICE B].',
+      '**Text to synthesize:** [breath] [PAUSE] Water erupts from <strong>fractures</strong> at the pole.',
+    ].join('\n');
+    const recoveredClean = extractCleanScriptFromAiOutput(cosyRecoveryInput);
+    assert.equal(recoveredClean.extractionMode, 'stripped_meta');
+    assert.equal(/\[breath\]|\[PAUSE\]|<strong>/i.test(recoveredClean.cleanText), false);
+    assert.ok(recoveredClean.cleanText.includes('Water erupts from fractures at the pole.'));
+
+    // Bold title/colon-outside-bold metadata stripping in delimiter path
+    const delimitedBoldMeta = [
+      OUTPUT_DELIMITERS.cleanScriptStart,
+      '**Winning Title:** Why Europa Matters',
+      '**Thumbnail Text**: BURIED SEA',
+      'Beneath the ice lies a salty global ocean.',
+      OUTPUT_DELIMITERS.cleanScriptEnd,
+    ].join('\n');
+    const delimitedOut = extractCleanScriptFromAiOutput(delimitedBoldMeta);
+    assert.equal(delimitedOut.extractionMode, 'delimiter');
+    assert.equal(delimitedOut.cleanText, 'Beneath the ice lies a salty global ocean.');
+
+    // 3. hydrateCosyVoiceInstructions handles backticks, bold (inside & outside colon), and trailing periods
+    const shorthandInput = [
+      '[00:00–00:10] | Section: Hook',
+      'Instruction: `[COSYVOICE B]`',
+      'Text to synthesize: First line.',
+      '',
+      '[00:10–00:20] | Section: Reveal',
+      '**Instruction:** [COSYVOICE E]',
+      '**Text**: Second line.',
+      '',
+      '[00:20–00:30] | Section: Close',
+      '**Instruction**: [COSYVOICE G].',
+      '**Text to synthesize**: Third line.',
+    ].join('\n');
+    const hydrated = hydrateCosyVoiceInstructions(shorthandInput);
+    assert.equal(hydrated.expandedCount, 3);
+    assert.equal(/\[COSYVOICE [BEG]\]/.test(hydrated.text), false);
+
+    // 4. Bold headers (inside & outside colon) parse cleanly in extractCosyVoiceTimedScriptFromAiOutput & validateTwoFileNarrationConsistency
+    const timedBold = extractCosyVoiceTimedScriptFromAiOutput(shorthandInput);
+    assert.equal(timedBold.extracted, true);
+    assert.equal(timedBold.sectionCount, 3);
+
+    const cleanMatch = 'First line.\n\nSecond line.\n\nThird line.';
+    const pairAudit = validateTwoFileNarrationConsistency(timedBold.text, cleanMatch);
+    assert.equal(pairAudit.cosySectionCount, 3);
+    assert.equal(pairAudit.exactOrderedMatch, true);
+
+    // 5. strayLinesForTagScan must NOT swallow prose lines starting with 'Description' / 'Title' without a colon
+    const cosyWithProseForbidden = [
+      '[00:00–00:12] | Section: Hook | Code: [COSYVOICE B]',
+      'Instruction: ' + (COSYVOICE_INSTRUCTIONS.find((e) => e.code === 'B')?.enInstruction ?? ''),
+      'Text to synthesize: Safe narration line.',
+      'Description of this beat [B-ROLL: orbit] should still be flagged.',
+    ].join('\n');
+    const strayAudit = validateTwoFileNarrationConsistency(
+      cosyWithProseForbidden,
+      'Safe narration line.',
+    );
+    assert.equal(
+      strayAudit.issues.some((i) => i.id === 'forbidden-cosy-inline-tag'),
+      true,
+      'Prose line starting with Description without colon must not be swallowed as metadata',
+    );
+
+    // 6. validateAndImportScriptAuditResponse emits ONE error (not duplicate) for critical + low humanAuthenticityScore
+    const dupRes = validateAndImportScriptAuditResponse({
+      rawText: JSON.stringify({
+        packageType: 'mohsen-scout-external-ai-response',
+        schemaVersion: '2.0.0',
+        requestId: 'aud_v14_dup',
+        projectFingerprint: 'fp_v14_dup',
+        stage: 'script_audit',
+        roundIndex: 1,
+        overallScore: 86,
+        humanScore: 84,
+        rhythmScore: 84,
+        epistemicScore: 84,
+        ttsScore: 84,
+        humanAuthenticityScore: 30,
+        issues: [{ severity: 'critical', category: 'human', title: 'AI cliché', detail: 'bad' }],
+        fixPromptEn: 'Rewrite opening paragraph with grounded human cadence.',
+      }),
+      expectedRequestId: 'aud_v14_dup',
+    });
+    assert.equal(dupRes.ok, false);
+    const authErrors = dupRes.errors.filter(
+      (e) => e.includes('اصالت انسانی') || e.includes('humanAuthenticityScore'),
+    );
+    assert.equal(
+      authErrors.length,
+      1,
+      `Expected 1 auth consistency error, got ${authErrors.length}: ${authErrors.join(' | ')}`,
+    );
   });
 })();

@@ -2590,24 +2590,19 @@ export function validateAndImportScriptAuditResponse(params: {
       consistencyErrors.push(
         `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با امتیاز اصالت انسانی پایین (${effectiveDetectionScore}) و وجود خطای بحرانی هم‌خوانی ندارد.`,
       );
-    } else if (!hasExplicitHumanAuthenticityScore && effectiveDetectionScore < 40) {
+    } else if (hasExplicitHumanAuthenticityScore) {
+      consistencyErrors.push(
+        `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با humanAuthenticityScore پایین (${parsed.data.humanAuthenticityScore}) هم‌خوانی ندارد.`,
+      );
+    } else if (effectiveDetectionScore < 40) {
       consistencyErrors.push(
         `تناقض یا ابهام مقیاس اصالت انسانی: امتیاز کل ${parsed.data.overallScore} است ولی detectionRiskScore=${effectiveDetectionScore} گزارش شده. لطفاً از فیلد صریح humanAuthenticityScore (۱۰۰ = کاملاً انسانی، ۰ = ماشینی) استفاده کنید.`,
       );
-    } else if (!hasExplicitHumanAuthenticityScore) {
+    } else {
       warnings.push(
         `هشدار مقیاس امتیاز ضدتشخیص: امتیاز کل ${parsed.data.overallScore} است ولی detectionRiskScore=${effectiveDetectionScore} گزارش شده (طبق قرارداد ۱۰۰ یعنی کاملاً انسانی).`,
       );
     }
-  }
-  if (
-    typeof parsed.data.humanAuthenticityScore === 'number' &&
-    parsed.data.overallScore >= 80 &&
-    parsed.data.humanAuthenticityScore < 50
-  ) {
-    consistencyErrors.push(
-      `تناقض ممیزی: امتیاز کل ${parsed.data.overallScore} با humanAuthenticityScore پایین (${parsed.data.humanAuthenticityScore}) هم‌خوانی ندارد.`,
-    );
   }
   if (criticalIssuesCount >= 1 && parsed.data.overallScore >= 90) {
     consistencyErrors.push(
