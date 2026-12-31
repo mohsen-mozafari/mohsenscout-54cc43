@@ -9,6 +9,7 @@ import {
   buildCosyVoiceExportText,
   buildOptimizedChannelIdentityMasterText,
   buildOptimizedCosyVoiceMasterText,
+  CHANNEL_VOICE_ANCHOR_EN,
   CONTRACTION_RE,
   COSYVOICE_INSTRUCTIONS,
   detectChannelPillarDetailed,
@@ -100,6 +101,7 @@ import type { ResearchProject } from '../lib/scout/research-utils';
 import {
   extractCleanScriptFromAiOutput,
   extractCosyVoiceTimedScriptFromAiOutput,
+  hydrateCosyVoiceInstructions,
 } from '../lib/scout/script-extraction';
 import type { Video } from '../lib/scout/youtube';
 
@@ -5411,11 +5413,7 @@ import type { Video } from '../lib/scout/youtube';
     assert.ok(studioSrc.includes("selectedThumbnailText: opt.thumbnailText || ''"));
   });
 
-  void test('V2.1 & CosyVoice v4.0 viral quality upgrades: single Voice Anchor, dynamic arcs, Dual-Coding, 60–90s re-hooks, Phase 1 distinct motivations & misconception test, and lean Stage D handoff', async () => {
-    const { CHANNEL_VOICE_ANCHOR_EN } = await import('../lib/scout/channel-blueprint');
-    const { buildProjectPrompt } = await import('../lib/scout/project-prompt');
-    const { buildScriptAuditRequestPackage } =
-      await import('../lib/scout/external-research-package');
+  void test('V2.1 & CosyVoice v4.0 viral quality upgrades: single Voice Anchor, dynamic arcs, Dual-Coding, 60–90s re-hooks, Phase 1 distinct motivations & misconception test, and lean Stage D handoff', () => {
     const persianRe = /[\u0600-\u06FF]/;
 
     // 1. Golden Voice Anchor is clean English, single passage, zero [PAUSE]/clichés/negative parallelism
@@ -5492,15 +5490,7 @@ import type { Video } from '../lib/scout/youtube';
     assert.match(stageD.content, /topic-matched arc variety/i);
   });
 
-  void test('CosyVoice A–Q active slimming + safe auto-hydration + Short/Titles/Phase 1/Phase 2/Stage D consistency', async () => {
-    const { buildOptimizedCosyVoiceMasterText, buildCosyVoiceExportText, COSYVOICE_INSTRUCTIONS } =
-      await import('../lib/scout/channel-blueprint');
-    const { hydrateCosyVoiceInstructions, extractCosyVoiceTimedScriptFromAiOutput } =
-      await import('../lib/scout/script-extraction');
-    const { resolveTwoFileAuditPair } = await import('../lib/scout/prompt-studio');
-    const { buildProjectPrompt } = await import('../lib/scout/project-prompt');
-    const { buildScriptAuditRequestPackage } =
-      await import('../lib/scout/external-research-package');
+  void test('CosyVoice A–Q active slimming + safe auto-hydration + Short/Titles/Phase 1/Phase 2/Stage D consistency', () => {
     const persianRe = /[\u0600-\u06FF]/;
 
     // 1. Active-code MR2 saves substantial chars while preserving all 17 headers & verbatim active codes
@@ -5585,12 +5575,7 @@ import type { Video } from '../lib/scout/youtube';
     assert.match(stageD.content, /first 45 seconds/i);
   });
 
-  void test('Final slimming pass: Stage D omits Topic Gate & Audio Fixes, long-phase2 omits Audio Fixes, standalone export keeps them, Stage A & Persian audit stay complete', async () => {
-    const { buildCosyVoiceExportText, COSYVOICE_INSTRUCTIONS } =
-      await import('../lib/scout/channel-blueprint');
-    const { buildProjectPrompt } = await import('../lib/scout/project-prompt');
-    const { buildDiscoveryRequestPackage, buildScriptAuditRequestPackage } =
-      await import('../lib/scout/external-research-package');
+  void test('Final slimming pass: Stage D omits Topic Gate & Audio Fixes, long-phase2 omits Audio Fixes, standalone export keeps them, Stage A & Persian audit stay complete', () => {
     const persianRe = /[\u0600-\u06FF]/;
 
     const project = makeBaseProject('Europa Plume Evidence');
