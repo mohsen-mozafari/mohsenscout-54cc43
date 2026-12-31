@@ -5359,32 +5359,34 @@ import type { Video } from '../lib/scout/youtube';
     assert.doesNotMatch(extracted.cleanText, /00:00\s*-\s*00:12|\[01:23\]|Description:|Tags:/);
 
     // 3. Partial episodeBrief missing optional arrays does not throw
-    const partialSession: ExternalResearchSession = {
-      id: 'sess-p2-partial',
-      projectId: 'proj-p2-partial',
-      topic: 'Why Black Holes Evaporate',
-      workflowState: 'planned',
-      createdAt: NOW_ISO,
-      updatedAt: NOW_ISO,
-      roundsCompleted: 1,
-      projectFingerprint: 'fp-p2',
-      researchFingerprint: 'fp-p2',
-      externalSources: [],
-      audit: {
-        qualityPassed: true,
-        completenessNoteFa: 'ok',
-        refinementNeeded: false,
-        acceptedVideos: [],
-        acceptedChannels: [],
-        rejectedItems: [],
-        webFindings: [],
-        factClaims: [],
-        episodeBrief: {
-          executiveSummary: 'Partial brief without optional arrays.',
-          unfairAdvantageAngle: 'Lead with the CMB energy balance paradox.',
-        } as unknown as ExternalResearchSession['audit']['episodeBrief'],
-      },
-    } as unknown as ExternalResearchSession;
+    const partialSession: ExternalResearchSession = JSON.parse(
+      JSON.stringify({
+        id: 'sess-p2-partial',
+        projectId: 'proj-p2-partial',
+        topic: 'Why Black Holes Evaporate',
+        workflowState: 'planned',
+        createdAt: NOW_ISO,
+        updatedAt: NOW_ISO,
+        roundsCompleted: 1,
+        projectFingerprint: 'fp-p2',
+        researchFingerprint: 'fp-p2',
+        externalSources: [],
+        audit: {
+          qualityPassed: true,
+          completenessNoteFa: 'ok',
+          refinementNeeded: false,
+          acceptedVideos: [],
+          acceptedChannels: [],
+          rejectedItems: [],
+          webFindings: [],
+          factClaims: [],
+          episodeBrief: {
+            executiveSummary: 'Partial brief without optional arrays.',
+            unfairAdvantageAngle: 'Lead with the CMB energy balance paradox.',
+          },
+        },
+      }),
+    );
     const safeBuilt = buildProjectPrompt({
       project: makeBaseProject('Why Black Holes Evaporate'),
       stories: [],
@@ -5660,10 +5662,12 @@ import type { Video } from '../lib/scout/youtube';
       channelAnalyses: [],
       youtubeRuns: [{ query: 'black hole event horizon', videos: [], retrievedAt: NOW_ISO }],
     });
-    const corruptSnap = {
-      ...snap,
-      videoIntelligence: {} as NonNullable<typeof snap.videoIntelligence>,
-    };
+    const corruptSnap: FourEngineResearchSnapshot = JSON.parse(
+      JSON.stringify({
+        ...snap,
+        videoIntelligence: {},
+      }),
+    );
     const formattedCorrupt = formatFourEngineSnapshotForExternalAi(corruptSnap);
     assert.ok(typeof formattedCorrupt === 'string');
 
