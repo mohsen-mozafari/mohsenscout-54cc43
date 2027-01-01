@@ -2768,6 +2768,7 @@ export function validateAndImportScriptAuditResponse(params: {
     return { ok: false, errors: consistencyErrors, warnings };
   }
 
+  const seenIssueIds = new Set<string>();
   const issues: ExternalScriptAuditIssue[] = parsed.data.issues.map((issue, idx) => {
     const cleanTitle = issue.title?.trim() || '';
     const cleanTitleFa = issue.titleFa?.trim() || '';
@@ -2776,8 +2777,18 @@ export function validateAndImportScriptAuditResponse(params: {
     const rawTitleEn = cleanTitle && !/[\u0600-\u06FF]/.test(cleanTitle) ? cleanTitle : undefined;
     const rawDetailEn =
       cleanDetail && !/[\u0600-\u06FF]/.test(cleanDetail) ? cleanDetail : undefined;
+    const baseId = issue.id?.trim() || `issue_${idx + 1}`;
+    let uniqueId = baseId;
+    if (seenIssueIds.has(uniqueId)) {
+      let suffix = 2;
+      while (seenIssueIds.has(`${baseId}_${suffix}`)) {
+        suffix += 1;
+      }
+      uniqueId = `${baseId}_${suffix}`;
+    }
+    seenIssueIds.add(uniqueId);
     return {
-      id: issue.id?.trim() || `issue_${idx + 1}`,
+      id: uniqueId,
       severity: issue.severity,
       category: issue.category,
       titleFa: cleanTitle || cleanTitleFa || `Issue ${idx + 1}`,

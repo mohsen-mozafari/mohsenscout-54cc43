@@ -18,6 +18,7 @@ import {
   detectChannelPillarDetailed,
   EPISTEMIC_OVERCLAIM_RE,
   ESA_WEBB_LICENSE_GUARD_RE,
+  hasSensitiveTragedyContext,
   OUTPUT_DELIMITERS,
   selectContextCosyVoiceCodes,
   TIMELY_DISCOVERY_RE,
@@ -6770,5 +6771,259 @@ import type { Video } from '../lib/scout/youtube';
     assert.equal(/### I —|### J —/i.test(tragicCosyExport), false);
     assert.match(tragicCosyExport, /AVOID I and J in tragic episodes/);
     assert.match(tragicCosyExport, /ZERO \[laughter\]/);
+  });
+
+  void test('V16 final-script bug hunt round 3: unclosed delimiters, code fences/filenames, bold/bullet headers, Shorts layout, context-aware tragedy guard, Phase 2 locked code, and Stage D issue ID dedupe', () => {
+    const codeB = COSYVOICE_INSTRUCTIONS.find((e) => e.code === 'B')?.enInstruction ?? '';
+    const codeK = COSYVOICE_INSTRUCTIONS.find((e) => e.code === 'K')?.enInstruction ?? '';
+
+    // 1. Unclosed _START === delimiter must stop before adjacent === ..._START === block
+    const unclosedMultiBlock = [
+      OUTPUT_DELIMITERS.cleanScriptStart,
+      'clean_tts_script.txt:',
+      '```text',
+      'Europa ice hides an ocean.',
+      '```',
+      OUTPUT_DELIMITERS.cosyTimedScriptStart,
+      '### [00:00–00:10] | **Section:** Hook | **Code:** [COSYVOICE B] | **Speaker:** Mohsen | **Speed:** 1.00x',
+      `Instruction: ${codeB}`,
+      'Text to synthesize: Europa ice hides an ocean.',
+      '',
+      '**BOTTOM (SEO):**',
+      '**Description:** Follow the plumes.',
+      '**Tags:** europa, jupiter, ocean, nasa, space',
+      OUTPUT_DELIMITERS.researchSourcesStart,
+      'Source: https://science.nasa.gov/jupiter/europa',
+    ].join('\n');
+
+    const extractedCleanV16 = extractCleanScriptFromAiOutput(unclosedMultiBlock);
+    assert.equal(extractedCleanV16.cleanText, 'Europa ice hides an ocean.');
+    assert.equal(
+      /COSYVOICE_TIMED_SCRIPT|clean_tts_script|```|Hook|science\.nasa\.gov/.test(
+        extractedCleanV16.cleanText,
+      ),
+      false,
+    );
+
+    const extractedCosyV16 = extractCosyVoiceTimedScriptFromAiOutput(unclosedMultiBlock);
+    assert.equal(extractedCosyV16.extracted, true);
+    assert.equal(extractedCosyV16.sectionCount, 1);
+    assert.equal(/RESEARCH_AND_SOURCES|science\.nasa\.gov/.test(extractedCosyV16.text), false);
+
+    // 2. Bold/bullet CosyVoice headers + bold BOTTOM stop + markdown code fence resilience + shorthand hydration
+    const hydratedBoldShorthand = hydrateCosyVoiceInstructions(
+      [
+        '```text',
+        '### [00:00–00:06] | **Section:** Myth Bust | **Code:** [COSYVOICE K] | **Speaker:** Mohsen | **Speed:** 1.00x',
+        '**Instruction:** **[COSYVOICE K]** (Debunk misconception)',
+        'Text to synthesize: Most people think Venus is calm.',
+        '```',
+        '',
+        '**BOTTOM:**',
+        '**Description:** Venus physics.',
+        '**Chapters:**',
+        '00:00 Hook',
+        '00:06 Heat',
+        '00:18 Summary',
+        '**Tags:** venus, atmosphere, nasa, space, planet',
+      ].join('\n'),
+    );
+    assert.equal(hydratedBoldShorthand.expandedCount, 1);
+    assert.ok(hydratedBoldShorthand.text.includes(codeK));
+    const boldParityV16 = validateTwoFileNarrationConsistency(
+      hydratedBoldShorthand.text,
+      'Most people think Venus is calm.',
+    );
+    assert.equal(boldParityV16.exactOrderedMatch, true);
+    assert.equal(
+      boldParityV16.issues.some((i) => i.id === 'cosy-speaker-mismatch'),
+      false,
+    );
+    assert.equal(boldParityV16.invalidInstructions.length, 0);
+    assert.equal(
+      boldParityV16.issues.some((i) => i.id === 'chapter-body-mismatch'),
+      true,
+    );
+
+    // 3. Shorts validation (~75 spoken words, 00:00–00:30, no Chapters) does NOT emit missing-top-or-bottom-layout when Title + Description exist
+    const shortSpoken = Array.from({ length: 75 }, (_, idx) => `word${idx + 1}`).join(' ') + '.';
+    const shortCosy = [
+      'Title: Why Enceladus Erupts Every Orbit',
+      '',
+      '[00:00–00:30] | Section: Hook & Payoff | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
+      `Instruction: ${codeB}`,
+      `Text to synthesize: ${shortSpoken}`,
+      '',
+      'Description: Quick look at Enceladus plumes. #Shorts',
+      'Hashtags: #Shorts #Space',
+    ].join('\n');
+    const shortAudit = validateTwoFileNarrationConsistency(shortCosy, shortSpoken);
+    assert.equal(shortAudit.ok, true);
+    assert.equal(
+      shortAudit.issues.some((i) => i.id === 'missing-top-or-bottom-layout'),
+      false,
+    );
+
+    // 4. Context-aware tragedy guard: astrophysics/geographical nouns must NOT false-trigger tragedy or laughter warnings
+    assert.equal(
+      hasSensitiveTragedyContext(
+        'Researchers at Columbia University studied how a dead planet core triggered a supernova explosion after Challenger Deep tests while Cassini died in Saturn atmosphere.',
+      ),
+      false,
+    );
+    assert.equal(hasSensitiveTragedyContext('The 1986 Space Shuttle Challenger disaster.'), true);
+
+    const benignLaughterParity = validateTwoFileNarrationConsistency(
+      [
+        '[00:00–00:08] | Section: Hook | Code: [COSYVOICE B] | Speaker: Mohsen | Speed: 1.00x',
+        `Instruction: ${codeB}`,
+        'Text to synthesize: Even a dead planet near Columbia University gets wild [laughter].',
+      ].join('\n'),
+      'Even a dead planet near Columbia University gets wild [laughter].',
+      { topic: 'Columbia University dead star supernova explosion' },
+    );
+    assert.equal(
+      benignLaughterParity.issues.some((i) => i.id === 'laughter-in-serious-context'),
+      false,
+    );
+
+    // 5. Phase 2 locked opening code: K is embedded verbatim; I/J on tragic topic is overridden to sober B
+    const phase2Project: ResearchProject = {
+      id: 'proj_v16_phase2',
+      name: 'Why Mars Lost Its Air',
+      description: 'Investigate solar wind stripping.',
+      storyIds: [],
+      videoIds: [],
+      createdAt: 1735689600000,
+      updatedAt: 1735689600000,
+    };
+    const phase2BuiltK = buildProjectPrompt({
+      project: phase2Project,
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      glossary: [],
+      workflow: 'phase2',
+      mode: 'long',
+      targetLength: '12-15m',
+      tone: 'casual',
+      audienceDepth: 'broad',
+      pillar: 'worlds_beyond_earth',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      selectedAngle: 'Mars lost its magnetic shield first',
+      selectedThumbnailText: 'LOST SHIELD',
+      selectedThumbnailVisual: 'Mars core vs solar wind',
+      selectedOpeningHook: 'Mars once held rivers until its core cooled.',
+      selectedOpeningCode: '[COSYVOICE K]',
+      promptSourceMode: 'manual',
+      manualTopic: 'Why Mars Lost Its Atmosphere',
+      manualBrief: 'Explain atmospheric stripping step by step.',
+    });
+    assert.ok(phase2BuiltK.embeddedCosyVoiceCodes.includes('K'));
+    assert.ok(phase2BuiltK.prompt.includes(codeK));
+
+    const phase2TragicOverride = buildProjectPrompt({
+      project: phase2Project,
+      stories: [],
+      videos: [],
+      annotations: {},
+      timestampNotes: {},
+      glossary: [],
+      workflow: 'phase2',
+      mode: 'long',
+      targetLength: '12-15m',
+      tone: 'casual',
+      audienceDepth: 'broad',
+      pillar: 'defies_expectations',
+      narrativeMode: 'investigation',
+      productionLevel: 'standard',
+      selectedAngle: 'Apollo 1 cabin fire engineering lessons',
+      selectedOpeningHook: 'Three astronauts died during a launch pad test.',
+      selectedOpeningCode: '[COSYVOICE J]',
+      promptSourceMode: 'manual',
+      manualTopic: 'Apollo 1 Launch Pad Test',
+      manualBrief: 'Review the telemetry carefully.',
+    });
+    assert.equal(phase2TragicOverride.embeddedCosyVoiceCodes.includes('J'), false);
+    assert.match(phase2TragicOverride.prompt, /Locked CosyVoice Opening Code \(Tragic Override\)/);
+
+    // 6. Stage D import deduplicates colliding issue IDs cleanly
+    const auditReq = buildScriptAuditRequestPackage({
+      projectId: 'proj_v16_dedupe',
+      topic: 'Europa Plumes',
+      scriptText: 'Clean sample script.',
+      requestId: 'aud_v16_dedupe',
+      createdAt: '2026-12-31T14:00:00.000Z',
+    });
+    const dedupeImport = validateAndImportScriptAuditResponse({
+      rawText: JSON.stringify({
+        packageType: 'mohsen-scout-external-ai-response',
+        schemaVersion: auditReq.metadata.schemaVersion,
+        requestId: auditReq.metadata.requestId,
+        projectFingerprint: auditReq.metadata.projectFingerprint,
+        auditedContentHash: auditReq.metadata.scriptContentHash,
+        stage: 'script_audit',
+        roundIndex: 1,
+        overallScore: 84,
+        humanScore: 82,
+        rhythmScore: 85,
+        epistemicScore: 86,
+        ttsScore: 83,
+        policySafetyScore: 90,
+        humanAuthenticityScore: 84,
+        parityScore: 90,
+        dimensionScores: {
+          perplexityNaturalness: 82,
+          burstinessMacroCadence: 85,
+          structuralAntiFingerprint: 84,
+          humanCreatorVoice: 83,
+          antiTemplateMonetization: 90,
+          disclosureAndLicensing: 90,
+          epistemicAndShowHowWeKnow: 86,
+          acousticProsodyCosyVoice: 83,
+          twoFileParityCleanliness: 90,
+          hookAndRetentionEnergy: 84,
+          seoSpokenHierarchy: 85,
+          factAndUnitRigor: 86,
+        },
+        livePolicyChecks: ['Checked current YouTube SEO & YPP policy live.'],
+        postProductionNotes: [],
+        verdictLabel: 'Needs Revision',
+        summary: 'Minor rhythm and TTS fixes needed.',
+        correctionSummary: 'Shorten line 1 and expand unit.',
+        issues: [
+          {
+            id: 'dup_id',
+            severity: 'warning',
+            category: 'rhythm',
+            title: 'First pacing issue',
+            detail: 'Detail 1',
+            suggestedFix: 'Shorten line 1.',
+          },
+          {
+            id: 'dup_id',
+            severity: 'warning',
+            category: 'tts',
+            title: 'Second tts issue',
+            detail: 'Detail 2',
+            suggestedFix: 'Expand abbreviation.',
+          },
+        ],
+        fixPromptEn: '',
+        warnings: [],
+      }),
+      expectedRequestId: auditReq.metadata.requestId,
+      expectedProjectFingerprint: auditReq.metadata.projectFingerprint,
+      expectedScriptContentHash: auditReq.metadata.scriptContentHash,
+    });
+    assert.equal(dedupeImport.ok, true);
+    if (dedupeImport.ok && dedupeImport.result) {
+      assert.deepEqual(
+        dedupeImport.result.issues.map((i) => i.id),
+        ['dup_id', 'dup_id_2'],
+      );
+    }
   });
 })();

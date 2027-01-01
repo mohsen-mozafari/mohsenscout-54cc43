@@ -13,12 +13,13 @@ import {
   buildCosyVoiceCodeMenuText,
   buildSharedExactConstraintsText,
   ESA_WEBB_LICENSE_GUARD_RE,
+  extractCosyVoiceCodeLetter,
   getChannelPillarMeta,
   getNarrativeModeMeta,
   getProductionLevelMeta,
+  hasSensitiveTragedyContext,
   OUTPUT_DELIMITERS,
   selectContextCosyVoiceCodes,
-  SENSITIVE_TRAGEDY_GUARD_RE,
   TARGET_WORD_BUDGETS,
   type ChannelPillarId,
   type CosyVoiceInstructionCode,
@@ -2805,7 +2806,19 @@ function buildRoleSection(
       handoffLines.push(`- **Locked 0–5s Spoken Hook:** ${safeOpeningHook}`);
     }
     if (safeOpeningCode) {
-      handoffLines.push(`- **Locked CosyVoice Opening Code:** ${safeOpeningCode}`);
+      const openingCodeLetter = extractCosyVoiceCodeLetter(safeOpeningCode);
+      if (
+        episodeAnchor?.isSensitiveTragedy &&
+        (openingCodeLetter === 'I' || openingCodeLetter === 'J')
+      ) {
+        handoffLines.push(
+          '- **Locked CosyVoice Opening Code (Tragic Override):** `[COSYVOICE B]` (Replaced forbidden `[COSYVOICE ' +
+            openingCodeLetter +
+            ']` with sober opening curiosity — ZERO dry wit, irony, or laughter in tragic passages).',
+        );
+      } else {
+        handoffLines.push(`- **Locked CosyVoice Opening Code:** ${safeOpeningCode}`);
+      }
     }
     lines.push(
       '',
@@ -3760,6 +3773,29 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
   const narrativeMeta = getNarrativeModeMeta(resolvedNarrativeModeId);
   const productionMeta = getProductionLevelMeta(productionLevel);
 
+  const topicGuardCorpus = [
+    effectiveProjectName,
+    effectiveProjectDescription,
+    effectiveSession?.topic ?? '',
+    customFocus ?? '',
+    selectedAngle ?? '',
+    selectedOpeningHook ?? '',
+    selectedThumbnailText ?? '',
+    selectedThumbnailVisual ?? '',
+    effectiveSession?.audit?.episodeBrief?.unfairAdvantageAngle ?? '',
+    ...(effectiveSession?.audit?.episodeBrief?.commonMisconceptions ?? []),
+    ...effectiveStories.map((s) => `${s.title ?? ''} ${s.publisher ?? ''} ${s.url ?? ''}`),
+    ...(effectiveSession?.externalSources ?? []).map((s) => `${s.title ?? ''} ${s.url ?? ''}`),
+    ...(effectiveSession?.audit?.webFindings ?? []).map((w) => `${w.title ?? ''} ${w.url ?? ''}`),
+    ...(effectiveSession?.audit?.factClaims ?? []).map(
+      (c) => `${c.claim ?? ''} ${(c.evidenceRefs ?? []).join(' ')}`,
+    ),
+  ].join(' ');
+  const topicGuardrails = {
+    isSensitiveTragedy: hasSensitiveTragedyContext(topicGuardCorpus),
+    needsEsaWebbCredit: ESA_WEBB_LICENSE_GUARD_RE.test(topicGuardCorpus),
+  };
+
   if (!includePromptText) {
     const selectedCosyCodes = effectiveIncludeCosyVoicePlan
       ? selectContextCosyVoiceCodes({
@@ -3767,6 +3803,8 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
           pillar: resolvedPillarId,
           narrativeMode: resolvedNarrativeModeId,
           mode,
+          isSensitiveTragedy: topicGuardrails.isSensitiveTragedy,
+          lockedOpeningCode: workflow === 'phase2' ? selectedOpeningCode : undefined,
         })
       : [];
     return {
@@ -3811,24 +3849,6 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     };
   }
 
-  const topicGuardCorpus = [
-    effectiveProjectName,
-    effectiveProjectDescription,
-    effectiveSession?.topic ?? '',
-    customFocus ?? '',
-    selectedAngle ?? '',
-    ...effectiveStories.map((s) => `${s.title ?? ''} ${s.publisher ?? ''} ${s.url ?? ''}`),
-    ...(effectiveSession?.externalSources ?? []).map((s) => `${s.title ?? ''} ${s.url ?? ''}`),
-    ...(effectiveSession?.audit?.webFindings ?? []).map((w) => `${w.title ?? ''} ${w.url ?? ''}`),
-    ...(effectiveSession?.audit?.factClaims ?? []).map(
-      (c) => `${c.claim ?? ''} ${(c.evidenceRefs ?? []).join(' ')}`,
-    ),
-  ].join(' ');
-  const topicGuardrails = {
-    isSensitiveTragedy: SENSITIVE_TRAGEDY_GUARD_RE.test(topicGuardCorpus),
-    needsEsaWebbCredit: ESA_WEBB_LICENSE_GUARD_RE.test(topicGuardCorpus),
-  };
-
   const channelAndVoice = buildChannelAndCosyVoiceBlock({
     mode,
     tone,
@@ -3837,6 +3857,7 @@ export function buildProjectPrompt(input: BuildProjectPromptInput): BuiltProject
     productionLevel,
     workflow,
     isSensitiveTragedy: topicGuardrails.isSensitiveTragedy,
+    lockedOpeningCode: workflow === 'phase2' ? selectedOpeningCode : undefined,
   });
 
   const packetBaseInput = {

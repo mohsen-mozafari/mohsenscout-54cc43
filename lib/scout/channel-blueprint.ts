@@ -400,8 +400,17 @@ export const PRODUCTION_LEVELS: readonly ProductionLevelMeta[] = [
 export const TIMELY_DISCOVERY_RE =
   /\b(202[4-9]|20[3-9]\d|breaking|just announced|just discovered|new discovery|preprint|arxiv|this week|latest jwst|latest observation)\b|کشف\s*تازه|خبر\s*جدید|پری[\s‌]*پرینت/i;
 
+export const INANIMATE_TRAGEDY_CONTEXT_RE =
+  /\b(?:columbia\s+(?:university|college|river|pictures|basin|plateau)|(?:british|district\s+of)\s+columbia|challenger\s+(?:deep|expedition)|a\s+challenger\s+to\b|dead\s+(?:system|planet|moon|star|world|zone|core|silence|giveaway|end|weight|battery|signal|space|rock|ice|galaxy|nebula|atmosphere|orbit|surface|ocean|magnetic\s+field|interior|volcano|crater)|(?:stars?|sun|planets?|moons?|mars|venus|mercury|jupiter|saturn|uranus|neptune|pluto|galax(?:y|ies)|cores?|magnetic\s+fields?|rovers?|probes?|telescopes?|spacecraft|batter(?:y|ies)|missions?|signals?|dynamos?|cassini|voyager|kepler|spitzer|herschel|galileo|huygens|rosetta|messenger|juno|insight|opportunity|spirit|supernovas?|hypernovas?|kilonovas?|novas?)\s+(?:has\s+|have\s+|had\s+|eventually\s+|finally\s+)?died\b|(?:stars?|stellar|supernova|hypernova|kilonova|nova|cosmic|solar|gamma[-\s]?ray|magnetar|pulsar|big\s+bang)\s+(?:explosions?|blasts?|death)\b)/gi;
+
 export const SENSITIVE_TRAGEDY_GUARD_RE =
   /\b(apollo 1|challenger|columbia|disaster|tragedy|fatal|crew lost|lost their lives|loss of life|lose their lives|perish|victims|memorial|mourning|death toll|died|extinction)\b|فاجعه|مرگ|کشته‌شد|انقراض/i;
+
+export function hasSensitiveTragedyContext(text: string): boolean {
+  if (!text || !text.trim()) return false;
+  const sanitized = text.replace(INANIMATE_TRAGEDY_CONTEXT_RE, 'cosmic astrophysics context');
+  return SENSITIVE_TRAGEDY_GUARD_RE.test(sanitized);
+}
 
 export const ESA_WEBB_LICENSE_GUARD_RE =
   /\b(esa\/webb|esa-webb|esawebb|euclid|juice|ariel|gaia|cc by-sa 3\.0 igo)\b|esawebb\.org|esa\.int|\besa\s+(?:image|imagery|photo|video|footage|credit|attribution|license|cc\s*by)\b/i;
@@ -936,21 +945,37 @@ export function getCosyVoiceInstruction(code: CosyVoiceInstructionCode): CosyVoi
   return COSYVOICE_INSTRUCTIONS.find((item) => item.code === code) ?? COSYVOICE_INSTRUCTIONS[0];
 }
 
+export function extractCosyVoiceCodeLetter(raw?: string): CosyVoiceInstructionCode | undefined {
+  if (!raw) return undefined;
+  const explicit = raw.match(/COSYVOICE\s+([A-Q])\b/i);
+  const sole = explicit ?? raw.match(/^\s*\[?\s*([A-Q])\s*\]?\s*$/i);
+  const letter = (sole?.[1] ?? '').toUpperCase();
+  if (!letter) return undefined;
+  return COSYVOICE_INSTRUCTIONS.find((entry) => entry.code === letter)?.code;
+}
+
 export function selectContextCosyVoiceCodes(params: {
   tone: string;
   pillar: ResolvedChannelPillarId;
   narrativeMode: ResolvedNarrativeModeId;
   mode: string;
   isSensitiveTragedy?: boolean;
+  lockedOpeningCode?: string;
 }): CosyVoiceInstructionCode[] {
   const isSensitiveTragedy = params.isSensitiveTragedy === true;
+  const lockedLetter = extractCosyVoiceCodeLetter(params.lockedOpeningCode);
+  const safeLockedLetter =
+    lockedLetter && !(isSensitiveTragedy && (lockedLetter === 'I' || lockedLetter === 'J'))
+      ? lockedLetter
+      : undefined;
   const rawBase = (TONE_TO_COSYVOICE_CODES[params.tone] ?? TONE_TO_COSYVOICE_CODES.casual).filter(
     (c) => !(isSensitiveTragedy && (c === 'I' || c === 'J')),
   );
   const safeBase: CosyVoiceInstructionCode[] = rawBase.length > 0 ? rawBase : ['A', 'G', 'P'];
   if (params.mode === 'short') {
     const hookCode: CosyVoiceInstructionCode =
-      params.tone === 'mindblowing' || safeBase.includes('C')
+      safeLockedLetter ??
+      (params.tone === 'mindblowing' || safeBase.includes('C')
         ? 'C'
         : params.tone === 'scientific' || params.tone === 'casual' || params.tone === 'calm'
           ? 'A'
@@ -958,7 +983,7 @@ export function selectContextCosyVoiceCodes(params: {
             ? 'L'
             : params.tone === 'debunk'
               ? 'K'
-              : 'B';
+              : 'B');
     const toneCore: CosyVoiceInstructionCode =
       safeBase.find((c) => c !== hookCode && c !== 'F' && c !== 'P' && c !== 'Q') ?? 'E';
     const contextCore: CosyVoiceInstructionCode =
@@ -972,12 +997,12 @@ export function selectContextCosyVoiceCodes(params: {
 
   // Long-form videos ALWAYS preserve a complete vocal arc so Hook (B/C),
   // Discovery (F), and Ending (P/Q) are never evicted by pillar/mode splice/slice:
-  //   1. Hook slot (B or C)
+  //   1. Hook slot (locked opening code or B/C)
   //   2. Core / tone / pillar / narrative-mode slots
   //   3. Discovery / Reveal slot (F)
   //   4. Ending slot (P or Q)
   const hookCode: CosyVoiceInstructionCode =
-    safeBase.includes('C') || params.tone === 'mindblowing' ? 'C' : 'B';
+    safeLockedLetter ?? (safeBase.includes('C') || params.tone === 'mindblowing' ? 'C' : 'B');
   const endingCode: CosyVoiceInstructionCode = safeBase.includes('Q') ? 'Q' : 'P';
 
   const coreSet = new Set<CosyVoiceInstructionCode>();
@@ -1456,6 +1481,7 @@ export function buildChannelAndCosyVoiceBlock(params: {
   productionLevel: ProductionLevelId;
   workflow: string;
   isSensitiveTragedy?: boolean;
+  lockedOpeningCode?: string;
 }): { text: string; selectedCosyCodes: CosyVoiceInstructionCode[] } {
   const parts: string[] = [];
   const selectedCosyCodes = selectContextCosyVoiceCodes({
@@ -1464,6 +1490,7 @@ export function buildChannelAndCosyVoiceBlock(params: {
     narrativeMode: params.narrativeMode,
     mode: params.mode,
     isSensitiveTragedy: params.isSensitiveTragedy,
+    lockedOpeningCode: params.lockedOpeningCode,
   });
 
   const isLongFullScript =

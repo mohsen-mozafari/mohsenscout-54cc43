@@ -7,7 +7,7 @@ import {
   getChannelPillarMeta,
   getNarrativeModeMeta,
   getProductionLevelMeta,
-  SENSITIVE_TRAGEDY_GUARD_RE,
+  hasSensitiveTragedyContext,
   TARGET_WORD_BUDGETS,
   type ProductionLevelId,
   type ResolvedChannelPillarId,
@@ -1583,7 +1583,7 @@ export function buildScriptAuditRequestPackage(params: {
     ...(params.episodeBrief?.commonMisconceptions ?? []),
     ...combinedRefUrls,
   ].join(' ');
-  const isSensitiveTragedy = SENSITIVE_TRAGEDY_GUARD_RE.test(auditCorpus);
+  const isSensitiveTragedy = hasSensitiveTragedyContext(auditCorpus);
   const needsEsaWebbCredit = ESA_WEBB_LICENSE_GUARD_RE.test(auditCorpus);
   const wordCountHint = resolveTargetWordCountHint(params.prefs);
   const activeGuardrailLines: string[] = [

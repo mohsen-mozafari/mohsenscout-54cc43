@@ -1,4 +1,8 @@
-import { COSYVOICE_INSTRUCTIONS, OUTPUT_DELIMITERS } from './channel-blueprint';
+import {
+  COSYVOICE_INSTRUCTIONS,
+  INANIMATE_TRAGEDY_CONTEXT_RE,
+  OUTPUT_DELIMITERS,
+} from './channel-blueprint';
 
 export type AuditSeverity = 'critical' | 'warning' | 'info';
 
@@ -6,11 +10,11 @@ const COSY_NON_SPOKEN_TAG_RE =
   /\[(?:breath|quick_breath|laughter|sigh|cough|hissing|vocalized-noise|lipsmack|clucking|noise)\]/gi;
 
 const COSY_STRUCTURAL_STOP_RE =
-  /^(?:===|-{3,}|\*{3,}|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS|COMPACT\s+PRODUCTION\s+CARD|PRODUCTION\s+CARD)\b|(?:TOP|BOTTOM)\s*\([^)]+\)\s*:?|BOTTOM\s*:|Compact\s+Production\s+Card\b|SEO\s+Package\s*:)/i;
+  /^(?:===|-{3,}|\*{3,}|(?:[-*•]\s*|\*{1,2}|#{1,4}\s*)*(?:BOTTOM(?:\s*\([^)]+\))?\s*(?::|$)|TOP\s*\([^)]+\)\s*:?|Compact\s+Production\s+Card\b|Production\s+Card\b|SEO\s+Package\s*:)|#{1,4}\s*(?:SEO|BOTTOM|TOP|DESCRIPTION|TAGS|HASHTAGS|CHAPTERS|COMPACT\s+PRODUCTION\s+CARD|PRODUCTION\s+CARD)\b)/i;
 const COSY_SOFT_FOOTER_LABEL_RE =
-  /^(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|Alternate\s+Titles?|Winning\s+Title|Title|Thumbnail(?:\s+Text|\s+Visual)?|AI\s+Disclosure|Evidence\s+Labels?|ESA\/Webb(?:\s+CC\s+BY\s+4\.0)?(?:\s+credit\s+check)?|Asset\s+Log)\s*:/i;
+  /^(?:[-*•]\s*)?\*{0,2}(?:YouTube\s+Description|SEO\s+Description|Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|Alternate\s+Titles?|Winning\s+Title|Title|Thumbnail(?:\s+Text|\s+Visual)?|AI\s+Disclosure|Evidence\s+Labels?|ESA\/Webb(?:\s+CC\s+BY\s+4\.0)?(?:\s+credit\s+check)?|Asset\s+Log)\*{0,2}\s*:/i;
 const COSY_UNCONDITIONAL_FOOTER_LABEL_RE =
-  /^(?:YouTube\s+Description|SEO\s+Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log)\s*:/i;
+  /^(?:[-*•]\s*)?\*{0,2}(?:YouTube\s+Description|SEO\s+Description|Chapters?|Tags?|Hashtags?|Pinned\s+Comment|SEO\s+Package|AI\s+Disclosure|Evidence\s+Labels?|Asset\s+Log)\*{0,2}\s*:/i;
 const COSY_CHAPTER_TIMESTAMP_STOP_RE = /^\d{1,2}:\d{2}(?::\d{2})?\s+\S+/;
 const COSY_SPOKEN_CLOCK_LINE_RE =
   /^\d{1,2}:\d{2}(?::\d{2})?\s+(?:midnight|noon|am|pm|a\.m\.|p\.m\.|utc|gmt|est|edt|cst|cdt|mst|mdt|pst|pdt|cet|cest|ist|jst|o['’]?clock|in\s+the\s+(?:morning|afternoon|evening|night)|on\s+|at\s+|of\s+|the\s+|when\s+|after\s+|before\s+|every\s+|each\s+|is\s+|was\s+|were\s+)\b/i;
@@ -36,7 +40,7 @@ function isCosyStopFooterLine(
     }
     return true;
   }
-  if (/^Description\s*:/i.test(trimmed)) {
+  if (/^(?:[-*•]\s*)?\*{0,2}Description\*{0,2}\s*:/i.test(trimmed)) {
     if (!insideTextMode) return true;
     const nextIsChapter =
       Boolean(nextNonEmptyLine) &&
@@ -74,6 +78,12 @@ const SERIOUS_TONE_RE =
 const DEAD_INANIMATE_SANITIZER_RE =
   /\bdead\s+(?:system|planet|moon|star|world|zone|core|silence|giveaway|end|weight|battery|signal|space|rock|ice|galaxy|nebula|atmosphere|orbit|surface|ocean|magnetic\s+field|interior|volcano|crater)\b/gi;
 
+function sanitizeSeriousToneText(raw: string): string {
+  return raw
+    .replace(INANIMATE_TRAGEDY_CONTEXT_RE, 'cosmic astrophysics context')
+    .replace(DEAD_INANIMATE_SANITIZER_RE, 'inactive feature');
+}
+
 function findSeriousLaughterSnippets(
   text: string,
   extraContext = '',
@@ -82,8 +92,7 @@ function findSeriousLaughterSnippets(
   const laughterRe = /\[laughter\]|<laughter>/gi;
   const snippets: string[] = [];
   const topicHasSeriousTone = Boolean(
-    extraContext.trim() &&
-    SERIOUS_TONE_RE.test(extraContext.replace(DEAD_INANIMATE_SANITIZER_RE, 'inactive feature')),
+    extraContext.trim() && SERIOUS_TONE_RE.test(sanitizeSeriousToneText(extraContext)),
   );
   let match: RegExpExecArray | null;
   while ((match = laughterRe.exec(text)) !== null) {
@@ -94,7 +103,7 @@ function findSeriousLaughterSnippets(
     const start = Math.min(paraStart, Math.max(0, match.index - 180));
     const end = Math.max(paraEnd, Math.min(text.length, match.index + 180));
     const windowText = text.slice(start, end);
-    const sanitizedWindow = windowText.replace(DEAD_INANIMATE_SANITIZER_RE, 'inactive feature');
+    const sanitizedWindow = sanitizeSeriousToneText(windowText);
     if (topicHasSeriousTone || SERIOUS_TONE_RE.test(sanitizedWindow)) {
       const compact = windowText.replace(/\s+/g, ' ').trim();
       const quoted =
@@ -231,8 +240,11 @@ interface ParsedCosySection {
 }
 
 const COSY_SECTION_HEADER_RE =
-  /^\[\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*[–—-]\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*\]/;
+  /^(?:[-*•]\s*|\*{1,2}|#{1,4}\s*)*(?:Section\s+\d+\s+)?\[\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*[–—-]\s*(\d{1,2}:\d{2}(?::\d{2})?)\s*\]/i;
 const COSY_INLINE_CODE_RE = /\[COSYVOICE\s+([A-Z0-9]+)\]/i;
+const MARKDOWN_CODE_FENCE_LINE_RE = /^```[a-z0-9_-]*\s*$/i;
+const ANY_OUTPUT_DELIMITER_STOP_RE =
+  /(?:^|\n)[ \t]*\*{0,2}===\s*(?:CLEAN_TTS_SCRIPT|COSYVOICE_TIMED_SCRIPT|PACKAGING_AND_HOOKS|DIRECTOR_SCRIPT_AND_EDIT_CUES|RESEARCH_AND_SOURCES)_(?:START|END)\s*===\*{0,2}/i;
 const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   {
     label: 'timestamp',
@@ -295,8 +307,8 @@ function cleanHeaderMetaValue(value?: string): string | undefined {
 }
 
 function parseHeaderSpeakerSpeed(line: string): { speaker?: string; speed?: string } {
-  const speakerMatch = line.match(/\bSpeaker\s*:\s*([^|\n]+)/i);
-  const speedMatch = line.match(/\bSpeed\s*:\s*([^|\n]+)/i);
+  const speakerMatch = line.match(/\bSpeaker\*{0,2}\s*:\*{0,2}\s*([^|\n]+)/i);
+  const speedMatch = line.match(/\bSpeed\*{0,2}\s*:\*{0,2}\s*([^|\n]+)/i);
   const speaker = cleanHeaderMetaValue(speakerMatch?.[1]);
   const speed = cleanHeaderMetaValue(speedMatch?.[1]);
   return {
@@ -312,18 +324,27 @@ const COSY_UNVERIFIED_TOKENIZER_TAG_RE =
 const UNKNOWN_UPPERCASE_BRACKET_TAG_RE =
   /\[(?!(?:COSYVOICE\s+[A-Z0-9]+|PAUSE)\b)(?![A-Z]+\s+\d{4}\])[A-Z][A-Z0-9_]*(?:[_:\s-][A-Z0-9_ -]+|:[^\]]+)\]/g;
 
+function sliceDelimitedBody(afterStart: string, endDelim: string): string {
+  const endRe = new RegExp(escapeRegExp(endDelim), 'i');
+  const endMatch = endRe.exec(afterStart);
+  const nextDelimMatch = ANY_OUTPUT_DELIMITER_STOP_RE.exec(afterStart);
+  let stopIdx = afterStart.length;
+  if (endMatch) stopIdx = Math.min(stopIdx, endMatch.index);
+  if (nextDelimMatch) stopIdx = Math.min(stopIdx, nextDelimMatch.index);
+  return afterStart
+    .slice(0, stopIdx)
+    .replace(/^\*{0,2}\s*(?:```(?:text|txt|markdown|md)?\s*\n?)?/i, '')
+    .replace(/\n?```\s*(?:\*{0,2})?$/, '')
+    .trim();
+}
+
 function unwrapDelimiterIfPresent(raw: string, startDelim: string, endDelim: string): string {
   const normalized = raw.replace(/\r\n/g, '\n').trim();
   const startRe = new RegExp(escapeRegExp(startDelim), 'i');
-  const endRe = new RegExp(escapeRegExp(endDelim), 'i');
   const startMatch = startRe.exec(normalized);
   if (!startMatch) return normalized;
   const afterStart = normalized.slice(startMatch.index + startMatch[0].length);
-  const endMatch = endRe.exec(afterStart);
-  return (endMatch ? afterStart.slice(0, endMatch.index) : afterStart)
-    .replace(/^```(?:text|txt|markdown|md)?\s*\n?/i, '')
-    .replace(/\n?```\s*$/, '')
-    .trim();
+  return sliceDelimitedBody(afterStart, endDelim);
 }
 
 function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
@@ -361,11 +382,15 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
   for (let i = 0; i < lines.length; i += 1) {
     const rawLine = lines[i];
     const trimmed = rawLine.trim();
+    if (MARKDOWN_CODE_FENCE_LINE_RE.test(trimmed)) {
+      prevLineBlank = true;
+      continue;
+    }
 
     let nextNonEmptyLine = '';
     for (let j = i + 1; j < lines.length; j += 1) {
       const candidate = lines[j]?.trim() ?? '';
-      if (candidate) {
+      if (candidate && !MARKDOWN_CODE_FENCE_LINE_RE.test(candidate)) {
         nextNonEmptyLine = candidate;
         break;
       }
@@ -374,21 +399,24 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       COSY_SECTION_HEADER_RE.test(trimmed) &&
       (mode !== 'text' ||
         COSY_INLINE_CODE_RE.test(trimmed) ||
-        /\|\s*(?:Section|Code|Speaker|Speed)\s*:/i.test(trimmed) ||
-        /^(?:Instruction|Section|Code|Speaker|Speed|Text(?:\s+to\s+synthesize)?)\s*:/i.test(
+        /\|\s*\*{0,2}(?:Section|Code|Speaker|Speed)\*{0,2}\s*:/i.test(trimmed) ||
+        /^\*{0,2}(?:Instruction|Section|Code|Speaker|Speed|Text(?:\s+to\s+synthesize)?)\*{0,2}\s*:/i.test(
           nextNonEmptyLine,
         ));
 
-    if (isExplicitSectionHeader || (/^\s*Section\s*:/i.test(trimmed) && mode !== 'text')) {
+    if (
+      isExplicitSectionHeader ||
+      (/^(?:[-*•]\s*)?\*{0,2}Section\*{0,2}\s*:/i.test(trimmed) && mode !== 'text')
+    ) {
       flushCurrent();
       const tsMatch = trimmed.match(COSY_SECTION_HEADER_RE);
       const startSec = tsMatch?.[1] ? parseClockToSeconds(tsMatch[1]) : undefined;
       const endSec = tsMatch?.[2] ? parseClockToSeconds(tsMatch[2]) : undefined;
       const codeMatch = trimmed.match(COSY_INLINE_CODE_RE);
-      const secMatch = trimmed.match(/Section\s*:\s*([^|\n]+)/i);
+      const secMatch = trimmed.match(/\bSection\*{0,2}\s*:\*{0,2}\s*([^|\n]+)/i);
       const headerMeta = parseHeaderSpeakerSpeed(trimmed);
       current = {
-        sectionLabel: secMatch?.[1]?.trim() || trimmed.slice(0, 60),
+        sectionLabel: cleanHeaderMetaValue(secMatch?.[1]) || trimmed.slice(0, 60),
         code: codeMatch?.[1]?.toUpperCase() ?? '',
         instruction: '',
         spokenText: '',
@@ -444,7 +472,7 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       // spoken section, stop accumulating so footer labels never leak into spokenText.
       if (
         sections.length > 0 &&
-        /^(?:[-*]{3,}\s*BOTTOM|#{1,4}\s*BOTTOM|BOTTOM\s*(?:\(|:)|Compact\s+Production\s+Card\b|#{1,4}\s*SEO\b|SEO\s+Package\s*:)/i.test(
+        /^(?:[-*•]\s*|\*{1,2}|#{1,4}\s*)*(?:BOTTOM\s*(?:\(|:|$)|Compact\s+Production\s+Card\b|Production\s+Card\b|SEO\s+Package\s*:|SEO\b)/i.test(
           trimmed,
         )
       ) {
@@ -463,7 +491,7 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
     );
     if (headerMetaMatch && mode !== 'text') {
       const key = headerMetaMatch[1].toLowerCase();
-      const val = headerMetaMatch[2]?.trim() ?? '';
+      const val = cleanHeaderMetaValue(headerMetaMatch[2]) ?? '';
       const cMatch = trimmed.match(COSY_INLINE_CODE_RE);
       if (cMatch && !current.code) current.code = cMatch[1].toUpperCase();
       if (key === 'speaker' && val && !current.speaker) current.speaker = val;
@@ -744,8 +772,11 @@ export function validateTwoFileNarrationConsistency(
       insideSpokenBlock = false;
       continue;
     }
+    if (MARKDOWN_CODE_FENCE_LINE_RE.test(trimmed)) {
+      continue;
+    }
     if (
-      /^(?:TOP|BOTTOM)\s*[:—\-–]/i.test(trimmed) ||
+      /^(?:[-*•]\s*)?\*{0,2}(?:TOP|BOTTOM)(?:\s*\([^)]+\))?\s*\*{0,2}\s*[:—\-–]/i.test(trimmed) ||
       /^(?:#{1,4}\s*)?(?:\*\*)?(?:Compact\s+Production\s+Card|SEO(?:\s+Package)?|Packaging|AI\s+Disclosure|Evidence\s+Labels?|ESA\s*\/\s*Webb|Asset\s+Log|Description|Chapters?|Tags?|Hashtags?|Winning\s+Title|A\/B\s+Titles?|Thumbnail(?:\s+(?:Text|Visual|Concept))?|Opening\s+Hook|Primary\s+Source)\s*(?:\*\*)?\s*:/i.test(
         trimmed,
       )
@@ -755,8 +786,10 @@ export function validateTwoFileNarrationConsistency(
       continue;
     }
     if (
-      /^\[?\d{1,2}:\d{2}\s*[–\-—]\s*\d{1,2}:\d{2}\]?/.test(trimmed) &&
-      /(?:Section:|Code:|\[COSYVOICE)/i.test(trimmed)
+      /^(?:[-*•]\s*|\*{1,2}|#{1,4}\s*)*\[?\d{1,2}:\d{2}\s*[–\-—]\s*\d{1,2}:\d{2}\]?/.test(
+        trimmed,
+      ) &&
+      /(?:Section\*{0,2}:|Code\*{0,2}:|\[COSYVOICE)/i.test(trimmed)
     ) {
       insideMetadataBlock = false;
       insideSpokenBlock = false;
@@ -1049,30 +1082,13 @@ export function validateTwoFileNarrationConsistency(
     /^(?:[-*•]\s*)?(?:\*\*)?Thumbnail(?:\s+(?:Text|Visual|Concept))?(?:\s*\([^)]*\))?\*{0,2}\s*:\*{0,2}\s*\S/im.test(
       unwrappedCosy,
     ) || /Thumbnail(?:\s+(?:Text|Visual|Concept))?[^\n:]{0,30}:\s*\S/i.test(unwrappedCosy);
-  const hasTopPackaging = hasTopTitle && hasTopThumb;
   const hasBottomDesc =
     /^(?:[-*•]\s*)?(?:\*\*)?(?:YouTube\s+|SEO\s+)?Description(?:\s*\([^)]*\))?\*{0,2}\s*:\*{0,2}/im.test(
       unwrappedCosy,
     );
-  const hasBottomChapters =
-    /(?:^(?:[-*•]\s*)?(?:\*\*)?Chapters?\*{0,2}\s*:\*{0,2}|^\s*00:00\b)/im.test(unwrappedCosy);
-  const hasBottomSeo = hasBottomDesc && hasBottomChapters;
-  if (sections.length > 0 && (!hasTopPackaging || !hasBottomSeo)) {
-    const missingParts = [
-      ...(!hasTopTitle ? ['Title در بخش TOP'] : []),
-      ...(!hasTopThumb ? ['Thumbnail در بخش TOP'] : []),
-      ...(!hasBottomDesc ? ['Description در بخش BOTTOM'] : []),
-      ...(!hasBottomChapters ? ['Chapters با شروع 00:00 در بخش BOTTOM'] : []),
-    ];
-    issues.push({
-      id: 'missing-top-or-bottom-layout',
-      severity: 'info',
-      titleFa: `بخش بسته‌بندی/سئو در فایل تولیدی ناقص است: ${missingParts.join('، ')}`,
-      detailFa:
-        'فایل نهایی `cosyvoice_production_script.txt` باید چیدمان ۳بخشی (بالا: Title و Thumbnail، بدنه: تایم‌استمپ و A–Q، پایین: Description و Chapters با 00:00) را کامل داشته باشد.',
-      examples: missingParts,
-    });
-  }
+  const hasExplicitChaptersHeader =
+    /^(?:[-*•]\s*)?(?:\*\*)?Chapters?(?:\s*\([^)]*\))?\*{0,2}\s*:\*{0,2}/im.test(unwrappedCosy);
+  const hasBottomChapters = hasExplicitChaptersHeader || /^\s*00:00\b/im.test(unwrappedCosy);
 
   // Enforce YouTube Tags (<= 5 & <= 500 chars) and Hashtags (<= 5; >60 across Description + Hashtags invalidates all hashtags)
   const tagsLineMatch = unwrappedCosy.match(
@@ -1221,6 +1237,36 @@ export function validateTwoFileNarrationConsistency(
     }
   }
 
+  const isLikelyShortScript =
+    sections.length > 0 &&
+    totalTimedWords >= 35 &&
+    totalTimedWords <= 210 &&
+    maxEndSec !== undefined &&
+    maxEndSec >= 20 &&
+    maxEndSec <= 95 &&
+    !hasExplicitChaptersHeader;
+  const hasTopPackaging = hasTopTitle && (isLikelyShortScript || hasTopThumb);
+  const hasBottomSeo = hasBottomDesc && (isLikelyShortScript || hasBottomChapters);
+  if (sections.length > 0 && (!hasTopPackaging || !hasBottomSeo)) {
+    const missingParts = [
+      ...(!hasTopTitle ? ['Title در بخش TOP'] : []),
+      ...(!isLikelyShortScript && !hasTopThumb ? ['Thumbnail در بخش TOP'] : []),
+      ...(!hasBottomDesc ? ['Description در بخش BOTTOM'] : []),
+      ...(!isLikelyShortScript && !hasBottomChapters
+        ? ['Chapters با شروع 00:00 در بخش BOTTOM']
+        : []),
+    ];
+    issues.push({
+      id: 'missing-top-or-bottom-layout',
+      severity: 'info',
+      titleFa: `بخش بسته‌بندی/سئو در فایل تولیدی ناقص است: ${missingParts.join('، ')}`,
+      detailFa: isLikelyShortScript
+        ? 'فایل نهایی Shorts باید دست‌کم Title و Description (#Shorts) را در بخش‌های بالا و پایین داشته باشد.'
+        : 'فایل نهایی `cosyvoice_production_script.txt` باید چیدمان ۳بخشی (بالا: Title و Thumbnail، بدنه: تایم‌استمپ و A–Q، پایین: Description و Chapters با 00:00) را کامل داشته باشد.',
+      examples: missingParts,
+    });
+  }
+
   if (speakerMismatches.length > 0) {
     issues.push({
       id: 'cosy-speaker-mismatch',
@@ -1320,7 +1366,7 @@ export function validateTwoFileNarrationConsistency(
         continue;
       }
       if (
-        /^(?:Tags?|Hashtags?|Pinned\s+Comment|AI\s+Disclosure|Evidence\s+Labels?|Asset|ESA|Compact\s+Production|===|---)/i.test(
+        /^(?:[-*•]\s*)?\*{0,2}(?:Tags?|Hashtags?|Pinned\s+Comment|AI\s+Disclosure|Evidence\s+Labels?|Asset|ESA|Compact\s+Production|===|---)/i.test(
           chTrim,
         )
       ) {

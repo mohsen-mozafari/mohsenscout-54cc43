@@ -62,9 +62,9 @@ import {
   COSYVOICE_FIX_SNIPPETS,
   COSYVOICE_INSTRUCTIONS,
   COSYVOICE_META,
+  hasSensitiveTragedyContext,
   NARRATIVE_MODES,
   PRODUCTION_LEVELS,
-  SENSITIVE_TRAGEDY_GUARD_RE,
   type ProductionLevelId,
   type ResolvedChannelPillarId,
   type ResolvedNarrativeModeId,
@@ -605,6 +605,37 @@ export function ProjectPromptStudio({
   const resolvedProjectCopy = useMemo(
     () => resolveActiveProjectTopicAndBrief(project, effectivePrefs),
     [project, effectivePrefs],
+  );
+  const isTragicTopic = useMemo(
+    () =>
+      hasSensitiveTragedyContext(
+        [
+          resolvedProjectCopy.topic,
+          resolvedProjectCopy.brief,
+          project.name,
+          project.description,
+          customFocus,
+          selectedAngle,
+          selectedOpeningHook,
+          selectedThumbnailText,
+          selectedThumbnailVisual,
+          researchSession?.audit.episodeBrief?.unfairAdvantageAngle,
+        ]
+          .filter(Boolean)
+          .join(' '),
+      ),
+    [
+      resolvedProjectCopy.topic,
+      resolvedProjectCopy.brief,
+      project.name,
+      project.description,
+      customFocus,
+      selectedAngle,
+      selectedOpeningHook,
+      selectedThumbnailText,
+      selectedThumbnailVisual,
+      researchSession,
+    ],
   );
   const stage1SettingsGate = useMemo(
     () =>
@@ -1285,29 +1316,17 @@ export function ProjectPromptStudio({
             );
           })()
         : filteredExternalFixPrompt;
-    const isTragicExport = SENSITIVE_TRAGEDY_GUARD_RE.test(
-      [
-        resolvedProjectCopy.topic,
-        resolvedProjectCopy.brief,
-        project.name,
-        project.description,
-        selectedAngle,
-        selectedOpeningHook,
-      ]
-        .filter(Boolean)
-        .join(' '),
-    );
     const content =
       kind === 'identity'
         ? buildChannelIdentityExportText({
             pillar: activeBuilt.resolvedPillar.id,
             narrativeMode: activeBuilt.resolvedNarrativeMode.id,
             productionLevel: activeBuilt.resolvedProductionLevel.id,
-            isSensitiveTragedy: isTragicExport,
+            isSensitiveTragedy: isTragicTopic,
           })
         : kind === 'cosyvoice'
           ? buildCosyVoiceExportText(activeBuilt.embeddedCosyVoiceCodes, {
-              isSensitiveTragedy: isTragicExport,
+              isSensitiveTragedy: isTragicTopic,
             })
           : kind === 'cosyTimed'
             ? (latestCosyTimedExtraction?.text ?? '')
@@ -3467,6 +3486,12 @@ export function ProjectPromptStudio({
                 هشدار: توکن [PAUSE] در CosyVoice 3 پشتیبانی نمی‌شود و ممکن است با صدا خوانده شود؛ از
                 نقطه‌گذاری یا [breath] کم‌تعداد استفاده کن.
               </Text>
+              {isTragicTopic ? (
+                <Text style={[styles.toneHint, styles.faRtl, { color: palette.amber }]}>
+                  محافظ موضوعات تراژیک فعال است: کدهای طنز خشک (I و J) برای این اپیزود غیرمجاز و حذف
+                  شده‌اند.
+                </Text>
+              ) : null}
               <View style={styles.chipRow}>
                 <FastPressable
                   accessibilityRole="button"
@@ -3477,6 +3502,7 @@ export function ProjectPromptStudio({
                         pillar: built.resolvedPillar.id,
                         narrativeMode: built.resolvedNarrativeMode.id,
                         productionLevel: built.resolvedProductionLevel.id,
+                        isSensitiveTragedy: isTragicTopic,
                       }),
                     )
                   }
@@ -3504,7 +3530,9 @@ export function ProjectPromptStudio({
                   onPress={() =>
                     void handleCopyCosySnippet(
                       'cosyvoice-v4',
-                      buildCosyVoiceExportText(built.embeddedCosyVoiceCodes),
+                      buildCosyVoiceExportText(built.embeddedCosyVoiceCodes, {
+                        isSensitiveTragedy: isTragicTopic,
+                      }),
                     )
                   }
                   style={[styles.lenChip, copiedCosyId === 'cosyvoice-v4' && styles.lenChipActive]}
@@ -3529,11 +3557,10 @@ export function ProjectPromptStudio({
                   <Text style={[styles.lenText, styles.faRtl]}>دریافت راهنمای صدای v4</Text>
                 </FastPressable>
               </View>
-              {(showAllCosy
-                ? COSYVOICE_INSTRUCTIONS
-                : COSYVOICE_INSTRUCTIONS.filter((i) =>
-                    built.embeddedCosyVoiceCodes.includes(i.code),
-                  )
+              {COSYVOICE_INSTRUCTIONS.filter(
+                (i) =>
+                  !(isTragicTopic && (i.code === 'I' || i.code === 'J')) &&
+                  (showAllCosy || built.embeddedCosyVoiceCodes.includes(i.code)),
               ).map((entry) => {
                 const isCopied = copiedCosyId === `ins-${entry.code}`;
                 return (
@@ -3566,7 +3593,11 @@ export function ProjectPromptStudio({
                 style={styles.lenChip}
               >
                 <Text style={[styles.lenText, styles.faRtl]}>
-                  {showAllCosy ? 'فقط کدهای پیشنهادی همین پرامپت' : 'نمایش همه ۱۷ کد (A تا Q)'}
+                  {showAllCosy
+                    ? 'فقط کدهای پیشنهادی همین پرامپت'
+                    : isTragicTopic
+                      ? 'نمایش کدهای مجاز (بدون I و J)'
+                      : 'نمایش همه ۱۷ کد (A تا Q)'}
                 </Text>
               </FastPressable>
               <Text style={[styles.groupLabel, styles.faRtl]}>
