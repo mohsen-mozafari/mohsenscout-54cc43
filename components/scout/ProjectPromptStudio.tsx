@@ -85,10 +85,7 @@ import {
   readAndroidSafTextFile,
   type PickTextFileCandidate,
 } from '@/lib/scout/text-file-io';
-import {
-  extractCleanScriptFromAiOutput,
-  extractCosyVoiceTimedScriptFromAiOutput,
-} from '@/lib/scout/script-extraction';
+import { extractCleanScriptFromAiOutput } from '@/lib/scout/script-extraction';
 import { translateToEnglishOnline } from '@/lib/scout/online-translate';
 import {
   AUDIENCE_DEPTH_OPTIONS,
@@ -112,6 +109,7 @@ import {
 import {
   buildFilteredExternalFixPrompt,
   buildStudioMetaParts,
+  resolveExportableScriptOutputs,
   resolveTwoFileAuditPair,
   resolveWorkflowCopyLabel,
   splitPromptIntoRenderChunks,
@@ -1078,20 +1076,12 @@ export function ProjectPromptStudio({
         ? revealedMobileChunks.limit
         : 10;
 
-  const cleanExtraction = useMemo(
+  const exportableScripts = useMemo(
     () =>
-      previewTab === 'check' && scriptCheckInput.trim()
-        ? extractCleanScriptFromAiOutput(scriptCheckInput)
+      previewTab === 'check' && (scriptCheckInput.trim() || effectivePairText)
+        ? resolveExportableScriptOutputs(scriptCheckInput, effectivePairText)
         : null,
-    [previewTab, scriptCheckInput],
-  );
-
-  const cosyTimedExtraction = useMemo(
-    () =>
-      previewTab === 'check' && scriptCheckInput.trim()
-        ? extractCosyVoiceTimedScriptFromAiOutput(scriptCheckInput)
-        : null,
-    [previewTab, scriptCheckInput],
+    [previewTab, scriptCheckInput, effectivePairText],
   );
 
   const resetFeedback = useCallback(() => {
@@ -1197,14 +1187,10 @@ export function ProjectPromptStudio({
     const latestPairScript = effectiveIncludeCosyVoicePlan
       ? (latestRuntime?.cosyPairInput ?? cosyPairInput).trim()
       : '';
-    const latestCleanExtraction =
-      target === 'clean' && latestMainScript
-        ? extractCleanScriptFromAiOutput(latestMainScript)
-        : cleanExtraction;
-    const latestCosyTimedExtraction =
-      target === 'cosyTimed' && latestMainScript
-        ? extractCosyVoiceTimedScriptFromAiOutput(latestMainScript)
-        : cosyTimedExtraction;
+    const latestExportableScripts =
+      target === 'clean' || target === 'cosyTimed'
+        ? resolveExportableScriptOutputs(latestMainScript, latestPairScript)
+        : exportableScripts;
     const latestFilteredFix =
       target === 'fix'
         ? (() => {
@@ -1231,9 +1217,10 @@ export function ProjectPromptStudio({
         : target === 'persian'
           ? activeBuilt.persianAuditPrompt
           : target === 'clean'
-            ? latestCleanExtraction?.cleanText || latestMainScript
+            ? latestExportableScripts?.cleanText ||
+              (latestMainScript ? extractCleanScriptFromAiOutput(latestMainScript).cleanText : '')
             : target === 'cosyTimed'
-              ? (latestCosyTimedExtraction?.text ?? '')
+              ? (latestExportableScripts?.cosyTimedText ?? '')
               : latestFilteredFix;
     if (!text) return;
     try {
@@ -1288,14 +1275,10 @@ export function ProjectPromptStudio({
     const latestPairScript = effectiveIncludeCosyVoicePlan
       ? (latestRuntime?.cosyPairInput ?? cosyPairInput).trim()
       : '';
-    const latestCleanExtraction =
-      kind === 'clean' && latestMainScript
-        ? extractCleanScriptFromAiOutput(latestMainScript)
-        : cleanExtraction;
-    const latestCosyTimedExtraction =
-      kind === 'cosyTimed' && latestMainScript
-        ? extractCosyVoiceTimedScriptFromAiOutput(latestMainScript)
-        : cosyTimedExtraction;
+    const latestExportableScripts =
+      kind === 'clean' || kind === 'cosyTimed'
+        ? resolveExportableScriptOutputs(latestMainScript, latestPairScript)
+        : exportableScripts;
     const latestFilteredFix =
       kind === 'fix'
         ? (() => {
@@ -1329,9 +1312,10 @@ export function ProjectPromptStudio({
               isSensitiveTragedy: isTragicTopic,
             })
           : kind === 'cosyTimed'
-            ? (latestCosyTimedExtraction?.text ?? '')
+            ? (latestExportableScripts?.cosyTimedText ?? '')
             : kind === 'clean'
-              ? latestCleanExtraction?.cleanText || latestMainScript
+              ? latestExportableScripts?.cleanText ||
+                (latestMainScript ? extractCleanScriptFromAiOutput(latestMainScript).cleanText : '')
               : kind === 'persian'
                 ? activeBuilt.persianAuditPrompt
                 : kind === 'fix'
@@ -3952,7 +3936,7 @@ export function ProjectPromptStudio({
                           >
                             <Text style={[styles.lenText, styles.faRtl]}>Import پاسخ ممیزی</Text>
                           </FastPressable>
-                          {cleanExtraction?.extracted && (
+                          {exportableScripts?.cleanExtracted && (
                             <>
                               <FastPressable
                                 accessibilityRole="button"
@@ -3980,14 +3964,14 @@ export function ProjectPromptStudio({
                                 style={styles.lenChip}
                               >
                                 <Text style={[styles.lenText, styles.faRtl]}>
-                                  {cosyTimedExtraction?.extracted
+                                  {exportableScripts?.cosyTimedExtracted
                                     ? 'دریافت Clean .txt'
                                     : 'دریافت .txt'}
                                 </Text>
                               </FastPressable>
                             </>
                           )}
-                          {cosyTimedExtraction?.extracted && (
+                          {exportableScripts?.cosyTimedExtracted && (
                             <>
                               <FastPressable
                                 accessibilityRole="button"
@@ -4127,7 +4111,11 @@ export function ProjectPromptStudio({
                           {cosyPairInput.trim().length > 0 && (
                             <FastPressable
                               accessibilityRole="button"
-                              onPress={() => setCosyPairInput('')}
+                              onPress={() => {
+                                setCosyPairInput('');
+                                setScriptCheckSafCandidates(null);
+                                resetFeedback();
+                              }}
                               style={styles.lenChip}
                             >
                               <Text style={[styles.lenText, styles.faRtl]}>پاک کردن فایل جفت</Text>

@@ -6,6 +6,7 @@ export interface CleanScriptExtractionResult {
   extractionMode: 'delimiter' | 'stripped_meta' | 'raw';
   strippedReasonsFa: string[];
   strippedChars: number;
+  hasExplicitCleanSection?: boolean;
 }
 
 export interface CosyVoiceTimedExtractionResult {
@@ -35,8 +36,14 @@ const BARE_LINE_START_TIMESTAMP_RANGE_RE =
 const MARKDOWN_CODE_FENCE_LINE_RE = /^```[a-z0-9_-]*\s*$/i;
 const OUTPUT_DELIMITER_LINE_RE =
   /^\*{0,2}===\s*(?:CLEAN_TTS_SCRIPT|COSYVOICE_TIMED_SCRIPT|PACKAGING_AND_HOOKS|DIRECTOR_SCRIPT_AND_EDIT_CUES|RESEARCH_AND_SOURCES|COSYVOICE\s+PRODUCTION\s+SCRIPT)(?:_(?:START|END))?\s*===\*{0,2}$/i;
-const SCRIPT_FILENAME_HEADER_LINE_RE =
-  /^(?:[*_`#>\s-]*)(?:clean_tts_script|cosyvoice_production_script|clean\s+tts\s+script|cosyvoice\s+production\s+script)(?:\.txt)?(?:[*_`\s]*)\s*:?\s*$/i;
+const CLEAN_FILE_HEADER_STOP_RE =
+  /^(?:[*_`#>\s=-]*)(?:(?:File|Part|Output)\s*(?:#?\d+\s*[:—–-]\s*)?)?(?:clean_tts_script(?:\.txt)?|Clean\s+TTS\s+Script(?:\s*\([^)\n]*\))?)(?:\s*\([^)\n]*\))?(?:[*_`\s=-]*)\s*:?\s*$/i;
+const COSY_FILE_HEADER_STOP_RE =
+  /^(?:[*_`#>\s=-]*)(?:(?:File|Part|Output)\s*(?:#?\d+\s*[:—–-]\s*)?)?(?:cosyvoice_production_script(?:\.txt)?|CosyVoice(?:\s+3)?(?:\s+Timed)?(?:\s+Production)?\s+Script(?:\s*\([^)\n]*\))?)(?:\s*\([^)\n]*\))?(?:[*_`\s=-]*)\s*:?\s*$/i;
+const SCRIPT_FILENAME_HEADER_LINE_RE = new RegExp(
+  `(?:${CLEAN_FILE_HEADER_STOP_RE.source})|(?:${COSY_FILE_HEADER_STOP_RE.source})`,
+  'i',
+);
 const ANY_OUTPUT_DELIMITER_STOP_RE =
   /(?:^|\n)[ \t]*\*{0,2}===\s*(?:CLEAN_TTS_SCRIPT|COSYVOICE_TIMED_SCRIPT|PACKAGING_AND_HOOKS|DIRECTOR_SCRIPT_AND_EDIT_CUES|RESEARCH_AND_SOURCES)_(?:START|END)\s*===\*{0,2}/i;
 const CLEAN_TTS_METADATA_LINE_RE =
@@ -287,6 +294,13 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       continue;
     }
 
+    if (CLEAN_FILE_HEADER_STOP_RE.test(trimmed) && (sections.length > 0 || current)) {
+      if (current && mode === 'text') {
+        flushCurrent();
+      }
+      if (sections.length > 0) break;
+    }
+
     if (isCosyStopFooterLine(trimmed, prevLineBlank, mode === 'text', nextNonEmptyLine)) {
       if (current && mode === 'text') {
         flushCurrent();
@@ -456,9 +470,45 @@ export function extractCosyVoiceTimedScriptFromAiOutput(
     }
   }
 
-  let rawWorking = normalized
-    .replace(/^(?:[*_`#>\s-]*)(?:cosyvoice_production_script(?:\.txt)?)\s*:?\s*\n+/i, '')
-    .trim();
+  // If AI omitted === COSYVOICE_TIMED_SCRIPT_START ===, slice from an explicit CosyVoice file header (or start)
+  // and drop leading chatter + any subsequent Clean TTS / Research section.
+  const rawLines = normalized.split('\n');
+  let startSliceIdx = 0;
+  const explicitCosyIdx = rawLines.findIndex((ln) => COSY_FILE_HEADER_STOP_RE.test(ln.trim()));
+  if (explicitCosyIdx >= 0) {
+    startSliceIdx = explicitCosyIdx + 1;
+  } else {
+    while (startSliceIdx < Math.min(8, rawLines.length)) {
+      const t = (rawLines[startSliceIdx] ?? '').trim();
+      if (!t || AI_META_OPENING_LINE_RE.test(t) || COSY_FILE_HEADER_STOP_RE.test(t)) {
+        startSliceIdx += 1;
+        continue;
+      }
+      break;
+    }
+  }
+  let endSliceIdx = rawLines.length;
+  let sawCosyMarker = false;
+  for (let i = startSliceIdx; i < rawLines.length; i += 1) {
+    const t = (rawLines[i] ?? '').trim();
+    if (
+      COSY_SECTION_HEADER_RE.test(t) ||
+      /^\*{0,2}(?:Instruction|Text(?:\s+to\s+synthesize)?)\*{0,2}\s*:/i.test(t)
+    ) {
+      sawCosyMarker = true;
+    }
+    if (
+      sawCosyMarker &&
+      (CLEAN_FILE_HEADER_STOP_RE.test(t) ||
+        /^\*{0,2}===\s*(?:CLEAN_TTS_SCRIPT|DIRECTOR_SCRIPT_AND_EDIT_CUES|RESEARCH_AND_SOURCES)_START\s*===\*{0,2}$/i.test(
+          t,
+        ))
+    ) {
+      endSliceIdx = i;
+      break;
+    }
+  }
+  let rawWorking = rawLines.slice(startSliceIdx, endSliceIdx).join('\n').trim();
   const fencedCosyMatch = rawWorking.match(
     /^```(?:text|txt|markdown|md)?\s*\n([\s\S]+?)\n```\s*$/i,
   );
@@ -550,6 +600,13 @@ function extractSpokenLinesFromRawCosyFile(rawText: string): string {
       /^\*{0,2}Instruction\*{0,2}\s*:\*{0,2}/i.test(trimmed) ||
       ((prevLineBlank || !inTextBlock) &&
         /^\*{0,2}(?:Section|Code|Speaker|Speed)\*{0,2}\s*:\*{0,2}/i.test(trimmed));
+    if (
+      CLEAN_FILE_HEADER_STOP_RE.test(trimmed) &&
+      (spokenBlocks.length > 0 || currentPara.length > 0)
+    ) {
+      flushPara();
+      break;
+    }
     if (
       isHardHeader ||
       isCosyStopFooterLine(trimmed, prevLineBlank, inTextBlock, nextNonEmptyLine)
@@ -665,12 +722,14 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
         extractionMode: 'delimiter',
         strippedReasonsFa,
         strippedChars: Math.max(0, normalized.length - finalClean.length),
+        hasExplicitCleanSection: true,
       };
     }
   }
 
   let working = normalized;
   let didStrip = false;
+  let hasExplicitCleanHeader = false;
 
   const cosyBlockRe = new RegExp(
     `${escapeRegExp(OUTPUT_DELIMITERS.cosyTimedScriptStart)}[\\s\\S]*?(?:${escapeRegExp(OUTPUT_DELIMITERS.cosyTimedScriptEnd)}|(?=${ANY_OUTPUT_DELIMITER_STOP_RE.source})|$)`,
@@ -698,6 +757,34 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
           };
         }
       }
+    }
+  }
+
+  // When AI omits === CLEAN_TTS_SCRIPT_START === and uses an explicit Clean file heading
+  // (e.g. "### File 2 — Clean TTS Script (clean_tts_script.txt)"), isolate that Clean block
+  // before falling back to CosyVoice spoken-line extraction.
+  const workingLines = working.split('\n');
+  const cleanHeaderLineIdx = workingLines.findIndex((ln) =>
+    CLEAN_FILE_HEADER_STOP_RE.test(ln.trim()),
+  );
+  if (cleanHeaderLineIdx >= 0) {
+    let endCleanIdx = workingLines.length;
+    for (let i = cleanHeaderLineIdx + 1; i < workingLines.length; i += 1) {
+      const t = (workingLines[i] ?? '').trim();
+      if (COSY_FILE_HEADER_STOP_RE.test(t) || ANY_OUTPUT_DELIMITER_STOP_RE.test(`\n${t}`)) {
+        endCleanIdx = i;
+        break;
+      }
+    }
+    const cleanSlice = workingLines
+      .slice(cleanHeaderLineIdx + 1, endCleanIdx)
+      .join('\n')
+      .trim();
+    if (cleanSlice.length >= 10) {
+      working = cleanSlice;
+      didStrip = true;
+      hasExplicitCleanHeader = true;
+      strippedReasonsFa.push('بخش Clean TTS بر اساس تیتر فایل از خروجی جدا شد');
     }
   }
 
@@ -840,5 +927,6 @@ export function extractCleanScriptFromAiOutput(rawInput: string): CleanScriptExt
     extractionMode: 'stripped_meta',
     strippedReasonsFa,
     strippedChars: Math.max(0, normalized.length - (finalCandidate || candidate).length),
+    ...(hasExplicitCleanHeader ? { hasExplicitCleanSection: true } : {}),
   };
 }

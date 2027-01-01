@@ -245,10 +245,17 @@ const COSY_INLINE_CODE_RE = /\[COSYVOICE\s+([A-Z0-9]+)\]/i;
 const MARKDOWN_CODE_FENCE_LINE_RE = /^```[a-z0-9_-]*\s*$/i;
 const ANY_OUTPUT_DELIMITER_STOP_RE =
   /(?:^|\n)[ \t]*\*{0,2}===\s*(?:CLEAN_TTS_SCRIPT|COSYVOICE_TIMED_SCRIPT|PACKAGING_AND_HOOKS|DIRECTOR_SCRIPT_AND_EDIT_CUES|RESEARCH_AND_SOURCES)_(?:START|END)\s*===\*{0,2}/i;
+const CLEAN_FILE_HEADER_STOP_RE =
+  /^(?:[*_`#>\s=-]*)(?:(?:File|Part|Output)\s*(?:#?\d+\s*[:—–-]\s*)?)?(?:clean_tts_script(?:\.txt)?|Clean\s+TTS\s+Script(?:\s*\([^)\n]*\))?)(?:\s*\([^)\n]*\))?(?:[*_`\s=-]*)\s*:?\s*$/i;
 const CLEAN_METADATA_PATTERNS: ReadonlyArray<{ label: string; regex: RegExp }> = [
   {
     label: 'timestamp',
-    regex: /\[\s*\d{1,2}:\d{2}\s*[–—-]\s*\d{1,2}:\d{2}\s*\]/g,
+    regex: /\[\s*\d{1,2}:\d{2}(?::\d{2})?(?:\s*[–—-]\s*\d{1,2}:\d{2}(?::\d{2})?)?\s*\]/g,
+  },
+  {
+    label: 'File header / filename leak',
+    regex:
+      /^\s*(?:[*_`#>\s=-]*)(?:(?:File|Part|Output)\s*(?:#?\d+\s*[:—–-]\s*)?)?(?:clean_tts_script(?:\.txt)?|cosyvoice_production_script(?:\.txt)?|Clean\s+TTS\s+Script(?:\s*\([^)\n]*\))?|CosyVoice(?:\s+3)?(?:\s+Timed)?(?:\s+Production)?\s+Script(?:\s*\([^)\n]*\))?)(?:[*_`\s=-]*)\s*:?\s*$/gim,
   },
   { label: '[COSYVOICE X]', regex: /\[COSYVOICE\s+[A-Z0-9]+\]/gi },
   { label: 'Instruction:', regex: /^\s*\*{0,2}Instruction\*{0,2}\s*:\*{0,2}/gim },
@@ -460,6 +467,13 @@ function parseCosyVoiceSections(rawCosyText: string): ParsedCosySection[] {
       if (textMatch[1]?.trim()) textLines.push(textMatch[1].trim());
       prevLineBlank = false;
       continue;
+    }
+
+    if (CLEAN_FILE_HEADER_STOP_RE.test(trimmed) && (sections.length > 0 || current)) {
+      if (current && mode === 'text') {
+        flushCurrent();
+      }
+      if (sections.length > 0) break;
     }
 
     if (isCosyStopFooterLine(trimmed, prevLineBlank, mode === 'text', nextNonEmptyLine)) {

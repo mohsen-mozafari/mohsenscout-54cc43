@@ -125,7 +125,7 @@ export function resolveTwoFileAuditPair(
   if (pairTrim && primaryTrim) {
     if (
       cosyPrimary.extracted &&
-      cleanPrimary.extractionMode === 'delimiter' &&
+      (cleanPrimary.extractionMode === 'delimiter' || cleanPrimary.hasExplicitCleanSection) &&
       cleanPrimary.cleanText.trim()
     ) {
       return {
@@ -192,7 +192,7 @@ export function resolveTwoFileAuditPair(
 
   if (
     cosyPrimary.extracted &&
-    cleanPrimary.extractionMode === 'delimiter' &&
+    (cleanPrimary.extractionMode === 'delimiter' || cleanPrimary.hasExplicitCleanSection) &&
     cleanPrimary.cleanText.trim()
   ) {
     return {
@@ -217,6 +217,101 @@ export function resolveTwoFileAuditPair(
   };
 }
 
+export interface ExportableScriptOutputs {
+  cleanText: string;
+  cleanExtracted: boolean;
+  cosyTimedText: string;
+  cosyTimedExtracted: boolean;
+  cosySectionCount: number;
+}
+
+/**
+ * Resolves downloadable/copyable Clean TTS and hydrated CosyVoice 3 outputs
+ * across both Box 1 (primary) and Box 2 (optional pair), including swapped box order.
+ */
+export function resolveExportableScriptOutputs(
+  primaryRaw: string,
+  pairRaw?: string,
+): ExportableScriptOutputs {
+  const primaryTrim = primaryRaw.trim();
+  const pairTrim = (pairRaw ?? '').trim();
+  if (!primaryTrim && !pairTrim) {
+    return {
+      cleanText: '',
+      cleanExtracted: false,
+      cosyTimedText: '',
+      cosyTimedExtracted: false,
+      cosySectionCount: 0,
+    };
+  }
+
+  const pair = primaryTrim
+    ? resolveTwoFileAuditPair(primaryTrim, pairTrim || undefined)
+    : {
+        cleanScriptText: !isLikelyCosyVoiceProductionScript(pairTrim)
+          ? extractCleanScriptFromAiOutput(pairTrim).cleanText || pairTrim
+          : '',
+        cosyVoiceScriptText: isLikelyCosyVoiceProductionScript(pairTrim)
+          ? extractCosyVoiceTimedScriptFromAiOutput(pairTrim).text ||
+            hydrateCosyVoiceInstructions(pairTrim).text
+          : '',
+        hasBothFiles: false,
+      };
+
+  const primaryIsCosy = Boolean(primaryTrim && isLikelyCosyVoiceProductionScript(primaryTrim));
+  const pairIsCosy = Boolean(pairTrim && isLikelyCosyVoiceProductionScript(pairTrim));
+
+  let cleanSource = '';
+  if (primaryTrim && !pairTrim) {
+    cleanSource = primaryTrim;
+  } else if (pair.wasAutoSwapped) {
+    cleanSource = pairTrim;
+  } else if (primaryIsCosy && pairIsCosy) {
+    cleanSource = pair.cleanScriptText || primaryTrim;
+  } else if (!primaryIsCosy) {
+    cleanSource = primaryTrim || pair.cleanScriptText;
+  } else {
+    cleanSource = pair.cleanScriptText || pairTrim;
+  }
+
+  const cleanExtract = cleanSource ? extractCleanScriptFromAiOutput(cleanSource) : null;
+  const cleanText = cleanExtract?.cleanText || pair.cleanScriptText || '';
+
+  let cosySource = '';
+  if (pair.cosyVoiceScriptText) {
+    cosySource = pair.cosyVoiceScriptText;
+  } else if (pairIsCosy) {
+    cosySource = pairTrim;
+  } else if (primaryTrim) {
+    cosySource = primaryTrim;
+  }
+
+  const cosyFromSource = cosySource ? extractCosyVoiceTimedScriptFromAiOutput(cosySource) : null;
+  const cosyFallbackPrimary =
+    !cosyFromSource?.extracted && primaryTrim && cosySource !== primaryTrim
+      ? extractCosyVoiceTimedScriptFromAiOutput(primaryTrim)
+      : null;
+  const cosyResult = cosyFromSource?.extracted ? cosyFromSource : cosyFallbackPrimary;
+
+  const cosyTimedExtracted = Boolean(cosyResult?.extracted && cosyResult.text.trim());
+  const cosyTimedText = cosyTimedExtracted ? (cosyResult?.text ?? '') : '';
+  const cosySectionCount = cosyTimedExtracted ? (cosyResult?.sectionCount ?? 0) : 0;
+
+  const cleanExtracted = Boolean(
+    cleanText.trim() &&
+    (cleanExtract?.extracted ||
+      (pair.hasBothFiles && pair.pairIssueKind !== 'identical_duplicate' && cosyTimedExtracted)),
+  );
+
+  return {
+    cleanText,
+    cleanExtracted,
+    cosyTimedText,
+    cosyTimedExtracted,
+    cosySectionCount,
+  };
+}
+
 /**
  * BUG-32: Honors per-issue accept/reject decisions made by the creator inside
  * External Script Audit UI when building the final fix prompt for copy/download,
@@ -227,8 +322,8 @@ export function buildFilteredExternalFixPrompt(
   scripts?: { cleanScriptText?: string; cosyVoiceScriptText?: string },
   options?: { isStale?: boolean },
 ): string {
-  const basePrompt = audit?.fixPromptEn?.trim() ?? '';
-  if (!audit || !basePrompt) return '';
+  if (!audit) return '';
+  const rawBasePrompt = audit.fixPromptEn?.trim() ?? '';
   const isStale = Boolean(options?.isStale);
   const hasDecisions = audit.issues.some(
     (iss) => iss.decision === 'accepted' || iss.decision === 'rejected',
@@ -240,15 +335,23 @@ export function buildFilteredExternalFixPrompt(
     ? accepted.length > 0
       ? accepted
       : audit.issues.filter((iss) => iss.decision !== 'rejected')
-    : [];
+    : audit.issues.filter((iss) => iss.severity !== 'info');
 
   if (hasDecisions && active.length === 0) return '';
+  if (!rawBasePrompt && active.length === 0) return '';
 
-  const headerParts = hasDecisions
+  const basePrompt =
+    rawBasePrompt ||
+    'Apply every actionable script-audit fix listed above surgically while preserving verified facts, 1:1 Clean TTS vs. CosyVoice spoken-text parity, verbatim A–Q CosyVoice instructions, ZERO [PAUSE] tokens, and natural human vocal cadence. Return ONLY the updated downloadable .txt script file(s) with zero extra chat commentary.';
+
+  const shouldRenderIssueList = hasDecisions || !rawBasePrompt;
+  const headerParts = shouldRenderIssueList
     ? [
-        accepted.length > 0
-          ? 'CREATOR ISSUE TRIAGE OVERRIDE (Apply ONLY Creator-Approved Issues Below):'
-          : 'CREATOR ISSUE TRIAGE OVERRIDE (Apply Remaining Unrejected Issues Below — Ignore Rejected Ones):',
+        hasDecisions
+          ? accepted.length > 0
+            ? 'CREATOR ISSUE TRIAGE OVERRIDE (Apply ONLY Creator-Approved Issues Below):'
+            : 'CREATOR ISSUE TRIAGE OVERRIDE (Apply Remaining Unrejected Issues Below — Ignore Rejected Ones):'
+          : 'SURGICAL AUDIT FIX DIRECTIVE (Apply Every Actionable Issue Below):',
         ...active.map((iss, idx) => {
           const label = iss.titleEn || iss.titleFa;
           const loc = iss.lineOrSegment ? ` @ ${iss.lineOrSegment}` : '';
@@ -265,7 +368,7 @@ export function buildFilteredExternalFixPrompt(
             ]
           : []),
         '',
-        '--- BASE EXTERNAL AUDIT INSTRUCTIONS ---',
+        rawBasePrompt ? '--- BASE EXTERNAL AUDIT INSTRUCTIONS ---' : '--- EXECUTION CONTRACT ---',
         basePrompt,
       ]
     : [basePrompt];

@@ -379,18 +379,41 @@ function cleanPhase1FieldValue(raw: string): string {
     .trim();
 }
 
-const PHASE1_ANY_LABEL_RE =
-  /^\s*(?:\d+[.)]\s*|[-*•]\s*)?(?:\*{1,2})?(?:Winning Title|Title\s*\/\s*Angle|Title|Angle|Thumbnail Text|Thumb Text|Overlay Text|Thumbnail Visual|Thumbnail Concept|Visual Concept|Thumbnail|0[–-]5s Spoken Hook|0[–-]5s Hook|Spoken Hook|Opening Hook|Hook|Recommended CosyVoice Opening Code|Recommended Opening CosyVoice Code|CosyVoice Opening Code|Opening CosyVoice Code|CosyVoice Opening|Opening Code|Why It Wins|Rationale|Core Promise|Promise|عنوان برنده|عنوان پیشنهادی|عنوان|تیتر|متن روی تامنیل|متن تامنیل|روی تامنیل|تصویر تامنیل|ایده تامنیل|تامنیل|هوک گفتاری|هوک شروع|هوک|قلاب گفتاری|قلاب شروع|قلاب|کد صدای شروع|کد شروع|کد CosyVoice|چرا برنده است|دلیل|وعده)(?:\*{1,2})?\s*[:\-–—]/i;
+const PHASE1_LABEL_OPTIONAL_QUALIFIER = '(?:\\s*\\([^)\\n]{1,45}\\))?';
+
+const PHASE1_LABEL_CORE_ALTERNATION =
+  'Winning Title|Title\\s*\\/\\s*Angle|Title|Angle|Thumbnail Text|Thumb Text|Overlay Text|Thumbnail Visual|Thumbnail Concept|Visual Concept|Thumbnail|0[–-]5s Spoken Hook|0[–-]5s Hook|Spoken Hook|Opening Hook|Hook|Recommended CosyVoice Opening Code|Recommended Opening CosyVoice Code|CosyVoice Opening Code|Opening CosyVoice Code|CosyVoice Opening|Opening Voice|Recommended Opening Code|Opening Code|CosyVoice Code|Voice Code|Why It Wins|Rationale|Core Promise|Promise|Primary SEO Keyword|Misconception Flipped|Evidence Backing|Scores|عنوان برنده|عنوان پیشنهادی|عنوان|تیتر|متن روی تامنیل|متن تامنیل|روی تامنیل|تصویر تامنیل|ایده تامنیل|تامنیل|هوک گفتاری|هوک شروع|هوک|قلاب گفتاری|قلاب شروع|قلاب|کد CosyVoice|کد بازکن|کد صدای شروع|کد شروع|کد صدا|چرا برنده است|دلیل|وعده';
+
+const PHASE1_ANY_LABEL_RE = new RegExp(
+  `^\\s*(?:\\d+[.)]\\s*|[-*•]\\s*)?(?:\\*{1,2})?(?:${PHASE1_LABEL_CORE_ALTERNATION})${PHASE1_LABEL_OPTIONAL_QUALIFIER}(?:\\*{1,2})?\\s*[:\\-–—]`,
+  'i',
+);
+
+const PHASE1_INLINE_SPLIT_RE = new RegExp(
+  `\\s*[·|]\\s*(?=(?:\\*{1,2})?(?:${PHASE1_LABEL_CORE_ALTERNATION})${PHASE1_LABEL_OPTIONAL_QUALIFIER}(?:\\*{1,2})?\\s*[:\\-–—])`,
+  'gi',
+);
 
 const PHASE1_OPTION_BOUNDARY_RE =
-  /^\s*(?:#{1,4}\s*|\*\*\s*)?(?:Option|Triangle|Pick|Concept|Idea|Package|گزینه|گزینهٔ|انتخاب|پیشنهاد)\s*#?\s*(?:[A-C1-3]|اول|دوم|سوم)(?:\s*[:.)\-–—]|\s+\(|\s*\*\*|\s*$)/i;
+  /^\s*(?:\d+[.)]\s*|[-*•]\s*)?(?:#{1,4}\s*|\*{1,2}\s*)?(?:Option|Triangle|Pick|Concept|Idea|Package|گزینه|گزینهٔ|انتخاب|پیشنهاد)\s*#?\s*(?:[A-C1-3]|اول|دوم|سوم)(?:\s*[:.)\-–—]|\s+\(|\s*\*\*|\s*$)/i;
+
+function splitPhase1BlockLines(block: string): string[] {
+  const expanded: string[] = [];
+  for (const line of block.split('\n')) {
+    const parts = line.split(PHASE1_INLINE_SPLIT_RE);
+    for (const part of parts) {
+      expanded.push(part);
+    }
+  }
+  return expanded;
+}
 
 function extractPhase1Field(block: string, labels: readonly string[]): string {
-  const lines = block.split('\n');
+  const lines = splitPhase1BlockLines(block);
   for (const label of labels) {
     const escaped = label.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const re = new RegExp(
-      `^\\s*(?:\\d+[.)]\\s*|[-*•]\\s*)?(?:\\*{1,2})?${escaped}(?:\\*{1,2})?\\s*[:\\-–—](?:\\*{1,2})?\\s*(?:\\*{1,2})?(.*)$`,
+      `^\\s*(?:\\d+[.)]\\s*|[-*•]\\s*)?(?:\\*{1,2})?${escaped}${PHASE1_LABEL_OPTIONAL_QUALIFIER}(?:\\*{1,2})?\\s*[:\\-–—](?:\\*{1,2})?\\s*(?:\\*{1,2})?(.*)$`,
       'i',
     );
     for (let i = 0; i < lines.length; i += 1) {
@@ -439,7 +462,7 @@ export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1Packa
   if (!normalized) return [];
 
   const optionHeaderRe =
-    /(?:^|\n)\s*(?:#{1,4}\s*|\*\*\s*)?(?:Option|Triangle|Pick|Concept|Idea|Package|گزینه|گزینهٔ|انتخاب|پیشنهاد)\s*#?\s*([A-C1-3]|اول|دوم|سوم)(?:\s*[:.)\-–—]|\s+\(|\s*\*\*|\s*$)/gim;
+    /(?:^|\n)\s*(?:\d+[.)]\s*|[-*•]\s*)?(?:#{1,4}\s*|\*{1,2}\s*)?(?:Option|Triangle|Pick|Concept|Idea|Package|گزینه|گزینهٔ|انتخاب|پیشنهاد)\s*#?\s*([A-C1-3]|اول|دوم|سوم)(?:\s*[:.)\-–—]|\s+\(|\s*\*\*|\s*$)/gim;
   const persianOrdinalMap: Record<string, string> = {
     اول: '1',
     دوم: '2',
@@ -521,14 +544,18 @@ export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1Packa
       'کد شروع',
       'کد صدا',
     ]);
-    const outOfRangeCosyMatch = rawOpeningCode.match(/\[?\s*COSYVOICE\s+([R-Z])\s*\]?/i);
+    const cleanedOpeningRaw = rawOpeningCode
+      .replace(/[`*_]+/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+    const outOfRangeCosyMatch = cleanedOpeningRaw.match(/\[?\s*COSYVOICE\s+([R-Z])\s*\]?/i);
     const explicitCosyMatch = outOfRangeCosyMatch
       ? null
-      : rawOpeningCode.match(/\[?\s*COSYVOICE\s+([A-Q])\s*\]?/i);
+      : cleanedOpeningRaw.match(/\[?\s*COSYVOICE\s+([A-Q])\s*\]?/i);
     const cueOrSoleCodeMatch = outOfRangeCosyMatch
       ? null
       : (explicitCosyMatch ??
-        rawOpeningCode.match(
+        cleanedOpeningRaw.match(
           /^\s*(?:\[\s*|\(\s*)?([A-Q])(?:\s*\]|\s*\))?\s*$|^\s*([A-Q])\s*[:—–-]\s|(?:\b(?:code|instruction)\b\s*[:-]?\s*|\[\s*)([A-Q])(?=$|[\s)\].,;—–:-])/i,
         ));
     const matchedCode = cueOrSoleCodeMatch
@@ -537,7 +564,7 @@ export function parsePhase1PackagingResponse(rawText: string): ParsedPhase1Packa
     const isExplicitLowercaseSoleCode = Boolean(
       !explicitCosyMatch &&
       matchedCode &&
-      rawOpeningCode.match(
+      cleanedOpeningRaw.match(
         /^\s*(?:\[\s*|\(\s*)?([a-q])(?:\s*\]|\s*\))?\s*$|(?:\b(?:code|instruction)\b\s*[:-]?\s*)([a-q])(?=$|[\s)\].,;—–:-])/,
       ),
     );

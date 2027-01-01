@@ -18,6 +18,7 @@ import {
   detectChannelPillarDetailed,
   EPISTEMIC_OVERCLAIM_RE,
   ESA_WEBB_LICENSE_GUARD_RE,
+  extractCosyVoiceCodeLetter,
   hasSensitiveTragedyContext,
   OUTPUT_DELIMITERS,
   selectContextCosyVoiceCodes,
@@ -63,7 +64,11 @@ import {
   type ProjectPromptMode,
   type PromptWorkflow,
 } from '../lib/scout/project-prompt';
-import { resolveTwoFileAuditPair } from '../lib/scout/prompt-studio';
+import {
+  buildFilteredExternalFixPrompt,
+  resolveExportableScriptOutputs,
+  resolveTwoFileAuditPair,
+} from '../lib/scout/prompt-studio';
 import {
   buildTopicSemanticProfile,
   scoreCandidateCoherence,
@@ -99,6 +104,7 @@ import { projectStudioPrefsSchema } from '../lib/scout/research-store';
 import type {
   EngineExecutionPlan,
   ExternalResearchSession,
+  ExternalScriptAuditResult,
   ExternalWebSource,
   FourEngineResearchSnapshot,
   ProjectStudioPrefs,
@@ -7025,5 +7031,184 @@ import type { Video } from '../lib/scout/youtube';
         ['dup_id', 'dup_id_2'],
       );
     }
+  });
+
+  void test('V17 final-script bug hunt round 4: CosyVoice code extraction, Phase 1 parser hardening, undelimited 2-file isolation, two-box export resolution, and fallback fix prompt', () => {
+    // 1. Wrapped/labeled CosyVoice manual opening codes
+    assert.equal(extractCosyVoiceCodeLetter('Code: K'), 'K');
+    assert.equal(extractCosyVoiceCodeLetter('[D]'), 'D');
+    assert.equal(extractCosyVoiceCodeLetter('`B` — Curiosity'), 'B');
+    assert.equal(extractCosyVoiceCodeLetter('COSYVOICE p'), 'P');
+    assert.equal(extractCosyVoiceCodeLetter('Code: R'), undefined);
+
+    // 2. Phase 1 parser handles numbered/bulleted options, parenthetical qualifiers, and ·/| inline splits
+    const phase1InlineSample = [
+      '1. **Option A — Browse Winner:**',
+      '**Title (Browse Winner):** Why Saturn Rings Are Vanishing Faster Than Predicted · **Thumbnail Text (Short Hook):** 100 MILLION YEARS LEFT? · **Thumbnail Visual:** Split-frame Cassini close-up vs icy rain plunging into Saturn equator',
+      '**0–5s Spoken Hook (Click Confirmation):** Cassini caught icy rain falling out of Saturn rings at an Olympic-pool pace every second.',
+      '**Opening CosyVoice Code:** Code: K',
+      '',
+      '- **Option B — Search Winner:**',
+      '**Title (Search Focus):** How Long Will Saturn Keep Its Rings? | **Thumbnail Text:** DISAPPEARING RINGS | **Thumbnail Visual:** Glowing radar beam measuring ring mass decay',
+      '**0–5s Spoken Hook:** Astronomers clocked the ring rain speed directly during Cassini grand finale orbits.',
+      '**Opening CosyVoice Code:** [D]',
+      '',
+      '3) **Option C — Curiosity Gap:**',
+      '**Title:** The Clock Inside Saturn Rings Nobody Noticed Until Cassini',
+      '**Thumbnail Text:** TITAN OR CASSINI?',
+      '**Thumbnail Visual:** High-contrast rim light on dark ring gap',
+      '**0–5s Spoken Hook:** Before Cassini plunged into Saturn, its dust analyzer caught something strange.',
+      '**Opening CosyVoice Code:** `B` — Curiosity',
+    ].join('\n');
+
+    const parsedOptions = parsePhase1PackagingResponse(phase1InlineSample);
+    assert.equal(parsedOptions.length, 3);
+    assert.equal(parsedOptions[0]?.title, 'Why Saturn Rings Are Vanishing Faster Than Predicted');
+    assert.equal(parsedOptions[0]?.thumbnailText, '100 MILLION YEARS LEFT?');
+    assert.ok(
+      parsedOptions[0]?.thumbnailVisual.includes('Cassini close-up') &&
+        !parsedOptions[0]?.thumbnailVisual.includes('Thumbnail Text'),
+    );
+    assert.equal(
+      parsedOptions[0]?.openingHook,
+      'Cassini caught icy rain falling out of Saturn rings at an Olympic-pool pace every second.',
+    );
+    assert.equal(parsedOptions[0]?.openingCode, '[COSYVOICE K]');
+    assert.equal(parsedOptions[1]?.title, 'How Long Will Saturn Keep Its Rings?');
+    assert.equal(parsedOptions[1]?.thumbnailText, 'DISAPPEARING RINGS');
+    assert.equal(parsedOptions[1]?.openingCode, '[COSYVOICE D]');
+    assert.equal(parsedOptions[2]?.openingCode, '[COSYVOICE B]');
+
+    // 3. Undelimited two-file AI output stops cleanly between File 1 and File 2 without doubling narration or leaking headers
+    const undelimitedTwoFile = [
+      'Here is your finished two-file package:',
+      '### File 1 — CosyVoice Production Script (`cosyvoice_production_script.txt`)',
+      '[00:00–00:08] Hook | Speaker: Mohsen | Speed: 1.00x',
+      'Instruction: [COSYVOICE K]',
+      'Text to synthesize: Cassini measured ring particles falling toward Saturn faster than older models predicted.',
+      '',
+      '[00:08–00:18] Evidence | Speaker: Mohsen | Speed: 1.00x',
+      'Instruction: [COSYVOICE D]',
+      'Text to synthesize: Earlier Voyager estimates left room for a longer ring lifespan.',
+      '',
+      '### File 2 — Clean TTS Script (clean_tts_script.txt)',
+      'Cassini measured ring particles falling toward Saturn faster than older models predicted.',
+      '',
+      'Earlier Voyager estimates left room for a longer ring lifespan.',
+    ].join('\n');
+
+    const cosyUndelimited = extractCosyVoiceTimedScriptFromAiOutput(undelimitedTwoFile);
+    assert.equal(cosyUndelimited.extracted, true);
+    assert.ok(!cosyUndelimited.text.includes('File 2'));
+    assert.ok(!cosyUndelimited.text.includes('clean_tts_script.txt'));
+    assert.ok(!cosyUndelimited.text.includes('Here is your finished two-file package'));
+    assert.ok(
+      cosyUndelimited.text.includes(
+        COSYVOICE_INSTRUCTIONS.find((e) => e.code === 'K')!.enInstruction,
+      ),
+    );
+
+    const cleanUndelimited = extractCleanScriptFromAiOutput(undelimitedTwoFile);
+    assert.equal(cleanUndelimited.extracted, true);
+    assert.equal(cleanUndelimited.hasExplicitCleanSection, true);
+    assert.ok(!cleanUndelimited.cleanText.includes('clean_tts_script.txt'));
+    assert.ok(!cleanUndelimited.cleanText.includes('Instruction:'));
+    assert.equal(
+      cleanUndelimited.cleanText.match(/Cassini measured ring particles/g)?.length ?? 0,
+      1,
+    );
+
+    const combinedPair = resolveTwoFileAuditPair(undelimitedTwoFile);
+    assert.equal(combinedPair.hasBothFiles, true);
+    assert.equal(
+      combinedPair.cleanScriptText.match(/Cassini measured ring particles/g)?.length ?? 0,
+      1,
+    );
+
+    const consistencyClean = validateTwoFileNarrationConsistency(
+      cosyUndelimited.text,
+      cleanUndelimited.cleanText,
+    );
+    assert.equal(consistencyClean.ok, true);
+    assert.equal(consistencyClean.exactOrderedMatch, true);
+
+    const dirtySingleTs = validateTwoFileNarrationConsistency(
+      cosyUndelimited.text,
+      '[00:05] Cassini measured ring particles falling toward Saturn.\nclean_tts_script.txt',
+    );
+    assert.ok(dirtySingleTs.cleanMetadataLeaks.length > 0);
+
+    // 4. Two-box export resolution handles Box 1 Clean + Box 2 CosyVoice shorthand AND swapped box order
+    const cleanOnly =
+      'Cassini measured ring particles falling toward Saturn faster than older models predicted.';
+    const cosyShorthand = [
+      '[00:00–00:08] Hook',
+      'Instruction: [COSYVOICE K]',
+      `Text to synthesize: ${cleanOnly}`,
+    ].join('\n');
+
+    const canonicalK = COSYVOICE_INSTRUCTIONS.find((e) => e.code === 'K')!.enInstruction;
+    const normalBoxes = resolveExportableScriptOutputs(cleanOnly, cosyShorthand);
+    assert.equal(normalBoxes.cleanExtracted, true);
+    assert.equal(normalBoxes.cosyTimedExtracted, true);
+    assert.equal(normalBoxes.cleanText, cleanOnly);
+    assert.ok(normalBoxes.cosyTimedText.includes(canonicalK));
+
+    const swappedBoxes = resolveExportableScriptOutputs(cosyShorthand, cleanOnly);
+    assert.equal(swappedBoxes.cleanExtracted, true);
+    assert.equal(swappedBoxes.cosyTimedExtracted, true);
+    assert.equal(swappedBoxes.cleanText, cleanOnly);
+    assert.ok(swappedBoxes.cosyTimedText.includes(canonicalK));
+
+    // 5. buildFilteredExternalFixPrompt synthesizes an actionable fix directive even when fixPromptEn is empty
+    const emptyFixAudit: ExternalScriptAuditResult = {
+      requestId: 'req_v17_empty_fix',
+      overallScore: 84,
+      humanScore: 85,
+      rhythmScore: 82,
+      epistemicScore: 88,
+      ttsScore: 84,
+      verdictLabelFa: 'نیازمند اصلاح',
+      summaryFa: 'دو مورد نیازمند اصلاح جزئی',
+      issues: [
+        {
+          id: 'iss_warn',
+          severity: 'warning',
+          category: 'rhythm',
+          titleFa: 'کشیدگی جمله آغازین',
+          detailFa: 'جمله اول کمی طولانی است.',
+          titleEn: 'Opening sentence runs too long',
+          detailEn: 'Break the hook into two short sentences.',
+          lineOrSegment: '00:00–00:06',
+          suggestedFix: 'Split the opening hook into two punchy sentences.',
+          decision: 'pending',
+        },
+        {
+          id: 'iss_rej',
+          severity: 'warning',
+          category: 'human',
+          titleFa: 'نیازی نیست',
+          detailFa: 'رد شد',
+          titleEn: 'Optional contrast trim',
+          detailEn: 'Optional detail',
+          suggestedFix: 'Drop comparison.',
+          decision: 'rejected',
+        },
+      ],
+      fixPromptEn: '',
+      importedAt: '2027-01-01T00:00:00Z',
+    };
+
+    const synthesizedFixPrompt = buildFilteredExternalFixPrompt(emptyFixAudit, {
+      cleanScriptText: cleanOnly,
+      cosyVoiceScriptText: normalBoxes.cosyTimedText,
+    });
+    assert.ok(synthesizedFixPrompt.includes('Opening sentence runs too long'));
+    assert.ok(synthesizedFixPrompt.includes('Split the opening hook into two punchy sentences.'));
+    assert.ok(!synthesizedFixPrompt.includes('Apply ONLY'));
+    assert.ok(synthesizedFixPrompt.includes('DO NOT APPLY'));
+    assert.ok(synthesizedFixPrompt.includes('Optional contrast trim'));
+    assert.ok(synthesizedFixPrompt.includes('=== CLEAN TTS SCRIPT'));
+    assert.ok(synthesizedFixPrompt.includes('=== COSYVOICE PRODUCTION SCRIPT'));
   });
 })();

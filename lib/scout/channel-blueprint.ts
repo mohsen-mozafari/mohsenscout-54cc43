@@ -947,8 +947,13 @@ export function getCosyVoiceInstruction(code: CosyVoiceInstructionCode): CosyVoi
 
 export function extractCosyVoiceCodeLetter(raw?: string): CosyVoiceInstructionCode | undefined {
   if (!raw) return undefined;
-  const explicit = raw.match(/COSYVOICE\s+([A-Q])\b/i);
-  const sole = explicit ?? raw.match(/^\s*\[?\s*([A-Q])\s*\]?\s*$/i);
+  const trimmed = raw.trim();
+  const explicit = trimmed.match(/COSYVOICE\s+([A-Q])\b/i);
+  const sole =
+    explicit ??
+    trimmed.match(
+      /^(?:\*{1,2}|`)?(?:Code\s*[:-]?\s*)?(?:\[\s*|\(\s*)?([A-Q])(?:\s*\]|\s*\))?(?:\*{1,2}|`)?(?:\s*[—–:-].*)?$/i,
+    );
   const letter = (sole?.[1] ?? '').toUpperCase();
   if (!letter) return undefined;
   return COSYVOICE_INSTRUCTIONS.find((entry) => entry.code === letter)?.code;
